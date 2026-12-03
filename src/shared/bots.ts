@@ -9,6 +9,7 @@ const DT = 1 / PATH_HZ
 export const BOT_STEP_TICKS = TICK_HZ / PATH_HZ
 const WALL_PROBE_STEPS = 5
 const HISTORY_STEP = Math.round(TICK_HZ * .17)
+const SOLID_BUFFER = 8
 const TURNS = [0, -.26, .26, -.59, .59, -1, 1]
 const TIGHT_TURNS = [-1, 1, -.62, .62]
 const PROFILES = [
@@ -18,9 +19,10 @@ const PROFILES = [
 ]
 
 type Visit = { x: number; z: number; yaw: number; tick: number }
-type Memory = { input: Input; visits: Visit[] }
-type Plan = { steer: number; pace: number; brake: number; ability?: string }
+type Memory = { input: Input; visits: Visit[]; target?: string }
+type Plan = { steer: number; pace: number; brake: number; ability?: string; exitCut?: boolean }
 type Evaluation = { input: Input; score: number; safeSteps: number }
+export type WallProbe = { hit: number; close: boolean }
 function angleDifference(from: number, to: number) {
   return Math.atan2(Math.sin(to - from), Math.cos(to - from))
 }
@@ -30,12 +32,12 @@ export class BotDrivers {
   private readonly arena: Arena
   private readonly minimumSpeed: number
   private readonly outsideTime: number
-  private readonly wallHit: (path: Rider[], endTick: number) => number
-  constructor(arena: Arena, minimumSpeed: number, outsideTime: number, wallHit: (path: Rider[], endTick: number) => number) {
+  private readonly probeWalls: (path: Rider[], endTick: number, checkSpace: boolean) => WallProbe
+  constructor(arena: Arena, minimumSpeed: number, outsideTime: number, probeWalls: (path: Rider[], endTick: number, checkSpace: boolean) => WallProbe) {
     this.arena = arena
     this.minimumSpeed = minimumSpeed
     this.outsideTime = outsideTime
-    this.wallHit = wallHit
+    this.probeWalls = probeWalls
   }
   reset(id: string) { this.memory.delete(id) }
 
@@ -54,12 +56,18 @@ export class BotDrivers {
       visits.push({ x: rider.x, z: rider.z, yaw, tick })
       if (visits.length > 19) visits.shift()
     }
-    const threat = this.opponent(rider, riders)
+    const threat = this.opponent(rider, riders, memory.target)
+    memory.target = threat?.id
     const pressure = threat ? this.pressure(threat) : 0
     const pace = rider.speed < this.minimumSpeed + 5 ? 1 : profile.pace
-    const plans: Plan[] = TURNS.map(steer => ({ steer, pace, brake: 0 }))
+    const closeToBarrier = this.clearance(rider) < SOLID_BUFFER
+    const exitCut = !!threat && pressure > .35 && Math.hypot(threat.x - rider.x, threat.z - rider.z) < 35
+    const plans: Plan[] = TURNS.map(steer => ({ steer, pace, brake: 0, exitCut }))
     if (rider.grounded && rider.speed > this.minimumSpeed + 6) {
-      for (const steer of TIGHT_TURNS) plans.push({ steer, pace, brake: .62 })
+      for (const steer of TIGHT_TURNS) {
+        const easeOff = closeToBarrier && Math.abs(steer) < 1
+        plans.push({ steer, pace: easeOff ? .5 : pace, brake: easeOff ? .24 : .62, exitCut })
+      }
       plans.push({ steer: 0, pace, brake: .48 }, { steer: 0, pace: .32, brake: 0 })
     }
     let best = this.evaluate(rider, plans[0], memory, profile, threat, pressure, tick, ring)
@@ -84,14 +92,15 @@ export class BotDrivers {
     return memory.input
   }
 
-  private opponent(rider: Rider, riders: readonly Rider[]) {
+  private opponent(rider: Rider, riders: readonly Rider[], previous?: string) {
     let target: Rider | undefined
     let best = 58 ** 2
+    const forwardX = Math.sin(rider.yaw), forwardZ = Math.cos(rider.yaw)
     for (const other of riders) {
       if (!other.alive || other.team === rider.team) continue
       const dx = other.x - rider.x, dz = other.z - rider.z
-      const ahead = Math.sin(rider.yaw) * dx + Math.cos(rider.yaw) * dz
-      const score = dx * dx + dz * dz + Math.max(0, -ahead) * 14
+      const ahead = forwardX * dx + forwardZ * dz
+      const score = (dx * dx + dz * dz + Math.max(0, -ahead) * 14) * (other.id === previous ? .82 : 1)
       if (score < best) { best = score; target = other }
     }
     return target
@@ -115,18 +124,24 @@ export class BotDrivers {
     return clamp((8 - proximity) / 7, 0, 1)
   }
 
-  private cutoff(previous: Rider, next: Rider, target: Rider, seconds: number, pressure: number, tick: number) {
+  private cutoff(previous: Rider, next: Rider, target: Rider, fromTime: number, pressure: number, tick: number) {
     const dx = next.x - previous.x, dz = next.z - previous.z
     const cross = dx * target.vz - dz * target.vx
-    if (Math.abs(cross) < .12) return 0
+    const spanSquared = dx * dx + dz * dz
+    const speedSquared = target.vx * target.vx + target.vz * target.vz
+    if (cross * cross < spanSquared * speedSquared * .025 || Math.abs(cross) < .12) return 0
     const x = target.x - previous.x, z = target.z - previous.z
-    const along = (x * target.vz - z * target.vx) / cross
-    const arrival = (x * dz - z * dx) / cross
-    if (along < 0 || along > 1 || arrival < seconds + .18 || arrival > 1.65 || tick + arrival * TICK_HZ < target.protectedUntil) return 0
+    const along = clamp((x * target.vz - z * target.vx) / cross, 0, 1)
+    const laneX = dx * along - x, laneZ = dz * along - z
+    const miss = laneX * target.vz - laneZ * target.vx
+    if (miss * miss > (P.radius + P.wallThickness / 2) ** 2 * speedSquared) return 0
+    const arrival = (laneX * target.vx + laneZ * target.vz) / speedSquared
+    if (arrival < fromTime + along * DT + .105 || arrival > 1.9
+        || tick + arrival * TICK_HZ < target.protectedUntil) return 0
     const height = previous.y + (next.y - previous.y) * along
     if (Math.abs(height - target.y) > P.wallHeight) return 0
     // Leave a wall across the opponent's path early enough to get clear of the crossing.
-    return 12 + pressure * 8 + (1.65 - arrival) * 5
+    return 12 + pressure * 8 + (1.9 - arrival) * 5
   }
 
   private evaluate(rider: Rider, plan: Plan, memory: Memory, profile: typeof PROFILES[number], target: Rider | undefined,
@@ -141,15 +156,27 @@ export class BotDrivers {
     let cutoff = 0
     let nearRider = 0
     let borderPenalty = 0
+    let wallPenalty = 0
     let outside = rider.out
     let progress = 0
     let hardContact = false
     const brakingInput = { ...input, ability: undefined }
     const cruiseInput = { ...NEUTRAL, steer: plan.steer, throttle: plan.pace }
+    const recoveryInput = { ...NEUTRAL }
+    const interior = this.arena.half - SOLID_BUFFER
     for (let step = 0; step < profile.steps; step++) {
       const seconds = (step + 1) * DT
       const futureTick = tick - 1 + (step + 1) * BOT_STEP_TICKS
-      const controls = step === 0 ? input : step < 10 && sample.speed > speedFloor + 1.2 ? brakingInput : cruiseInput
+      let controls = step === 0 ? input : step < 10 && sample.speed > speedFloor + 1.2 ? brakingInput : cruiseInput
+      if (plan.exitCut && cutoff && target) {
+        // After closing the lane, arc back inside instead of holding the entry steering.
+        const x = clamp(sample.x, -interior, interior) - sample.x + target.vx * .25
+        const z = clamp(sample.z, -interior, interior) - sample.z + target.vz * .25
+        recoveryInput.steer = clamp(angleDifference(sample.yaw, Math.atan2(x, z)) * 2.2, -1, 1)
+        recoveryInput.brake = sample.speed > speedFloor + 2 ? .8 : 0
+        recoveryInput.throttle = recoveryInput.brake ? 0 : plan.pace
+        controls = recoveryInput
+      }
       const next = drive(sample, controls, this.arena, DT, this.minimumSpeed)
       const protectedNow = futureTick < next.protectedUntil
       const travel = Math.hypot(next.x - sample.x, next.z - sample.z)
@@ -164,12 +191,15 @@ export class BotDrivers {
       const expiredOutside = ring !== undefined && ring > 0 && outside >= this.outsideTime * TICK_HZ
       path.push(next)
       if (path.length > WALL_PROBE_STEPS || step === profile.steps - 1 || impact || stalled || expiredOutside) {
-        const hit = this.wallHit(path, futureTick)
+        const checkSpace = (step + 1) % (WALL_PROBE_STEPS * 2) === 0 || step === profile.steps - 1
+        const { hit, close } = this.probeWalls(path, futureTick, checkSpace)
         if (hit !== -1 || impact || stalled || expiredOutside) {
           safeSteps = hit === -1 ? step : step - (path.length - 1 - hit)
           hardContact = hit === -1 && impact && !stalled && !expiredOutside
           break
         }
+        const barrierGap = Math.max(0, SOLID_BUFFER - this.clearance(next))
+        wallPenalty += barrierGap ** 2 * .05 + (close ? 2.1 : 0)
         path[0] = next
         path.length = 1
       }
@@ -177,7 +207,7 @@ export class BotDrivers {
         const gap = Math.hypot(next.x - target.x - target.vx * seconds, next.z - target.z - target.vz * seconds)
         nearRider = Math.max(nearRider, Math.max(0, 3 - gap) * 4)
         if (!protectedNow && gap < 36) {
-          cutoff = Math.max(cutoff, this.cutoff(sample, next, target, seconds, pressure, tick))
+          cutoff = Math.max(cutoff, this.cutoff(sample, next, target, seconds - DT, pressure, tick))
         }
       }
       progress += travel
@@ -194,11 +224,27 @@ export class BotDrivers {
       if (tick - visited.tick < TICK_HZ * .75) break
       revisiting = Math.max(revisiting, 5 - Math.hypot(sample.x - visited.x, sample.z - visited.z))
     }
-    const attackGap = target ? Math.hypot(target.x + target.vx - sample.x, target.z + target.vz - sample.z) : 0
     const penalty = safeSteps < profile.steps ? (hardContact ? 43 : 110) + (profile.steps - safeSteps) * 4 : 0
-    const score = displacement * .41 + progress * .08 + sample.speed * .21 + profile.attack * (cutoff - attackGap * (.29 + pressure * .1))
-      - penalty - borderPenalty - nearRider - repeatedTurn * Math.abs(plan.steer) * 2.7 - revisiting * 2.2
-      - Math.abs(plan.steer) * .55 - Math.abs(plan.steer - memory.input.steer) * .45
+    const endBarrierGap = Math.max(0, SOLID_BUFFER - this.clearance(sample))
+    let attackGap = 0
+    let cuttingAcross = cutoff > 0 && !penalty
+    if (target) {
+      const x = target.x + target.vx, z = target.z + target.vz
+      if (!penalty && pressure > .35 && target.speed > this.minimumSpeed) {
+        const laneGap = (point: Rider) => Math.abs((point.x - target.x) * target.vz - (point.z - target.z) * target.vx) / target.speed
+        const startGap = laneGap(rider)
+        const endGap = laneGap(sample)
+        // Allow an approach across the lane, while keeping the full penalty for following it.
+        cuttingAcross ||= endGap < 4.5 && startGap - endGap > Math.min(3, startGap * .65)
+          && Math.hypot(x - sample.x, z - sample.z) < 15
+      }
+      attackGap = cuttingAcross ? Math.hypot(x - sample.x, z - sample.z)
+        : Math.hypot(clamp(x, -interior, interior) - sample.x, clamp(z, -interior, interior) - sample.z)
+    }
+    const wallRisk = (wallPenalty + endBarrierGap ** 2 * .26) * (cuttingAcross ? .18 : 1)
+    const score = displacement * .41 + progress * .08 + sample.speed * .21 + profile.attack * (cutoff - attackGap * (.29 + (cuttingAcross ? pressure * .1 : 0)))
+      - penalty - borderPenalty - nearRider - repeatedTurn * Math.abs(plan.steer) * 3.4 - revisiting * 3
+      - wallRisk - Math.abs(plan.steer) * .55 - Math.abs(plan.steer - memory.input.steer) * (penalty ? .45 : 1.2)
     return { input, score, safeSteps }
   }
 }

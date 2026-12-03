@@ -6,8 +6,13 @@ import { clamp, collideVehicles, drive, mix, skillBallHit, wallHit, wallIsAirbor
 import { NEUTRAL } from './protocol.ts'
 import type { Elimination, Frame, Input, Rider, Skill, SkillBall, StartData, Trail } from './protocol.ts'
 import { BOT_STEP_TICKS, BotDrivers } from './bots.ts'
+import type { WallProbe } from './bots.ts'
 const SKILLS = Object.keys(SKILL_BALL.types) as Skill[]
 const BOT_WALL_MARGIN = .24
+const BOT_WALL_SPACE = 2.55
+const BOT_OWN_WALL_SPACE = 3.05
+const OPEN_PATH: WallProbe = { hit: -1, close: false }
+const NEAR_WALL: WallProbe = { hit: -1, close: true }
 
 export function circle(arena: Arena, rules: StartData['rules'], seconds: number) {
   if (!rules.shrinking || seconds < rules.shrinkStart) return { ring: arena.ring, stage: 0 }
@@ -98,7 +103,8 @@ export class Match {
     this.arena = arenaById(data.arena)
     this.rules = readRules(data.rules)
     this.minimumSpeed = this.rules.minimumSpeed / 3.6
-    this.botDrivers = new BotDrivers(this.arena, this.minimumSpeed, this.rules.outsideTime, (path, tick) => this.botWallHit(path, tick))
+    this.botDrivers = new BotDrivers(this.arena, this.minimumSpeed, this.rules.outsideTime,
+      (path, tick, checkSpace) => this.botWallProbe(path, tick, checkSpace))
     this.skillSpawns = (this.arena.pickupSpawns ?? []).filter(spawn => spawn.pool === 'skills').map(spawn => ({ spawn, refreshAt: 0 }))
     this.riders = data.drivers.map((driver, i) => this.spawn({
       ...driver, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, vy: 0, speed: 0, grounded: true,
@@ -215,21 +221,39 @@ export class Match {
     }
     return best
   }
-  private botWallHit(path: Rider[], endTick: number) {
-    if (!this.index.count || endTick < path[0].protectedUntil) return -1
+  private botWallProbe(path: Rider[], endTick: number, checkSpace = true): WallProbe {
+    if (!this.index.count) return OPEN_PATH
     let minX = path[0].x, maxX = minX, minZ = path[0].z, maxZ = minZ
     for (const { x, z } of path) {
       minX = Math.min(minX, x); maxX = Math.max(maxX, x)
       minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z)
     }
     // Share the spatial search, then sweep every segment of the sampled curve.
-    const trails = this.index.near({ x: minX, y: 0, z: minZ }, { x: maxX, y: 0, z: maxZ }, BOT_WALL_MARGIN)
-    if (!trails.size) return -1
+    const margin = checkSpace ? BOT_OWN_WALL_SPACE : BOT_WALL_MARGIN
+    const trails = this.index.near({ x: minX, y: 0, z: minZ }, { x: maxX, y: 0, z: maxZ }, margin)
+    if (!trails.size) return OPEN_PATH
     for (let i = 1; i < path.length; i++) {
       const tick = endTick - (path.length - 1 - i) * BOT_STEP_TICKS
-      if (tick >= path[i].protectedUntil && this.lightWall(path[i], path[i - 1], trails, tick, BOT_WALL_MARGIN)) return i
+      if (tick >= path[i].protectedUntil && this.lightWall(path[i], path[i - 1], trails, tick, BOT_WALL_MARGIN)) {
+        return { hit: i, close: true }
+      }
     }
-    return -1
+    if (!checkSpace) return OPEN_PATH
+    const rider = path[path.length - 1]
+    const forwardX = Math.sin(rider.yaw), forwardZ = Math.cos(rider.yaw)
+    const recent = this.recent.get(rider.id)
+    for (const trail of trails) {
+      if (trail.until <= endTick) continue
+      const own = trail.owner === rider.id
+      if (own && recent?.includes(trail)) {
+        // The wall that the bike is currently leaving behind should not make it swerve.
+        const a = (trail.a.x - rider.x) * forwardX + (trail.a.z - rider.z) * forwardZ
+        const b = (trail.b.x - rider.x) * forwardX + (trail.b.z - rider.z) * forwardZ
+        if (Math.max(a, b) < -.25) continue
+      } else if (!own && trail.team === rider.team && !this.rules.friendlyFire) continue
+      if (wallHit(rider, rider, trail, own ? BOT_OWN_WALL_SPACE : BOT_WALL_SPACE) !== undefined) return NEAR_WALL
+    }
+    return OPEN_PATH
   }
   private updateSkillBalls(old: Rider[]) {
     for (const slot of this.skillSpawns) {

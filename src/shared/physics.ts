@@ -211,6 +211,13 @@ export function collideVehicles(a: Rider, b: Rider) {
 // Parametric segment clipping against a convex volume. The wall has sloped
 // top/bottom planes and a bounded horizontal footprint, shared with rendering.
 export function wallHit(start: Point, end: Point, trail: Trail, margin = 0): number | undefined {
+  const radius = P.radius + margin
+  // Reject segments outside the expanded horizontal bounds before clipping against the sloped planes.
+  const pad = radius * Math.SQRT2 + P.wallThickness / 2
+  if (Math.max(start.x, end.x) < Math.min(trail.a.x, trail.b.x) - pad
+      || Math.min(start.x, end.x) > Math.max(trail.a.x, trail.b.x) + pad
+      || Math.max(start.z, end.z) < Math.min(trail.a.z, trail.b.z) - pad
+      || Math.min(start.z, end.z) > Math.max(trail.a.z, trail.b.z) + pad) return
   const dx = trail.b.x - trail.a.x
   const dz = trail.b.z - trail.a.z
   const length = Math.hypot(dx, dz)
@@ -226,7 +233,6 @@ export function wallHit(start: Point, end: Point, trail: Trail, margin = 0): num
   }
   const a = local(start)
   const b = local(end)
-  const radius = P.radius + margin
   const low = [-radius, -radius - P.wallThickness / 2, -P.halfHeight]
   const high = [length + radius, radius + P.wallThickness / 2, P.wallHeight + P.halfHeight]
   let enter = 0

@@ -273,13 +273,13 @@ test('AI scans every leg of its projected path with shared wall rules', () => {
   addTrail(match, trail)
   const path = [37.8, 38.5, 39.05, 39.9, 40.6].map(z => ({ ...match.riders[0], x: 0, y: .53, z }))
   const endTick = match.tick + TICK_HZ / 15
-  assert.equal(match.botWallHit(path, endTick), -1, 'a teammate wall is ignored when friendly fire is off')
+  assert.deepEqual(match.botWallProbe(path, endTick), { hit: -1, close: false }, 'a teammate wall is ignored when friendly fire is off')
   match.rules.friendlyFire = true
-  assert.equal(match.botWallHit(path, endTick), 3, 'collision between the sampled checkpoints is detected')
-  assert.equal(match.botWallHit(path.map(r => ({ ...r, y: 3 })), endTick), -1, 'the projected rider clears the wall vertically')
-  assert.equal(match.botWallHit(path.map(r => ({ ...r, protectedUntil: endTick + 1 })), endTick), -1)
+  assert.equal(match.botWallProbe(path, endTick).hit, 3, 'collision between the sampled checkpoints is detected')
+  assert.deepEqual(match.botWallProbe(path.map(r => ({ ...r, y: 3 })), endTick), { hit: -1, close: false }, 'the projected rider clears the wall vertically')
+  assert.equal(match.botWallProbe(path.map(r => ({ ...r, protectedUntil: endTick + 1 })), endTick).hit, -1)
   trail.until = match.tick + 1
-  assert.equal(match.botWallHit(path, endTick), -1, 'the wall expires before the projected rider reaches it')
+  assert.deepEqual(match.botWallProbe(path, endTick), { hit: -1, close: false }, 'the wall expires before the projected rider reaches it')
 })
 test('expert AI brakes past a light-wall tip and can seal a lane beside the arena wall', () => {
   const scenario = () => {
@@ -308,6 +308,23 @@ test('expert AI brakes past a light-wall tip and can seal a lane beside the aren
   assert.equal(cutoff.events[0]?.killer, 'a')
   assert.equal(cutoff.events[0]?.victim, 'b')
   assert.equal(cutoff.events[0]?.reason, 'trail')
+})
+test('AI makes room instead of following a parallel arena wall or light wall', () => {
+  for (const lightWall of [false, true]) {
+    const match = new Match({ arena: 'meridian', drivers: [{ ...drivers[0], bot: 3 }, drivers[1]], rules: rules({ shrinking: false }) })
+    match.phase = 'playing'
+    match.tick = 900
+    const [rider, opponent] = match.riders
+    position(rider, lightWall ? 42.25 : 98, lightWall ? -18 : -40, 0, 23)
+    position(opponent, -80, -80, 0, 0)
+    rider.protectedUntil = 0
+    opponent.protectedUntil = 100_000
+    if (lightWall) addTrail(match, { ...wall, a: { x: 40, y: .05, z: -50 }, b: { x: 40, y: .05, z: 62 } })
+    advance(match, ticks(2.3))
+    const after = match.riders[0]
+    assert(after.alive)
+    assert(lightWall ? after.x > 47 : after.x < 91, 'the bot moves away from the wall under normal driving')
+  }
 })
 test('elimination clears only the victim’s trail immediately', () => {
   const match = get({ respawnTime: 0 })
