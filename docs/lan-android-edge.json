@@ -1,0 +1,77 @@
+{
+  "recordedAt": "2026-11-20T01:44:01.521Z",
+  "browser": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Mobile Safari/537.36 EdgA/157.0.0.0",
+  "screen": [
+    438,
+    960
+  ],
+  "devicePixelRatio": 2.799999952316284,
+  "backend": "WebGL",
+  "gpu": {
+    "vendor": "Google Inc. (Qualcomm)",
+    "renderer": "ANGLE (Qualcomm, Adreno (TM) 740, OpenGL ES 3.2)",
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
+  },
+  "renderSize": [
+    345,
+    635
+  ],
+  "viewport": [
+    437,
+    805
+  ],
+  "arena": "meridian",
+  "mode": "local",
+  "rules": {
+    "lives": 999,
+    "rounds": 1,
+    "trailTime": 600,
+    "friendlyFire": false,
+    "shrinking": true,
+    "shrinkStart": 612,
+    "shrinkDuration": 20,
+    "shrinkHold": 10,
+    "shrinkSpeed": 0.22,
+    "outsideTime": 5,
+    "respawnTime": 0.3,
+    "spawnProtection": 2,
+    "stallSpeed": 6,
+    "impactGrace": 1.5
+  },
+  "graphics": {
+    "scale": 0.79,
+    "bloom": true,
+    "shadows": false,
+    "particles": true,
+    "dynamic": true,
+    "fps": 0,
+    "fov": 66,
+    "shake": true,
+    "speedFx": true,
+    "backend": "webgpu"
+  },
+  "durationSec": 186,
+  "frames": 10893,
+  "averageFps": 59.34,
+  "p95FrameMs": 16.7,
+  "p95RenderCpuMs": 11.2,
+  "p95RttMs": 18.4,
+  "rttSamples": 186,
+  "p95InputToRenderMs": 145.5,
+  "inputSamples": 17,
+  "inputBySource": {
+    "keyboard": {
+      "samples": 0,
+      "p95Ms": null
+    },
+    "touch": {
+      "samples": 17,
+      "p95Ms": 145.5
+    }
+  },
+  "generatedTrailSegments": 3653,
+  "peakActiveTrailSegments": 3653,
+  "observedRingStage": 0,
+  "lastRoundPlayTimeSec": 183.5,
+  "entrants": 8
+}

@@ -1,0 +1,15 @@
+{
+  "simulatedSeconds": 25,
+  "frameMessages": 47969,
+  "totalBytes": 167304453,
+  "eventSeriesBytes": 55472314,
+  "eventRows": 326753,
+  "uniqueEventRowsPerConnection": 226,
+  "maxActiveTrails": 737,
+  "rttSamples": 400,
+  "p95RttMs": 1.392,
+  "reconnect": {
+    "fullEvents": 10,
+    "fullTrails": 466
+  }
+}

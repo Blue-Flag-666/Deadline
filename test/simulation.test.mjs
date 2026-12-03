@@ -1,0 +1,446 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Match, circle } from '../src/shared/simulation.ts'
+import { drive, wallHit } from '../src/shared/physics.ts'
+import { arenaById, validateArena } from '../src/shared/maps.ts'
+import { DEFAULT_RULES, PHYSICS, POWERTRAIN, SKILL_BALL, TICK_HZ, readRules } from '../src/config/defaults.ts'
+import { driveTorque } from '../src/shared/powertrain.ts'
+import { NEUTRAL } from '../src/shared/protocol.ts'
+import { packRosterFrame, unpackRosterFrame } from '../src/shared/wire.ts'
+const arena = arenaById('meridian')
+const flatArena = { ...arena, half: 5000, obstacles: [], ramps: [] }
+const rules = overrides => ({ ...DEFAULT_RULES, ...overrides })
+const drivers = [{ id: 'a', team: 0, name: 'Alice' }, { id: 'b', team: 1, name: 'Bob' }]
+const get = (overrides, roster = drivers) => {
+  const match = new Match({ arena: 'meridian', drivers: roster, rules: rules({ spawnProtection: 0, ...overrides }) })
+  advance(match, PHYSICS.countdown * TICK_HZ)
+  if (!overrides?.spawnProtection) match.riders[0].protectedUntil = 0
+  return match
+}
+function position(rider, x, z, vx, vz, y = .53) {
+  Object.assign(rider, { x, z, y, speed: Math.hypot(vx, vz), vx, vz, yaw: Math.atan2(vx, vz) })
+}
+const wall = { id: 1, owner: 'b', team: 1, until: 30 * TICK_HZ, a: { x: -15, y: .05, z: 40 }, b: { x: 15, y: .05, z: 40 } }
+function addTrail(match, trail) {
+  match.trailId = trail.id
+  match.trails.push(trail)
+  match.index.add(trail)
+}
+function advance(match, ticks) { for (let i = 0; i < ticks; i++) match.step() }
+const ticks = seconds => Math.round(seconds * TICK_HZ)
+
+test('jump routes collect skill balls, replicate held skills, and refresh after the cooldown', () => {
+  for (const id of ['meridian', 'relay']) {
+    for (const [index, ramp] of arenaById(id).ramps.entries()) {
+      const match = new Match({ arena: id, drivers, rules: rules({ shrinking: false }) })
+      advance(match, ticks(PHYSICS.countdown))
+      const ball = match.snapshot().skillBalls[index]
+      assert(ball && Object.hasOwn(SKILL_BALL.types, ball.skill))
+      const spawn = match.arena.pickupSpawns.find(item => item.id === ball.id)
+      const rider = match.riders[0]
+      for (const driver of match.riders) driver.protectedUntil = Infinity
+      position(rider, spawn.position.x, spawn.position.z, 0, 0)
+      match.step()
+      assert(match.snapshot().skillBalls.some(item => item.id === ball.id), 'the ball is out of ground reach')
+      position(match.riders[0], ramp.x, ramp.z - ramp.direction * (ramp.d / 2 + 2), 0, ramp.direction * 23)
+      match.input('a', { ...NEUTRAL, throttle: 1, seq: 1 })
+      while (!match.riders[0].skill?.held && match.tick < ticks(PHYSICS.countdown + 2)) match.step()
+      const snapshot = match.snapshot()
+      assert.equal(snapshot.riders[0].skill?.held, ball.skill)
+      assert(!snapshot.skillBalls.some(item => item.id === ball.id))
+      assert.deepEqual(unpackRosterFrame(packRosterFrame(snapshot), drivers).riders[0].skill, snapshot.riders[0].skill)
+      // Move the rider out of the route while the empty spawn counts down.
+      position(match.riders[0], 65, 65, 0, 0)
+      Object.assign(match.riders[0], { grounded: true, vy: 0 })
+      match.input('a', { ...NEUTRAL, brake: 1, seq: 2 })
+      advance(match, ticks(SKILL_BALL.respawnSeconds) - 1)
+      assert(!match.snapshot().skillBalls.some(item => item.id === ball.id))
+      match.step()
+      assert(match.snapshot().skillBalls.some(item => item.id === ball.id))
+    }
+  }
+  const rider = { ...get().riders[0], skill: { held: 'jump' }, yaw: 0, vx: 0, vz: 16, speed: 16 }
+  const action = { ...NEUTRAL, seq: 9, ability: 'activate:9' }
+  const airborne = drive(rider, action, flatArena)
+  assert(airborne.vy >= SKILL_BALL.jumpSpeed && !airborne.grounded)
+  assert.equal(airborne.skill.held, undefined)
+  assert(drive(airborne, action, flatArena).vy < airborne.vy)
+  const failedAirJump = drive({ ...airborne, skill: { held: 'jump' } }, action, flatArena)
+  assert.equal(failedAirJump.skill.held, 'jump')
+  const motor = { ...rider, skill: { held: 'boost' } }
+  const boosted = drive(motor, action, flatArena)
+  assert(boosted.speed > drive(motor, NEUTRAL, flatArena).speed)
+  assert(drive(boosted, action, flatArena).skill.boostLeft < boosted.skill.boostLeft)
+})
+
+test('automatic transmission reaches eighth, cuts power, pops on lift and returns to first', () => {
+  let rider = { ...get().riders[0], x: 0, z: 0, yaw: 0, vx: 0, vz: 0, speed: 0 }
+  const up = [], down = []
+  let beforeUpshift = 0
+  const brakingAt = ticks(14)
+  for (let tick = 0; tick < ticks(20); tick++) {
+    const previous = rider.powertrain
+    const accelerating = tick < brakingAt
+    rider = drive(rider, { ...NEUTRAL, throttle: accelerating ? 1 : 0, brake: accelerating ? 0 : .7 }, flatArena)
+    const motor = rider.powertrain
+    assert(motor.rpm >= POWERTRAIN.idle && motor.rpm <= POWERTRAIN.redline)
+    if (tick === 0) assert(motor.rpm < POWERTRAIN.idle + 100)
+    if (motor.gear > previous.gear) {
+      if (motor.gear === 2) assert(tick >= ticks(.85))
+      up.push(motor.gear)
+      beforeUpshift = previous.rpm
+      assert(previous.rpm >= POWERTRAIN.fullLoadUpshift)
+      assert(rider.speed <= POWERTRAIN.redlineSpeeds[previous.gear - 1] * 1.06)
+      assert(motor.shift > 0 && driveTorque(motor, rider.speed) < .1)
+    }
+    if (previous.shift > 0 && motor.shift === 0) {
+      const expectedDrop = motor.gear >= 5 && motor.gear <= 7 ? 1650 : 1400
+      assert(beforeUpshift - motor.rpm >= expectedDrop)
+    }
+    if (motor.gear < previous.gear) {
+      down.push(motor.gear)
+      assert(motor.shift < 0)
+    }
+    if (tick === brakingAt) assert(motor.backfire > 0)
+  }
+  assert.deepEqual(up, [2, 3, 4, 5, 6, 7, 8])
+  assert.deepEqual(down, [7, 6, 5, 4, 3, 2, 1])
+  assert.equal(rider.speed, 0)
+})
+
+test('speed settles where drag balances drive and tire scrub slows tighter turns', () => {
+  const launch = { ...get().riders[0], x: 0, z: 0, yaw: 0, vx: 0, vz: 0, speed: 0 }
+  const accelerate = (seed, steer, duration, throttle = 1) => {
+    let rider = seed
+    for (let i = 0; i < ticks(duration); i++) {
+      rider = drive(rider, { ...NEUTRAL, throttle, steer }, flatArena)
+    }
+    return rider
+  }
+  const straight = accelerate(launch, 0, 35)
+  assert.equal(accelerate(launch, 0, 25, .65).powertrain.gear, 7)
+  const { speed } = straight
+  assert(Math.abs(speed * 3.6 - 150) < .3)
+  const drag = PHYSICS.drag + PHYSICS.linearDrag * speed + PHYSICS.airDrag * speed ** 2
+  assert(Math.abs(PHYSICS.acceleration * driveTorque(straight.powertrain, speed) - drag) < .05)
+  const gentle = accelerate(straight, .35, 3)
+  const tight = accelerate(straight, 1, 3)
+  const mirrored = accelerate(straight, -1, 3)
+  assert(gentle.speed < speed && tight.speed < gentle.speed - 1)
+  assert(Math.abs(tight.speed - mirrored.speed) < 1e-8)
+  const fast = drive({ ...straight, vz: 45, speed: 45 }, { ...NEUTRAL, throttle: 1 }, flatArena)
+  assert(fast.speed < 45 && fast.speed > 44.8)
+})
+
+test('configuration accepts broad ranges and rejects invalid or fractional counts', () => {
+  assert.equal(readRules({ lives: 999, rounds: 180, trailTime: 600 }).trailTime, 600)
+  assert.throws(() => readRules({ lives: 1.42 }))
+  assert.throws(() => readRules({ shrinkSpeed: Infinity }))
+  assert.throws(() => readRules({ friendlyFire: 1 }))
+})
+
+test('map data rejects overlapping, out-of-ring and malformed spawn positions', () => {
+  const overlapping = structuredClone(arena)
+  overlapping.spawns[1] = { ...overlapping.spawns[0] }
+  assert.throws(() => validateArena(overlapping), /互相重叠/)
+  assert.throws(() => validateArena({ ...arena, ring: 60 }), /出生位/)
+  assert.throws(() => validateArena({ ...arena, center: null }), /配置无效/)
+  const spawn = { id: 'slot-01', position: { x: 0, y: 2.6, z: 0 }, pool: 'default' }
+  assert.equal(validateArena({ ...arena, pickupSpawns: [spawn] }).pickupSpawns[0], spawn)
+  assert.throws(() => validateArena({ ...arena, pickupSpawns: [spawn, { ...spawn }] }), /拾取物出生位置或标识无效/)
+})
+test('circle starts, reaches the map target, holds, and keeps shrinking to zero', () => {
+  assert.equal(circle(arena, rules(), 44).stage, 0)
+  assert.equal(circle(arena, rules(), 60).ring, (arena.ring + arena.target) / 2)
+  assert.equal(circle(arena, rules(), 75).ring, arena.target)
+  assert.equal(circle(arena, rules(), 94).stage, 1)
+  assert.deepEqual(circle(arena, rules(), 96), { ring: arena.target - 2, stage: 2 })
+  assert.deepEqual(circle(arena, rules(), 180), { ring: 0, stage: 2 })
+})
+test('swept collision hits a sloped wall and clears above or below it', () => {
+  const w = { ...wall, a: { x: -15, y: 3, z: 40 }, b: { x: 15, y: 7, z: 40 } }
+  const from = y => ({ x: 0, y, z: 35 })
+  const to = y => ({ x: 0, y, z: 45 })
+  assert.ok(wallHit(from(5.5), to(5.5), w) > 0)
+  assert.equal(wallHit(from(9), to(9), w), undefined)
+  assert.equal(wallHit(from(3), to(3), w), undefined)
+})
+test('a ramp launches the vehicle and gravity returns it to the surface', () => {
+  const match = get({})
+  const ramp = arena.ramps[0]
+  let rider = match.riders[0]
+  position(rider, ramp.x, ramp.z + ramp.d / 2 - .05, 0, 24, ramp.h + .45)
+  rider = drive(rider, { ...NEUTRAL, auto: true }, arena)
+  assert.equal(rider.grounded, false)
+  assert.ok(rider.vy > 0)
+  const launch = rider.y
+  for (let i = 0; i < ticks(1 / 6); i++) rider = drive(rider, { ...NEUTRAL, auto: true }, arena)
+  assert.ok(rider.y > launch)
+  for (let i = 0; i < ticks(5 / 3); i++) rider = drive(rider, { ...NEUTRAL, auto: true }, arena)
+  assert.equal(rider.grounded, true)
+})
+test('the high face of a ramp deflects a ground-level rider', () => {
+  const match = get({})
+  const ramp = arena.ramps[0]
+  const rider = match.riders[0]
+  position(rider, ramp.x, ramp.z + ramp.d / 2 + .06, 0, -23)
+  const result = drive(rider, { ...NEUTRAL, auto: true }, arena)
+  assert.ok(result.vz > 0)
+  assert.ok(result.vy > 0 && !result.grounded)
+  assert.equal(result.y, .53)
+})
+test('walls deflect a frontal impact above the stall speed and preserve glancing motion', () => {
+  const match = get({ shrinking: false })
+  const rider = match.riders[0]
+  position(rider, arena.half - .64, 40, 30, 0)
+  const frontal = drive(rider, NEUTRAL, arena)
+  assert.ok(frontal.speed * 3.6 > 60 && frontal.speed * 3.6 < 75)
+  assert.ok(frontal.vx < 0 && Math.abs(frontal.vz) > -frontal.vx)
+  assert.ok(!frontal.grounded && frontal.vy > 7.4 && frontal.vy <= PHYSICS.maxWallLift)
+  const airborne = drive({ ...rider, y: rider.y + 1, grounded: false, vy: -.3 }, NEUTRAL, arena)
+  assert.ok(!airborne.grounded && airborne.vy < -.3)
+  assert.ok(drive(rider, { ...NEUTRAL, steer: 1 }, arena).vz < 0)
+  position(rider, arena.half - 8, 40, 30, 0)
+  match.input('a', { ...NEUTRAL, throttle: 1, seq: 1 })
+  advance(match, ticks(1.25))
+  assert.ok(match.riders[0].alive && match.riders[0].x < frontal.x - 1)
+  assert.ok(match.riders[0].grounded)
+  position(rider, arena.half - .59, 40, 7, 26)
+  const grazing = drive(rider, NEUTRAL, arena)
+  assert.ok(grazing.vz > 22)
+  assert.ok(Math.abs(grazing.vx) < 1)
+  assert.ok(Math.abs(grazing.yaw - rider.yaw) < .25)
+  assert.ok(grazing.grounded && grazing.vy === 0)
+  position(rider, arena.half - .59, 40, 5, 0)
+  assert.ok(drive(rider, NEUTRAL, arena).speed < 5)
+})
+test('a rider dropping from above lands on the obstacle surface', () => {
+  const match = get({})
+  const [obstacle] = arena.obstacles
+  const rider = match.riders[0]
+  position(rider, obstacle.x, obstacle.z, 0, 0, obstacle.h + .55)
+  rider.grounded = false
+  rider.vy = -8
+  const result = drive(rider, NEUTRAL, arena)
+  assert.equal(result.grounded, true)
+  assert.equal(result.y, obstacle.h + .53)
+})
+test('an airborne tail is emitted at the vehicle trajectory height', () => {
+  const match = get({})
+  const a = match.riders[0]
+  position(a, 30, 45, 0, 20, 6)
+  a.grounded = false
+  a.vy = 2
+  match.input('a', { ...NEUTRAL, auto: true, seq: 1 })
+  advance(match, ticks(.2))
+  const airborne = match.snapshot().trails.filter(t => t.owner === 'a' && t.b.y > 4)
+  assert.ok(airborne.length > 0)
+  assert.notEqual(airborne[0].a.y, airborne[0].b.y)
+})
+test('wall defeat costs one life, gives credit, and obeys team configuration', () => {
+  const roster = [...drivers.map(d => ({ ...d, team: 1 })), { id: 'c', team: 2, name: 'C' }]
+  for (const friendlyFire of [false, true]) {
+    const match = get({ friendlyFire }, roster)
+    position(match.riders[0], 0, 39, 0, 38)
+    addTrail(match, wall)
+    advance(match, ticks(1 / 30))
+    assert.equal(match.riders[0].lives, friendlyFire ? 2 : 3)
+    assert.equal(match.riders[1].kills, friendlyFire ? 1 : 0)
+  }
+})
+test('self trail stays dangerous and expiration is removed from delta and full frames', () => {
+  const match = get({ friendlyFire: false })
+  position(match.riders[0], 0, 39, 0, 38)
+  addTrail(match, { ...wall, owner: 'a', team: 0, until: match.tick + ticks(.05) })
+  advance(match, ticks(1 / 30))
+  assert.equal(match.riders[0].lives, 2)
+  assert.equal(match.snapshot().events.at(-1).killer, undefined)
+  advance(match, ticks(1 / 60))
+  assert.equal(match.snapshot(0).removedThrough, 1)
+  assert.equal(match.snapshot().trails.some(t => t.id === 1), false)
+})
+
+test('AI scans every leg of its projected path with shared wall rules', () => {
+  const match = get({})
+  const trail = { ...wall, team: 0 }
+  addTrail(match, trail)
+  const path = [37.8, 38.5, 39.2, 39.9, 40.6].map(z => ({ ...match.riders[0], x: 0, y: .53, z }))
+  const endTick = match.tick + TICK_HZ / 15
+  assert.equal(match.botWallHit(path, endTick), -1, 'a teammate wall is ignored when friendly fire is off')
+  match.rules.friendlyFire = true
+  assert.equal(match.botWallHit(path, endTick), 3, 'collision between the sampled checkpoints is detected')
+  assert.equal(match.botWallHit(path.map(r => ({ ...r, y: 3 })), endTick), -1, 'the projected rider clears the wall vertically')
+  assert.equal(match.botWallHit(path.map(r => ({ ...r, protectedUntil: endTick + 1 })), endTick), -1)
+  trail.until = match.tick + 1
+  assert.equal(match.botWallHit(path, endTick), -1, 'the wall expires before the projected rider reaches it')
+})
+test('elimination clears only the victim’s trail immediately', () => {
+  const match = get({ respawnTime: 0 })
+  const own = { ...wall, owner: 'a', team: 0, a: { x: -15, y: .05, z: 60 }, b: { x: 15, y: .05, z: 60 } }
+  addTrail(match, own)
+  addTrail(match, { ...wall, id: 2 })
+  position(match.riders[0], 0, 39, 0, 38)
+  match.anchors.delete('a')
+  advance(match, ticks(1 / 30))
+  assert.deepEqual(match.snapshot().trails.map(t => t.id), [2])
+  const cutoff = match.snapshot().removedOwners.a
+  assert.ok(cutoff >= 2)
+  assert.equal(match.index.near(own.a, own.b).has(own), false)
+  assert.equal(match.riders[1].kills, 1)
+  match.step()
+  assert.equal(match.riders[0].alive, true)
+  addTrail(match, { ...own, id: cutoff + 1 })
+  assert.deepEqual(match.snapshot(cutoff).trails.map(t => t.id), [cutoff + 1])
+})
+test('airborne kill follows the wall height at the impact', () => {
+  for (const [bottom, airborne] of [[.05, undefined], [2, true]]) {
+    const match = get()
+    position(match.riders[0], 0, 39, 0, 38, 2.18)
+    match.riders[0].grounded = false
+    addTrail(match, { ...wall, a: { ...wall.a, y: bottom }, b: { ...wall.b, y: bottom } })
+    advance(match, ticks(1 / 30))
+    const kill = match.snapshot().events.at(-1)
+    assert.equal(kill.killer, 'b')
+    assert.equal(kill.airborne, airborne)
+  }
+})
+test('direct impact below 25 km/h immediately costs a life without kill credit', () => {
+  const match = get()
+  match.riders[1].protectedUntil = 0
+  position(match.riders[0], -1, 45, 8, 0)
+  position(match.riders[1], .2, 45, -8, 0)
+  match.step()
+  assert.ok(match.riders.every(r => r.speed < PHYSICS.trailSpeed && r.lives === 2 && !r.alive && r.kills === 0))
+  assert.ok(match.snapshot().events.every(event => event.reason === 'stall' && !event.killer))
+})
+test('natural deceleration below the threshold immediately costs one life', () => {
+  for (const minimumSpeed of [DEFAULT_RULES.minimumSpeed, 45]) {
+    const match = get({ minimumSpeed })
+    position(match.riders[0], 25, 45, 0, minimumSpeed / 3.6 + .001)
+    match.step()
+    assert.equal(match.riders[0].lives, 2)
+    assert.equal(match.snapshot().events.at(-1).reason, 'stall')
+  }
+})
+test('spawn protection postpones the speed check and starting the wall', () => {
+  const match = new Match({ arena: 'meridian', drivers, rules: rules({ spawnProtection: 0 }) })
+  advance(match, ticks(PHYSICS.countdown))
+  assert.ok(match.riders.every(r => r.alive && r.speed === 0))
+  const end = match.riders[0].protectedUntil
+  assert.equal(end - match.tick, ticks(PHYSICS.launchProtection))
+  position(match.riders[0], 25, 45, 0, 19)
+  advance(match, end - match.tick - 1)
+  assert.equal(match.snapshot().trails.length, 0)
+  assert.equal(match.riders[1].alive, true)
+  match.step()
+  assert.deepEqual(match.snapshot().trails.map(t => t.owner), ['a'])
+  assert.equal(match.riders[1].alive, false)
+})
+test('a glancing impact above 25 km/h keeps the existing wall connected', () => {
+  const match = get({ shrinking: false })
+  const edge = arena.half - PHYSICS.radius
+  position(match.riders[0], edge - .05, 40, 0, 25)
+  match.step()
+  const first = match.snapshot().trails[0]
+  const rider = match.riders[0]
+  position(rider, edge - .01, rider.z, 9, 24)
+  match.step()
+  assert.ok(match.riders[0].alive && match.riders[0].speed < 24)
+  advance(match, ticks(.14))
+  const trail = match.snapshot().trails.filter(t => t.owner === 'a')
+  assert.ok(trail.length >= 2)
+  assert.deepEqual(trail[1].a, first.b)
+})
+test('re-entering resets the timer and sudden death can eliminate everyone together', () => {
+  const match = get({ lives: 3, rounds: 1, shrinkStart: 0, shrinkDuration: 0, shrinkHold: 0, shrinkSpeed: .01, outsideTime: .2 })
+  position(match.riders[0], 70, 45, 0, 18)
+  advance(match, 5)
+  assert.ok(match.riders[0].out > 0)
+  position(match.riders[0], 25, 45, 0, 18)
+  match.step()
+  assert.equal(match.riders[0].out, 0)
+  position(match.riders[1], -25, 45, 0, 18)
+  match.rules.shrinkSpeed = 100
+  match.startedAt = match.tick - TICK_HZ * 20
+  match.riders.forEach(r => { r.out = 0 })
+  advance(match, ticks(.2))
+  assert.equal(match.phase, 'break')
+  assert.equal(match.winner, null)
+  assert.ok(match.riders.every(r => !r.alive && r.lives === 0 && r.respawnAt === 0))
+  advance(match, ticks(PHYSICS.roundBreak))
+  assert.equal(match.phase, 'finished')
+})
+test('sudden death immediately respawns waiting drivers and removes all remaining lives', () => {
+  const match = get({ lives: 3, rounds: 2, shrinkStart: 0, shrinkDuration: 0, shrinkHold: 0, shrinkSpeed: 100, outsideTime: .2 },
+    [...drivers, { id: 'out', team: 2, name: 'Out' }])
+  const [waiting, survivor, eliminated] = match.riders
+  Object.assign(waiting, { alive: false, lives: 2, respawnAt: match.tick + ticks(30) })
+  Object.assign(eliminated, { alive: false, lives: 0 })
+  position(survivor, -25, 45, 0, 18)
+  survivor.out = 1
+  match.startedAt = match.tick - TICK_HZ * 20
+  match.step()
+  assert.equal(match.phase, 'playing')
+  assert.deepEqual(match.riders.map(r => r.alive), [true, true, false])
+  assert.ok(match.riders.every(r => r.lives === 0 && r.respawnAt === 0))
+  advance(match, ticks(.2))
+  assert.equal(match.phase, 'break')
+  assert.equal(match.winner, waiting.team)
+  assert.deepEqual(match.riders.map(r => r.alive), [true, false, false])
+  assert.ok(match.riders.every(r => r.lives === 0 && r.respawnAt === 0))
+  advance(match, ticks(PHYSICS.roundBreak))
+  assert.equal(match.round, 2)
+  assert.ok(match.riders.every(r => r.alive && r.lives === 3))
+})
+test('a racer with a pending respawn keeps their team eligible', () => {
+  const match = get({ lives: 2, respawnTime: .2, spawnProtection: .2 })
+  position(match.riders[0], 0, 38.9, 0, 38)
+  match.riders[0].protectedUntil = 0
+  addTrail(match, wall)
+  advance(match, ticks(1 / 30))
+  assert.equal(match.phase, 'playing')
+  assert.equal(match.riders[0].alive, false)
+  advance(match, ticks(.22))
+  assert.equal(match.riders[0].alive, true)
+  assert.equal(match.riders[0].lives, 1)
+  assert.ok(match.riders[0].protectedUntil > match.tick)
+})
+
+test('only surviving teammates can drive during a round break and separate wins tie the match', () => {
+  const roster = [drivers[0], { id: 'ally', team: 0, name: 'Ally' }, drivers[1], { id: 'rival', team: 1, name: 'Rival' }]
+  const match = get({ lives: 2, rounds: 2, respawnTime: .2, shrinking: false }, roster)
+  const finishRound = (team, keepAlive) => {
+    for (const rider of match.riders) {
+      rider.protectedUntil = 0
+      if (keepAlive(rider)) position(rider, rider.x, rider.z, 0, 16)
+      else if (rider.team !== team) rider.lives = 1
+    }
+    match.step()
+    assert.equal(match.phase, 'break')
+    assert.equal(match.winner, team)
+  }
+  finishRound(0, rider => rider.id === 'a')
+  const ally = match.riders[1]
+  assert.equal(ally.lives, 1)
+  assert.equal(ally.alive, false)
+  const allyZ = ally.z
+  const startZ = match.riders[0].z
+  advance(match, ticks(.4))
+  assert.ok(match.riders[0].z > startZ + 4)
+  assert.equal(match.riders[1].alive, false, 'the winning team’s eliminated player stays eliminated')
+  assert.equal(match.riders[1].z, allyZ)
+  assert.equal(match.snapshot().activeTrails, 0)
+
+  advance(match, match.phaseEnd - match.tick)
+  assert.equal(match.phase, 'countdown')
+  assert.equal(match.winner, null)
+  assert.ok(match.riders.every(rider => rider.alive && rider.lives === 2))
+  advance(match, ticks(PHYSICS.countdown))
+  finishRound(1, rider => rider.team === 1)
+  advance(match, ticks(PHYSICS.roundBreak))
+  const final = match.snapshot()
+  assert.equal(final.phase, 'finished')
+  assert.deepEqual(final.scores, { 0: 1, 1: 1 })
+  assert.equal(final.winner, null)
+})
+

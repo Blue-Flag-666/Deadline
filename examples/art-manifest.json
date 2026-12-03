@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "bike": "/art/examples/ion-bike.glb",
+  "arenas": { "meridian": "/art/examples/ion-deck.glb" },
+  "engineAudio": null,
+  "theme": { "floor": "#121122", "rail": "#34294c", "trim": "#9471de", "fog": "#100b1a" },
+  "explosion": { "sparks": 44, "smoke": 12, "duration": 1.25, "speed": 15, "ringSize": 16, "flash": 0.6, "shake": 0.2, "color": "#ff8669", "smokeColor": "#786288", "sound": "/art/examples/ion-impact.wav" }
+}

@@ -1,0 +1,87 @@
+{
+  "recordedAt": "2026-11-29T05:18:42.560Z",
+  "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "screen": [
+    800,
+    600
+  ],
+  "devicePixelRatio": 1,
+  "backend": "WebGL",
+  "gpu": {
+    "vendor": "Google Inc. (NVIDIA)",
+    "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 (0x00001F11) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
+  },
+  "renderSize": [
+    1920,
+    1080
+  ],
+  "viewport": [
+    1920,
+    1080
+  ],
+  "arena": "meridian",
+  "mode": "solo",
+  "rules": {
+    "lives": 999,
+    "rounds": 1,
+    "trailTime": 600,
+    "friendlyFire": false,
+    "shrinking": true,
+    "shrinkStart": 40,
+    "shrinkDuration": 20,
+    "shrinkHold": 10,
+    "shrinkSpeed": 0.22,
+    "outsideTime": 5,
+    "respawnTime": 0.3,
+    "spawnProtection": 2
+  },
+  "graphics": {
+    "scale": 1,
+    "bloom": true,
+    "shadows": true,
+    "particles": true,
+    "dynamic": false,
+    "fps": 0,
+    "fov": 66,
+    "shake": true,
+    "speedFx": true,
+    "backend": "webgl"
+  },
+  "durationSec": 64,
+  "frames": 3641,
+  "averageFps": 59.99,
+  "browserCallbackFps": 59.99,
+  "snapshotHz": 228.11,
+  "framesSkippedByCap": 0,
+  "p95FrameMs": 16.8,
+  "p95RenderCpuMs": 10.2,
+  "renderStages": {
+    "p95DrawCalls": 431,
+    "p95TrailUploadMs": 0.2,
+    "p95SceneSubmitMs": 9.8
+  },
+  "p95RttMs": null,
+  "rttSamples": 0,
+  "p95InputToRenderMs": 17.1,
+  "inputSamples": 31,
+  "inputBySource": {
+    "keyboard": {
+      "samples": 31,
+      "p95Ms": 17.1,
+      "p95ToPredictionMs": 0.3,
+      "p95PredictionToRenderMs": 16.9
+    },
+    "touch": {
+      "samples": 0,
+      "p95Ms": null,
+      "p95ToPredictionMs": null,
+      "p95PredictionToRenderMs": null
+    }
+  },
+  "generatedTrailSegments": 6993,
+  "peakActiveTrailSegments": 1177,
+  "observedRingStage": 1,
+  "lastRoundPlayTimeSec": 60.675,
+  "entrants": 8
+}

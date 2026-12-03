@@ -1,0 +1,193 @@
+{
+  "recordedAt": "2026-12-03T05:19:19.411Z",
+  "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "screen": [
+    800,
+    600
+  ],
+  "devicePixelRatio": 1,
+  "backend": "WebGL",
+  "gpu": {
+    "vendor": "Google Inc. (NVIDIA)",
+    "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 (0x00001F11) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
+  },
+  "renderSize": [
+    1920,
+    1080
+  ],
+  "viewport": [
+    1920,
+    1080
+  ],
+  "arena": "meridian",
+  "mode": "solo",
+  "rules": {
+    "lives": 999,
+    "rounds": 1,
+    "trailTime": 600,
+    "minimumSpeed": 25,
+    "friendlyFire": false,
+    "shrinking": true,
+    "shrinkStart": 612,
+    "shrinkDuration": 20,
+    "shrinkHold": 10,
+    "shrinkSpeed": 0.22,
+    "outsideTime": 5,
+    "respawnTime": 0.3,
+    "spawnProtection": 2
+  },
+  "graphics": {
+    "scale": 1,
+    "bloom": true,
+    "shadows": true,
+    "particles": true,
+    "dynamic": false,
+    "fps": 0,
+    "fov": 66,
+    "shake": true,
+    "speedFx": true,
+    "backend": "webgl"
+  },
+  "durationSec": 904,
+  "frames": 107991,
+  "averageFps": 119.91,
+  "frameWindowSec": 60,
+  "frameTimeline": [
+    {
+      "startSec": 0,
+      "frames": 6832,
+      "averageFps": 119.91,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 60,
+      "frames": 7192,
+      "averageFps": 119.86,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 120,
+      "frames": 7195,
+      "averageFps": 119.93,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 180,
+      "frames": 7191,
+      "averageFps": 119.85,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 240,
+      "frames": 7196,
+      "averageFps": 119.93,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 300,
+      "frames": 7194,
+      "averageFps": 119.9,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 360,
+      "frames": 7198,
+      "averageFps": 119.96,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 420,
+      "frames": 7193,
+      "averageFps": 119.9,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 480,
+      "frames": 7195,
+      "averageFps": 119.91,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 540,
+      "frames": 7196,
+      "averageFps": 119.93,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 600,
+      "frames": 7192,
+      "averageFps": 119.86,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 660,
+      "frames": 7196,
+      "averageFps": 119.93,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 720,
+      "frames": 7195,
+      "averageFps": 119.93,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 780,
+      "frames": 7195,
+      "averageFps": 119.91,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 840,
+      "frames": 7198,
+      "averageFps": 119.96,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 900,
+      "frames": 433,
+      "averageFps": 120,
+      "p95FrameMs": 8.5
+    }
+  ],
+  "browserCallbackFps": 119.91,
+  "snapshotHz": 219.68,
+  "framesSkippedByCap": 0,
+  "p95FrameMs": 8.5,
+  "p95RenderCpuMs": 5.2,
+  "renderStages": {
+    "p95DrawCalls": 455,
+    "p95TrailUploadMs": 0.1,
+    "totalTrailUploadBytes": 8861376,
+    "p95TrailUploadBytes": 192,
+    "p95SceneSubmitMs": 5.1,
+    "gpuFrameSamples": 0,
+    "p95GpuFrameMs": null,
+    "gpuPassSamples": 0,
+    "p95GpuPassMs": null
+  },
+  "p95RttMs": null,
+  "rttSamples": 0,
+  "p95InputToRenderMs": 8.8,
+  "inputSamples": 443,
+  "inputBySource": {
+    "keyboard": {
+      "samples": 443,
+      "p95Ms": 8.8,
+      "p95ToPredictionMs": 0.1,
+      "p95PredictionToRenderMs": 8.7
+    },
+    "touch": {
+      "samples": 0,
+      "p95Ms": null,
+      "p95ToPredictionMs": null,
+      "p95PredictionToRenderMs": null
+    }
+  },
+  "generatedTrailSegments": 101255,
+  "peakActiveTrailSegments": 2334,
+  "observedRingStage": 2,
+  "lastRoundPlayTimeSec": 900.5875,
+  "entrants": 8
+}

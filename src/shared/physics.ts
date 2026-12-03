@@ -1,0 +1,251 @@
+import { PHYSICS as P, POWERTRAIN, SKILL_BALL, TICK_HZ } from '../config/defaults.ts'
+import { rampSurface } from './maps.ts'
+import type { Arena, Point } from './maps.ts'
+import type { Input, Rider, Trail } from './protocol.ts'
+import { driveTorque, startPowertrain, stepPowertrain } from './powertrain.ts'
+const DT = 1 / TICK_HZ
+export function clamp(n: number, min: number, max: number) { return Math.max(min, Math.min(max, n)) }
+export function mix(a: number, b: number, t: number) { return a + (b - a) * t }
+export function skillBallHit(start: Point, end: Point, center: Point) {
+  const x = start.x - center.x, y = start.y - center.y, z = start.z - center.z
+  const c = x * x + y * y + z * z - SKILL_BALL.collectRadius ** 2
+  if (c <= 0) return 0
+  const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z
+  const a = dx * dx + dy * dy + dz * dz
+  const b = x * dx + y * dy + z * dz
+  if (!a || b >= 0) return
+  const discriminant = b * b - a * c
+  if (discriminant < 0) return
+  const hit = (-b - Math.sqrt(discriminant)) / a
+  if (hit <= 1) return hit
+}
+function turnOnImpact(yaw: number, vx: number, vz: number) {
+  const side = vx * Math.cos(yaw) - vz * Math.sin(yaw)
+  if (Math.abs(side) < 1.2) return yaw
+  const forward = vx * Math.sin(yaw) + vz * Math.cos(yaw)
+  return yaw + clamp(Math.atan2(side, forward), -P.impactYawLimit, P.impactYawLimit)
+}
+function slideAlongSurface(vx: number, vz: number, yaw: number, nx: number, nz: number, steer: number,
+  lift: number | undefined, minimumSpeed: number) {
+  const closing = -(vx * nx + vz * nz)
+  if (closing <= 0) return [vx, vz, yaw, lift] as const
+  let frontImpact = 0
+  if (lift !== undefined && closing > P.wallLiftThreshold) {
+    // A forward-rolling front tire meeting the wall can climb it briefly.
+    const forwardX = Math.sin(yaw), forwardZ = Math.cos(yaw)
+    const facing = Math.max(0, -(forwardX * nx + forwardZ * nz))
+    const roll = vx * forwardX + vz * forwardZ
+    frontImpact = Math.max(0, Math.min(roll, closing) - P.wallLiftThreshold) * facing
+    lift = Math.max(lift, Math.min(P.maxWallLift, frontImpact * P.wallLiftScale))
+  }
+  const tangent = vx * nz - vz * nx
+  const slide = Math.sign(tangent) * Math.max(0, Math.abs(tangent) - closing * P.wallFriction)
+  const rebound = closing > P.bounceThreshold ? Math.min(P.maxWallRebound, closing * P.wallRestitution) : 0
+  const incoming = Math.hypot(closing, tangent)
+  const boost = Math.min(P.maxWallReboundBoost, frontImpact * P.wallReboundBoost)
+  const retained = Math.min(incoming, minimumSpeed + P.wallReboundMargin + boost)
+  if (retained > minimumSpeed && Math.hypot(slide, rebound) < retained) {
+    // Redirect part of a hard impact along the wall so the bike can drive out.
+    const side = Math.abs(tangent) > .6 ? Math.sign(tangent) : -Math.sign(steer) || 1
+    const along = Math.max(Math.abs(slide), retained * .8)
+    const outward = Math.sqrt(retained ** 2 - along ** 2)
+    const nextX = nx * outward + nz * along * side
+    const nextZ = nz * outward - nx * along * side
+    return [nextX, nextZ, Math.atan2(nextX, nextZ), lift] as const
+  }
+  const nextX = nx * rebound + nz * slide
+  const nextZ = nz * rebound - nx * slide
+  return [nextX, nextZ, Math.abs(slide) > 1.2 ? turnOnImpact(yaw, nz * slide, -nx * slide) : yaw, lift] as const
+}
+function groundUnder(arena: Arena, x: number, z: number, bottom: number) {
+  const surface = rampSurface(arena, x, z)
+  for (const block of arena.obstacles) {
+    if (bottom + .06 < block.h || Math.abs(x - block.x) > block.w / 2 || Math.abs(z - block.z) > block.d / 2) continue
+    if (block.h > surface.y) return { y: block.h, gradient: 0, ramp: undefined }
+  }
+  return surface
+}
+export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimumSpeed = P.trailSpeed): Rider {
+  if (!rider.alive) return rider
+  let { x, y, z, vx, vz, vy, yaw, grounded } = rider
+  let skill = rider.skill
+  let jump = false
+  if (input.ability?.startsWith('activate:')) {
+    const usedSeq = Number(input.ability.slice(9))
+    if (Number.isSafeInteger(usedSeq) && usedSeq <= input.seq && usedSeq > (skill?.usedSeq ?? 0)) {
+      const held = skill?.held
+      jump = held === 'jump' && grounded
+      skill = { ...skill, usedSeq, held: jump || held === 'boost' ? undefined : held,
+        boostLeft: held === 'boost' ? SKILL_BALL.boostSeconds : skill?.boostLeft }
+    }
+  }
+  const boost = Math.min(dt, skill?.boostLeft ?? 0)
+  if (boost && skill?.boostLeft) skill = { ...skill, boostLeft: Math.max(0, skill.boostLeft - dt) || undefined }
+  const extraThrust = input.brake > .03 ? 0 : SKILL_BALL.boostAcceleration * boost
+  let wallLift = grounded ? 0 : undefined
+  const speed = Math.hypot(vx, vz)
+  const yawRate = grounded ? input.steer * P.turnRate * clamp(speed / 7, .16, 1) / (1 + speed / 42) : input.steer * .55
+  const airResistance = P.airDrag * speed ** 2
+  // Side load increases tire scrub. Tighter or faster turns dissipate more energy.
+  const tireLoss = grounded ? P.corneringDrag * (speed * yawRate) ** 2 : 0
+  const resistance = P.drag + P.linearDrag * speed + airResistance + tireLoss
+  const powertrain = stepPowertrain(rider.powertrain ?? startPowertrain(speed), speed,
+    Math.max(input.throttle, input.auto ? 1 : 0), input.brake, grounded, resistance, dt)
+  const oldGround = groundUnder(arena, x, z, y - P.halfHeight)
+  if (grounded) {
+    const thrust = input.brake > .03 ? -P.braking * input.brake : P.acceleration * driveTorque(powertrain, speed)
+    const engineBrake = (1 - powertrain.load) * (powertrain.rpm / POWERTRAIN.redline) * Math.min(1, speed / 4) * 1.65
+    const nextSpeed = Math.max(0, speed + (thrust - resistance - engineBrake) * dt + extraThrust)
+    yaw += yawRate * dt
+    const grip = 1 - Math.exp(-16 * dt)
+    vx = mix(vx, Math.sin(yaw) * nextSpeed, grip)
+    vz = mix(vz, Math.cos(yaw) * nextSpeed, grip)
+    const current = Math.hypot(vx, vz)
+    if (current > .0001) { vx *= nextSpeed / current; vz *= nextSpeed / current }
+    vy = vz * oldGround.gradient
+  } else {
+    // With neither tire on the ground, aerodynamic drag still slows the bike.
+    const coast = 1 / (1 + P.airDrag * speed * dt)
+    vx *= coast
+    vz *= coast
+    vx += Math.sin(yaw) * extraThrust
+    vz += Math.cos(yaw) * extraThrust
+    vy -= P.gravity * dt
+    yaw += yawRate * dt
+  }
+  x += vx * dt
+  z += vz * dt
+  let surface = groundUnder(arena, x, z, y - P.halfHeight)
+  if (surface.ramp && surface.ramp !== oldGround.ramp && surface.y > y - P.halfHeight + .3) {
+    const ramp = surface.ramp
+    if (Math.abs(rider.x - ramp.x) > ramp.w / 2) {
+      x = rider.x
+      ;[vx, vz, yaw, wallLift] = slideAlongSurface(vx, vz, yaw, Math.sign(rider.x - ramp.x), 0, input.steer, wallLift, minimumSpeed)
+    } else {
+      z = rider.z
+      ;[vx, vz, yaw, wallLift] = slideAlongSurface(vx, vz, yaw, 0, Math.sign(rider.z - ramp.z) || -ramp.direction, input.steer, wallLift, minimumSpeed)
+    }
+    surface = groundUnder(arena, x, z, y - P.halfHeight)
+  }
+  if (grounded) {
+    if (surface.y + .07 < oldGround.y + vy * dt) {
+      grounded = false
+      y += vy * dt
+    } else {
+      y = surface.y + P.halfHeight
+    }
+  } else {
+    y += vy * dt
+    if (y <= surface.y + P.halfHeight && vy <= vz * surface.gradient) {
+      grounded = true
+      wallLift = 0
+      y = surface.y + P.halfHeight
+      vy = 0
+    }
+  }
+  const edge = arena.half - P.radius
+  if (Math.abs(x) > edge) {
+    x = clamp(x, -edge, edge)
+    ;[vx, vz, yaw, wallLift] = slideAlongSurface(vx, vz, yaw, -Math.sign(x), 0, input.steer, wallLift, minimumSpeed)
+  }
+  if (Math.abs(z) > edge) {
+    z = clamp(z, -edge, edge)
+    ;[vx, vz, yaw, wallLift] = slideAlongSurface(vx, vz, yaw, 0, -Math.sign(z), input.steer, wallLift, minimumSpeed)
+  }
+  for (const o of arena.obstacles) {
+    if (y - P.halfHeight + .001 >= o.h) continue
+    const dx = o.w / 2 + P.radius - Math.abs(x - o.x)
+    const dz = o.d / 2 + P.radius - Math.abs(z - o.z)
+    if (dx <= 0 || dz <= 0) continue
+    if (dx < dz) {
+      const normal = Math.sign(x - o.x) || 1
+      x += dx * normal
+      ;[vx, vz, yaw, wallLift] = slideAlongSurface(vx, vz, yaw, normal, 0, input.steer, wallLift, minimumSpeed)
+    } else {
+      const normal = Math.sign(z - o.z) || 1
+      z += dz * normal
+      ;[vx, vz, yaw, wallLift] = slideAlongSurface(vx, vz, yaw, 0, normal, input.steer, wallLift, minimumSpeed)
+    }
+  }
+  if (wallLift || jump) {
+    grounded = false
+    vy = Math.max(0, vy) + Math.max(wallLift ?? 0, jump ? SKILL_BALL.jumpSpeed : 0)
+  }
+  return { ...rider, x, y, z, vx, vz, vy, yaw, grounded, speed: Math.hypot(vx, vz), ack: input.seq, powertrain, ...(skill ? { skill } : {}) }
+}
+export function collideVehicles(a: Rider, b: Rider) {
+  if (!a.alive || !b.alive || Math.abs(a.y - b.y) > P.halfHeight * 2) return false
+  const d = Math.hypot(a.x - b.x, a.z - b.z)
+  if (d >= P.radius * 2) return false
+  const nx = d > .0001 ? (a.x - b.x) / d : 1
+  const nz = d > .0001 ? (a.z - b.z) / d : 0
+  const overlap = (P.radius * 2 - d) / 2
+  a.x += nx * overlap
+  a.z += nz * overlap
+  b.x -= nx * overlap
+  b.z -= nz * overlap
+  const closing = (a.vx - b.vx) * nx + (a.vz - b.vz) * nz
+  if (closing >= 0) return false
+  const normalImpulse = -closing * (Math.abs(closing) > P.bounceThreshold ? 1 + P.vehicleRestitution : 1) / 2
+  const tangentSpeed = (a.vx - b.vx) * nz - (a.vz - b.vz) * nx
+  const friction = normalImpulse * P.vehicleFriction
+  const tangentImpulse = clamp(-tangentSpeed / 2, -friction, friction)
+  const impulseX = normalImpulse * nx + tangentImpulse * nz
+  const impulseZ = normalImpulse * nz - tangentImpulse * nx
+  a.vx += impulseX
+  a.vz += impulseZ
+  b.vx -= impulseX
+  b.vz -= impulseZ
+  for (const r of [a, b]) {
+    r.speed = Math.hypot(r.vx, r.vz)
+    r.yaw = turnOnImpact(r.yaw, r.vx, r.vz)
+  }
+  return true
+}
+// Parametric segment clipping against a convex volume. The wall has sloped
+// top/bottom planes and a bounded horizontal footprint, shared with rendering.
+export function wallHit(start: Point, end: Point, trail: Trail): number | undefined {
+  const dx = trail.b.x - trail.a.x
+  const dz = trail.b.z - trail.a.z
+  const length = Math.hypot(dx, dz)
+  if (length < .00001) return
+  const ux = dx / length
+  const uz = dz / length
+  const dy = trail.b.y - trail.a.y
+  const local = (point: Point) => {
+    const x = point.x - trail.a.x
+    const z = point.z - trail.a.z
+    const along = x * ux + z * uz
+    return [along, x * uz - z * ux, point.y - trail.a.y - dy * along / length]
+  }
+  const a = local(start)
+  const b = local(end)
+  const low = [-P.radius, -P.radius - P.wallThickness / 2, -P.halfHeight]
+  const high = [length + P.radius, P.radius + P.wallThickness / 2, P.wallHeight + P.halfHeight]
+  let enter = 0
+  let exit = 1
+  for (let i = 0; i < 3; i++) {
+    const delta = b[i] - a[i]
+    if (Math.abs(delta) < .000001) {
+      if (a[i] < low[i] || a[i] > high[i]) return
+      continue
+    }
+    const first = (low[i] - a[i]) / delta
+    const last = (high[i] - a[i]) / delta
+    enter = Math.max(enter, Math.min(first, last))
+    exit = Math.min(exit, Math.max(first, last))
+    if (enter > exit) return
+  }
+  return enter
+}
+
+export function wallIsAirborneAtHit(start: Point, end: Point, trail: Trail, arena: Arena) {
+  const hit = wallHit(start, end, trail)
+  if (hit === undefined) return false
+  const dx = trail.b.x - trail.a.x, dz = trail.b.z - trail.a.z
+  const x = mix(start.x, end.x, hit), z = mix(start.z, end.z, hit)
+  const along = clamp(((x - trail.a.x) * dx + (z - trail.a.z) * dz) / (dx * dx + dz * dz), 0, 1)
+  const bottom = mix(trail.a.y, trail.b.y, along)
+  return bottom - groundUnder(arena, mix(trail.a.x, trail.b.x, along), mix(trail.a.z, trail.b.z, along), bottom).y > .4
+}
+

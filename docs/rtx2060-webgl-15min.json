@@ -1,0 +1,65 @@
+{
+  "recordedAt": "2026-11-19T18:23:59.361Z",
+  "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/157.0.0.0 Safari/537.36",
+  "screen": [
+    800,
+    600
+  ],
+  "devicePixelRatio": 1,
+  "backend": "WebGL",
+  "gpu": {
+    "vendor": "Google Inc. (NVIDIA)",
+    "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 (0x00001F11) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
+  },
+  "renderSize": [
+    1920,
+    1080
+  ],
+  "viewport": [
+    1920,
+    1080
+  ],
+  "arena": "meridian",
+  "mode": "solo",
+  "rules": {
+    "lives": 999,
+    "rounds": 1,
+    "trailTime": 600,
+    "friendlyFire": false,
+    "shrinking": true,
+    "shrinkStart": 612,
+    "shrinkDuration": 20,
+    "shrinkHold": 10,
+    "shrinkSpeed": 0.22,
+    "outsideTime": 5,
+    "respawnTime": 0.3,
+    "spawnProtection": 2,
+    "stallSpeed": 6,
+    "impactGrace": 1.5
+  },
+  "graphics": {
+    "scale": 1,
+    "bloom": true,
+    "shadows": true,
+    "particles": true,
+    "dynamic": false,
+    "fps": 0,
+    "fov": 66,
+    "shake": true,
+    "speedFx": true,
+    "backend": "webgl"
+  },
+  "durationSec": 902,
+  "frames": 89274,
+  "p95FrameMs": 10.6,
+  "p95RenderCpuMs": 7.2,
+  "p95RttMs": null,
+  "p95InputToRenderMs": 158.1,
+  "inputSamples": 457,
+  "generatedTrailSegments": 8333,
+  "peakActiveTrailSegments": 5297,
+  "observedRingStage": 2,
+  "lastRoundPlayTimeSec": 898.95,
+  "entrants": 8
+}

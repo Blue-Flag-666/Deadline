@@ -1,0 +1,91 @@
+{
+  "recordedAt": "2026-11-29T07:01:43.495Z",
+  "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "screen": [
+    800,
+    600
+  ],
+  "devicePixelRatio": 1,
+  "backend": "WebGPU",
+  "gpu": {
+    "vendor": "nvidia",
+    "renderer": "turing",
+    "version": "unknown version"
+  },
+  "renderSize": [
+    1920,
+    1080
+  ],
+  "viewport": [
+    1920,
+    1080
+  ],
+  "arena": "meridian",
+  "mode": "solo",
+  "rules": {
+    "lives": 999,
+    "rounds": 1,
+    "trailTime": 600,
+    "friendlyFire": false,
+    "shrinking": true,
+    "shrinkStart": 30,
+    "shrinkDuration": 20,
+    "shrinkHold": 10,
+    "shrinkSpeed": 0.22,
+    "outsideTime": 5,
+    "respawnTime": 0.3,
+    "spawnProtection": 2
+  },
+  "graphics": {
+    "scale": 1,
+    "bloom": true,
+    "shadows": true,
+    "particles": true,
+    "dynamic": false,
+    "fps": 0,
+    "fov": 66,
+    "shake": true,
+    "speedFx": true,
+    "backend": "webgpu"
+  },
+  "durationSec": 50,
+  "frames": 2611,
+  "averageFps": 55.99,
+  "browserCallbackFps": 55.99,
+  "snapshotHz": 225.78,
+  "framesSkippedByCap": 0,
+  "p95FrameMs": 18.6,
+  "p95RenderCpuMs": 6.6,
+  "renderStages": {
+    "p95DrawCalls": 409,
+    "p95TrailUploadMs": 0.1,
+    "p95SceneSubmitMs": 6.5,
+    "gpuFrameSamples": 0,
+    "p95GpuFrameMs": null,
+    "gpuPassSamples": 2602,
+    "p95GpuPassMs": 1.84
+  },
+  "p95RttMs": null,
+  "rttSamples": 0,
+  "p95InputToRenderMs": 17.6,
+  "inputSamples": 24,
+  "inputBySource": {
+    "keyboard": {
+      "samples": 24,
+      "p95Ms": 17.6,
+      "p95ToPredictionMs": 0.1,
+      "p95PredictionToRenderMs": 17.6
+    },
+    "touch": {
+      "samples": 0,
+      "p95Ms": null,
+      "p95ToPredictionMs": null,
+      "p95PredictionToRenderMs": null
+    }
+  },
+  "generatedTrailSegments": 5010,
+  "peakActiveTrailSegments": 903,
+  "observedRingStage": 1,
+  "lastRoundPlayTimeSec": 46.63333333333333,
+  "entrants": 8
+}

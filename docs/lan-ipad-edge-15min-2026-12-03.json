@@ -1,0 +1,199 @@
+{
+  "recordedAt": "2026-12-03T04:26:41.948Z",
+  "browser": "Mozilla/5.0 (iPad; CPU OS 27_2_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) EdgiOS/158.0.4370.45 Version/27.0 Mobile/15E148 Safari/604.1",
+  "screen": [
+    970,
+    1408
+  ],
+  "devicePixelRatio": 2,
+  "backend": "WebGL",
+  "gpu": {
+    "vendor": "Apple Inc.",
+    "renderer": "Apple GPU",
+    "version": "WebGL 2.0"
+  },
+  "renderSize": [
+    1408,
+    822
+  ],
+  "viewport": [
+    1408,
+    822
+  ],
+  "arena": "meridian",
+  "mode": "local",
+  "rules": {
+    "lives": 999,
+    "rounds": 1,
+    "trailTime": 600,
+    "minimumSpeed": 25,
+    "friendlyFire": false,
+    "shrinking": true,
+    "shrinkStart": 612,
+    "shrinkDuration": 20,
+    "shrinkHold": 10,
+    "shrinkSpeed": 0.22,
+    "outsideTime": 5,
+    "respawnTime": 0.3,
+    "spawnProtection": 2
+  },
+  "graphics": {
+    "scale": 1,
+    "bloom": true,
+    "shadows": true,
+    "particles": true,
+    "dynamic": false,
+    "fps": 1000,
+    "fov": 66,
+    "shake": true,
+    "speedFx": true,
+    "backend": "auto"
+  },
+  "durationSec": 1004,
+  "frames": 66599,
+  "averageFps": 68.33,
+  "frameWindowSec": 60,
+  "frameTimeline": [
+    {
+      "startSec": 0,
+      "frames": 5531,
+      "averageFps": 96.94,
+      "p95FrameMs": 15
+    },
+    {
+      "startSec": 60,
+      "frames": 5113,
+      "averageFps": 85.21,
+      "p95FrameMs": 16
+    },
+    {
+      "startSec": 120,
+      "frames": 5112,
+      "averageFps": 85.21,
+      "p95FrameMs": 15
+    },
+    {
+      "startSec": 180,
+      "frames": 4924,
+      "averageFps": 82.06,
+      "p95FrameMs": 16
+    },
+    {
+      "startSec": 240,
+      "frames": 4963,
+      "averageFps": 82.72,
+      "p95FrameMs": 17
+    },
+    {
+      "startSec": 300,
+      "frames": 2391,
+      "averageFps": 71.96,
+      "p95FrameMs": 17
+    },
+    {
+      "startSec": 360,
+      "frames": 3600,
+      "averageFps": 60,
+      "p95FrameMs": 17
+    },
+    {
+      "startSec": 420,
+      "frames": 3600,
+      "averageFps": 60,
+      "p95FrameMs": 17
+    },
+    {
+      "startSec": 480,
+      "frames": 3600,
+      "averageFps": 60,
+      "p95FrameMs": 17
+    },
+    {
+      "startSec": 540,
+      "frames": 3599,
+      "averageFps": 59.99,
+      "p95FrameMs": 17
+    },
+    {
+      "startSec": 600,
+      "frames": 3589,
+      "averageFps": 59.82,
+      "p95FrameMs": 17
+    },
+    {
+      "startSec": 660,
+      "frames": 3597,
+      "averageFps": 59.95,
+      "p95FrameMs": 19
+    },
+    {
+      "startSec": 720,
+      "frames": 3599,
+      "averageFps": 59.98,
+      "p95FrameMs": 18
+    },
+    {
+      "startSec": 780,
+      "frames": 3599,
+      "averageFps": 59.98,
+      "p95FrameMs": 20
+    },
+    {
+      "startSec": 840,
+      "frames": 3523,
+      "averageFps": 58.71,
+      "p95FrameMs": 18
+    },
+    {
+      "startSec": 900,
+      "frames": 3599,
+      "averageFps": 59.98,
+      "p95FrameMs": 18
+    },
+    {
+      "startSec": 960,
+      "frames": 2660,
+      "averageFps": 60,
+      "p95FrameMs": 17
+    }
+  ],
+  "browserCallbackFps": 68.41,
+  "snapshotHz": 138.8,
+  "framesSkippedByCap": 71,
+  "p95FrameMs": 17,
+  "p95RenderCpuMs": 11,
+  "renderStages": {
+    "p95DrawCalls": 318,
+    "p95TrailUploadMs": 0,
+    "totalTrailUploadBytes": 9368832,
+    "p95TrailUploadBytes": 256,
+    "p95SceneSubmitMs": 11,
+    "gpuFrameSamples": 0,
+    "p95GpuFrameMs": null,
+    "gpuPassSamples": 0,
+    "p95GpuPassMs": null
+  },
+  "p95RttMs": 16,
+  "rttSamples": 978,
+  "p95InputToRenderMs": 18,
+  "inputSamples": 179,
+  "inputBySource": {
+    "keyboard": {
+      "samples": 0,
+      "p95Ms": null,
+      "p95ToPredictionMs": null,
+      "p95PredictionToRenderMs": null
+    },
+    "touch": {
+      "samples": 179,
+      "p95Ms": 18,
+      "p95ToPredictionMs": 0,
+      "p95PredictionToRenderMs": 18
+    }
+  },
+  "generatedTrailSegments": 95423,
+  "peakActiveTrailSegments": 2365,
+  "observedRingStage": 2,
+  "lastRoundPlayTimeSec": 1001.425,
+  "entrants": 8
+}

@@ -1,0 +1,93 @@
+{
+  "recordedAt": "2026-11-29T11:10:48.359Z",
+  "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "screen": [
+    800,
+    600
+  ],
+  "devicePixelRatio": 1,
+  "backend": "WebGL",
+  "gpu": {
+    "vendor": "Google Inc. (NVIDIA)",
+    "renderer": "ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 (0x00001F11) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)"
+  },
+  "renderSize": [
+    1920,
+    1080
+  ],
+  "viewport": [
+    1920,
+    1080
+  ],
+  "arena": "meridian",
+  "mode": "solo",
+  "rules": {
+    "lives": 999,
+    "rounds": 1,
+    "trailTime": 600,
+    "friendlyFire": false,
+    "shrinking": true,
+    "shrinkStart": 612,
+    "shrinkDuration": 20,
+    "shrinkHold": 10,
+    "shrinkSpeed": 0.22,
+    "outsideTime": 5,
+    "respawnTime": 0.3,
+    "spawnProtection": 2
+  },
+  "graphics": {
+    "scale": 1,
+    "bloom": true,
+    "shadows": true,
+    "particles": true,
+    "dynamic": false,
+    "fps": 0,
+    "fov": 66,
+    "shake": true,
+    "speedFx": true,
+    "backend": "webgl"
+  },
+  "durationSec": 904,
+  "frames": 107561,
+  "averageFps": 119.37,
+  "browserCallbackFps": 119.37,
+  "snapshotHz": 222.75,
+  "framesSkippedByCap": 0,
+  "p95FrameMs": 8.5,
+  "p95RenderCpuMs": 6.3,
+  "renderStages": {
+    "p95DrawCalls": 414,
+    "p95TrailUploadMs": 0.1,
+    "totalTrailUploadBytes": 8087424,
+    "p95TrailUploadBytes": 192,
+    "p95SceneSubmitMs": 6.1,
+    "gpuFrameSamples": 0,
+    "p95GpuFrameMs": null,
+    "gpuPassSamples": 0,
+    "p95GpuPassMs": null
+  },
+  "p95RttMs": null,
+  "rttSamples": 0,
+  "p95InputToRenderMs": 8.7,
+  "inputSamples": 441,
+  "inputBySource": {
+    "keyboard": {
+      "samples": 441,
+      "p95Ms": 8.7,
+      "p95ToPredictionMs": 0.1,
+      "p95PredictionToRenderMs": 8.6
+    },
+    "touch": {
+      "samples": 0,
+      "p95Ms": null,
+      "p95ToPredictionMs": null,
+      "p95PredictionToRenderMs": null
+    }
+  },
+  "generatedTrailSegments": 96351,
+  "peakActiveTrailSegments": 1448,
+  "observedRingStage": 2,
+  "lastRoundPlayTimeSec": 901.0333333333333,
+  "entrants": 8
+}

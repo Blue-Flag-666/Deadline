@@ -1,0 +1,4 @@
+elapsed_s,gpu,temp_c,graphics_mhz,util_pct,power_w,sw_thermal_limit,hw_thermal_limit
+1,NVIDIA GeForce RTX 2060, 50.60, 960, 29, 36.93, Not Active, Not Active
+60,NVIDIA GeForce RTX 2060, 53.00, 1470, 26, 42.22, Not Active, Not Active
+120,NVIDIA GeForce RTX 2060, 52.60, 975, 36, 35.39, Not Active, Not Active

@@ -1,0 +1,30 @@
+{
+  "environment": {
+    "os": "win32 10.0.26200",
+    "node": "v24.22.3",
+    "transport": "WebSocket / IPv4 loopback, host and clients on the same computer, no browser",
+    "arena": "meridian",
+    "seats": 8,
+    "teams": 4,
+    "trailLifetimeSeconds": 600,
+    "shrink": false
+  },
+  "durationSeconds": 29.999,
+  "simulatedSeconds": 30,
+  "frames": 57590,
+  "inputAckSamples": 12640,
+  "inputAckP95Ms": 5.677,
+  "rttSamples": 520,
+  "rttP95Ms": 0.759,
+  "maxClientRttP95Ms": 0.933,
+  "frameArrivalIntervalP95Ms": 5.825,
+  "peakTailSegments": 832,
+  "payloadMiB": 275.2,
+  "trailCountMismatches": 0,
+  "reconnect": {
+    "fullTrailSegments": 630,
+    "tick": 4081,
+    "trailCursor": 1699,
+    "rejoinToAckMs": 27.82
+  }
+}

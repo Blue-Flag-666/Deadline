@@ -1,0 +1,77 @@
+{
+  "recordedAt": "2026-11-20T01:44:00.214Z",
+  "browser": "Mozilla/5.0 (iPad; CPU OS 27_2_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) EdgiOS/157.0.4341.57 Version/27.0 Mobile/15E148 Safari/604.1",
+  "screen": [
+    970,
+    1408
+  ],
+  "devicePixelRatio": 2,
+  "backend": "WebGL",
+  "gpu": {
+    "vendor": "Apple Inc.",
+    "renderer": "Apple GPU",
+    "version": "WebGL 2.0"
+  },
+  "renderSize": [
+    700,
+    409
+  ],
+  "viewport": [
+    880,
+    514
+  ],
+  "arena": "meridian",
+  "mode": "local",
+  "rules": {
+    "lives": 999,
+    "rounds": 1,
+    "trailTime": 600,
+    "friendlyFire": false,
+    "shrinking": true,
+    "shrinkStart": 612,
+    "shrinkDuration": 20,
+    "shrinkHold": 10,
+    "shrinkSpeed": 0.22,
+    "outsideTime": 5,
+    "respawnTime": 0.3,
+    "spawnProtection": 2,
+    "stallSpeed": 6,
+    "impactGrace": 1.5
+  },
+  "graphics": {
+    "scale": 0.79,
+    "bloom": true,
+    "shadows": false,
+    "particles": true,
+    "dynamic": true,
+    "fps": 0,
+    "fov": 66,
+    "shake": true,
+    "speedFx": true,
+    "backend": "auto"
+  },
+  "durationSec": 185,
+  "frames": 8563,
+  "averageFps": 47.01,
+  "p95FrameMs": 30,
+  "p95RenderCpuMs": 25,
+  "p95RttMs": 28,
+  "rttSamples": 183,
+  "p95InputToRenderMs": 55,
+  "inputSamples": 16,
+  "inputBySource": {
+    "keyboard": {
+      "samples": 0,
+      "p95Ms": null
+    },
+    "touch": {
+      "samples": 16,
+      "p95Ms": 55
+    }
+  },
+  "generatedTrailSegments": 3653,
+  "peakActiveTrailSegments": 3653,
+  "observedRingStage": 0,
+  "lastRoundPlayTimeSec": 182.15,
+  "entrants": 8
+}

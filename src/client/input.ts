@@ -1,0 +1,347 @@
+import { COLORS, DEFAULT_KEYS, DEFAULT_PAD, DEFAULT_PAD_MENU, QUALITY, TICK_HZ } from '../config/defaults.ts'
+import { clamp } from '../shared/physics.ts'
+import { NEUTRAL } from '../shared/protocol.ts'
+import type { Input } from '../shared/protocol.ts'
+import type { Graphics } from './render.ts'
+export type Action = keyof typeof DEFAULT_KEYS
+export type MenuAction = keyof typeof DEFAULT_PAD_MENU
+export const MENU_ACTIONS: Record<MenuAction, string> = { confirm: '菜单确认', back: '菜单返回', pause: '暂停／继续',
+  up: '菜单上移', down: '菜单下移', left: '菜单左移', right: '菜单右移' }
+export type TouchAction = 'steer' | 'throttle' | 'brake' | 'view' | 'rear' | 'skill'
+export type TouchPosition = { x: number; y: number; size: number }
+export const ACTIONS: Record<Action, string> = { left: '左转', right: '右转', throttle: '油门', brake: '刹车', view: '切换视角', rear: '回头观察', skill: '使用技能' }
+export const TOUCH_LABELS: Record<TouchAction, string> = { steer: '转向', throttle: '油门', brake: '刹车', view: '视角', rear: '回头', skill: '技能' }
+export const TOUCH_DEFAULTS: Record<TouchAction, TouchPosition> = {
+  steer: { x: 12, y: 81, size: 110 }, throttle: { x: 90, y: 79, size: 75 },
+  brake: { x: 77, y: 86, size: 62 }, view: { x: 91, y: 52, size: 52 }, rear: { x: 81, y: 61, size: 57 },
+  skill: { x: 72, y: 63, size: 54 },
+}
+export type Preferences = {
+  keys: Record<Action, string[]>; pad: Record<Action, string>; padMenu: Record<MenuAction, string>; padDevice: string; auto: boolean;
+  volume: number; deadzone: number; name: string; color: number; preset: 'auto' | 'low' | 'medium' | 'high' | 'custom';
+  graphics: Graphics; touchMode: 'joystick' | 'drag' | 'gyro'; opacity: number;
+  gyroSensitivity: number; gyroDeadzone: number; dragSensitivity: number;
+  positions: Record<TouchAction, TouchPosition>
+}
+export function defaults(): Preferences {
+  return { keys: structuredClone(DEFAULT_KEYS), pad: { ...DEFAULT_PAD }, padMenu: { ...DEFAULT_PAD_MENU }, padDevice: '', auto: false, volume: .55,
+    deadzone: .18, name: '车手', color: 0, preset: 'auto', graphics: { ...QUALITY.medium, dynamic: true, fps: 0, fov: 66,
+      shake: true, speedFx: true, backend: 'auto' }, touchMode: 'joystick', opacity: .76,
+    gyroSensitivity: 1, gyroDeadzone: 3, dragSensitivity: 1, positions: structuredClone(TOUCH_DEFAULTS) }
+}
+const STORE = 'deadline/preferences/v1'
+export function readPreferences(): Preferences {
+  const baseline = defaults()
+  try {
+    const value = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Preferences>
+    const color = Number.isInteger(value.color) && COLORS[value.color!] ? value.color! : baseline.color
+    return { ...baseline, ...value, color, keys: { ...baseline.keys, ...value.keys }, pad: { ...baseline.pad, ...value.pad },
+      padMenu: { ...baseline.padMenu, ...value.padMenu },
+      graphics: { ...baseline.graphics, ...value.graphics }, positions: { ...baseline.positions, ...value.positions } }
+  } catch { return baseline }
+}
+export function savePreferences(value: Preferences) {
+  try { localStorage.setItem(STORE, JSON.stringify(value)) } catch { /* private browsing */ }
+}
+export function touchDevice() { return matchMedia('(any-pointer: coarse)').matches || navigator.maxTouchPoints > 0 }
+function gyroScreenAngle() {
+  return screen.orientation?.angle ?? (window as Window & { orientation?: number }).orientation ?? 0
+}
+export function autoGraphics() {
+  return touchDevice() ? { ...QUALITY.medium, bloom: false, scale: .79 } : { ...QUALITY.high, scale: 1 }
+}
+function rawPads() {
+  try {
+    return navigator.getGamepads?.() ?? []
+  }
+  catch { return [] }
+}
+export function listPads() { return Array.from(rawPads()).filter((pad): pad is Gamepad => !!pad?.connected) }
+export function padDeviceKey(pad: Gamepad) { return JSON.stringify([pad.id, pad.index]) }
+export function getPad(selection = '') {
+  let match: Gamepad | undefined
+  let matchingDevices = 0
+  const identity = selection.slice(0, selection.lastIndexOf(','))
+  for (const pad of rawPads()) {
+    if (!pad?.connected) continue
+    if (!selection) return pad
+    const key = padDeviceKey(pad)
+    if (key === selection) return pad
+    if (key.slice(0, key.lastIndexOf(',')) === identity) { match = pad; matchingDevices++ }
+  }
+  return matchingDevices === 1 ? match : undefined
+}
+export function analog(pad: Gamepad | undefined, code: string, deadzone: number) {
+  if (!pad) return 0
+  if (code.startsWith('b')) return pad.buttons[Number(code.slice(1))]?.value ?? 0
+  if (!/^a\d+[+-]$/.test(code)) return 0
+  const value = (pad.axes[Number(code.slice(1, -1))] ?? 0) * (code.endsWith('-') ? -1 : 1)
+  return clamp((value - deadzone) / (1 - deadzone), 0, 1)
+}
+export function pressedPadCodes(selection = '') {
+  const pad = getPad(selection)
+  if (!pad) return []
+  return [
+    ...Array.from(pad.buttons).flatMap((value, index) => value.value > .68 ? ['b' + index] : []),
+    ...Array.from(pad.axes).flatMap((value, index) => Math.abs(value) > .72 ? ['a' + index + (value < 0 ? '-' : '+')] : []),
+  ]
+}
+export function padLabel(code: string) {
+  const names: Record<string, string> = { 'a0+': '左摇杆 →', 'a0-': '左摇杆 ←', b0: 'A／×', b1: 'B／○', b2: 'X／□', b9: 'Menu／Options', b7: 'RT／R2', b6: 'LT／L2', b3: 'Y／△', b11: '右摇杆按下',
+    b12: '十字键 ↑', b13: '十字键 ↓', b14: '十字键 ←', b15: '十字键 →' }
+  return names[code] ?? (code.startsWith('b') ? '按钮 ' + code.slice(1) : '轴 ' + code.slice(1))
+}
+export class Controls {
+  private keys = new Set<string>()
+  private touch = new Map<number, { action: TouchAction; x: number }>()
+  private steeringPointer?: number
+  private layoutDirty = false
+  private turn = 0
+  private keySteer = 0
+  private gyro = 0
+  private gyroOrigin = 0
+  private lastScreenAngle?: number
+  private gyroOn = false
+  private recenter = false
+  private consumedView = false
+  private heldPadSkill = false
+  private skillPress = false
+  private suspended = false
+  private drivingPad = ''
+  private waitForPadRelease = false
+  seq = 0
+  first = false
+  enabled = false
+  editing = false
+  capture?: (event: KeyboardEvent) => void
+  constructor(
+    public preferences: Preferences,
+    private overlay: HTMLElement,
+    private onSave: () => void,
+    private onDriveTouch: () => void,
+  ) {
+    window.addEventListener('keydown', event => {
+      if (this.capture) { event.preventDefault(); this.capture(event); return }
+      if (!this.enabled || this.suspended || (event.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName))) return
+      if (Object.values(preferences.keys).flat().includes(event.code)) event.preventDefault()
+      if (!event.repeat && preferences.keys.skill.includes(event.code)) this.skillPress = true
+      this.keys.add(event.code)
+    })
+    window.addEventListener('keyup', event => this.keys.delete(event.code), true)
+    const interrupt = () => {
+      this.clear()
+      this.waitForPadRelease = true
+    }
+    window.addEventListener('blur', () => {
+      this.suspended = true
+      interrupt()
+    })
+    window.addEventListener('focus', () => {
+      this.suspended = false
+      this.calibrate(true)
+    })
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) interrupt()
+      else this.calibrate(true)
+    })
+    const rotate = () => {
+      if (gyroScreenAngle() !== this.lastScreenAngle) this.calibrate(true)
+    }
+    if (screen.orientation) screen.orientation.addEventListener('change', rotate)
+    else window.addEventListener('orientationchange', rotate)
+    window.addEventListener('pagehide', interrupt)
+    window.addEventListener('pointerup', event => this.releaseTouch(event.pointerId), true)
+    window.addEventListener('pointercancel', event => this.releaseTouch(event.pointerId), true)
+    this.build()
+  }
+  clear() {
+    this.keys.clear()
+    this.clearTouch()
+    this.keySteer = 0
+    this.consumedView = true
+    this.skillPress = false
+    this.heldPadSkill = true
+  }
+  private clearTouch() {
+    this.touch.clear()
+    this.steeringPointer = undefined
+    this.turn = 0
+    this.saveLayout()
+  }
+  private saveLayout() {
+    if (!this.layoutDirty) return
+    this.layoutDirty = false
+    this.onSave()
+  }
+  releaseGamepad() { this.waitForPadRelease = true }
+  private calibrate(onNextSample = false) {
+    this.gyroOrigin = this.gyro
+    this.recenter = onNextSample
+  }
+  async enableGyro() {
+    if (!window.isSecureContext || !('DeviceOrientationEvent' in window)) throw new Error('陀螺仪需要支持传感器的 HTTPS 浏览器')
+    const orientation = DeviceOrientationEvent as typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> }
+    if (orientation.requestPermission && await orientation.requestPermission() !== 'granted') throw new Error('陀螺仪权限未开启')
+    if (this.gyroOn) { this.calibrate(); return }
+    await new Promise<void>((resolve, reject) => {
+      const sample = (event: DeviceOrientationEvent) => {
+        if (event.beta === null || event.gamma === null) return
+        const angle = gyroScreenAngle()
+        const rotated = this.lastScreenAngle !== angle
+        this.lastScreenAngle = angle
+        const rad = angle * Math.PI / 180
+        this.gyro = event.gamma * Math.cos(rad) + event.beta * Math.sin(rad)
+        if (this.recenter || rotated) this.calibrate()
+        if (this.gyroOn) return
+        clearTimeout(timeout)
+        this.gyroOn = true
+        this.calibrate()
+        resolve()
+      }
+      const timeout = window.setTimeout(() => {
+        window.removeEventListener('deviceorientation', sample)
+        reject(new Error('未收到陀螺仪数据，已保留触控转向'))
+      }, 2500)
+      window.addEventListener('deviceorientation', sample)
+    })
+  }
+  build() {
+    this.clearTouch()
+    this.overlay.replaceChildren()
+    this.overlay.classList.toggle('editing', this.editing)
+    this.overlay.dataset.mode = this.preferences.touchMode === 'gyro' && !this.gyroOn ? 'joystick' : this.preferences.touchMode
+    this.overlay.style.setProperty('--touch-opacity', String(this.preferences.opacity))
+    const drag = document.createElement('div')
+    drag.className = 'drag-area'
+    drag.setAttribute('aria-hidden', 'true')
+    this.overlay.append(drag)
+    this.connect(drag, 'steer', false)
+    for (const action of Object.keys(TOUCH_LABELS) as TouchAction[]) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'touch-button touch-' + action
+      button.textContent = TOUCH_LABELS[action]
+      button.setAttribute('aria-label', TOUCH_LABELS[action])
+      this.locate(button, action)
+      this.overlay.append(button)
+      this.connect(button, action, true)
+    }
+  }
+  private locate(node: HTMLElement, action: TouchAction) {
+    const { x, y, size } = this.preferences.positions[action]
+    node.style.left = x + '%'
+    node.style.top = y + '%'
+    node.style.width = node.style.height = size + 'px'
+  }
+  private connect(node: HTMLElement, action: TouchAction, movable: boolean) {
+    node.addEventListener('pointerdown', event => {
+      if (this.editing ? !movable : !this.acceptsInput()) return
+      event.preventDefault()
+      if (!this.editing && action === 'steer') {
+        if (this.steeringPointer !== undefined) return
+        this.steeringPointer = event.pointerId
+      }
+      node.setPointerCapture(event.pointerId)
+      this.touch.set(event.pointerId, { action, x: event.clientX })
+      if (!this.editing && action === 'skill') this.skillPress = true
+      if (!this.editing && action === 'steer' && movable) {
+        const rect = node.getBoundingClientRect()
+        this.updateTouchTurn((event.clientX - rect.x - rect.width / 2) / (.41 * rect.width))
+      }
+      if (!this.editing && (action === 'throttle' || action === 'brake')) this.onDriveTouch()
+    })
+    node.addEventListener('pointermove', event => {
+      const touch = this.touch.get(event.pointerId)
+      if (!touch || !node.hasPointerCapture(event.pointerId)) return
+      if (this.editing && movable) {
+        const rect = this.overlay.getBoundingClientRect()
+        const button = node.getBoundingClientRect()
+        const xEdge = button.width / rect.width * 50
+        const yEdge = button.height / rect.height * 50
+        this.preferences.positions[action].x = clamp((event.clientX - rect.left) / rect.width * 100, xEdge, 100 - xEdge)
+        this.preferences.positions[action].y = clamp((event.clientY - rect.top) / rect.height * 100, yEdge, 100 - yEdge)
+        this.layoutDirty = true
+        this.locate(node, action)
+      } else if (action === 'steer') {
+        const rect = node.getBoundingClientRect()
+        const mid = movable ? rect.x + rect.width / 2 : touch.x
+        const limit = movable ? rect.width * .41 : 95 / this.preferences.dragSensitivity
+        this.updateTouchTurn((event.clientX - mid) / limit)
+      }
+    })
+    node.addEventListener('lostpointercapture', event => this.releaseTouch(event.pointerId))
+  }
+  private releaseTouch(id: number) {
+    const touch = this.touch.get(id)
+    if (!touch) return
+    this.touch.delete(id)
+    if (id === this.steeringPointer) {
+      this.steeringPointer = undefined
+      this.turn = 0
+    }
+    this.saveLayout()
+  }
+  private updateTouchTurn(value: number) {
+    const turn = clamp(value, -1, 1)
+    if (Math.abs(this.turn) < .1 && Math.abs(turn) >= .1) this.onDriveTouch()
+    this.turn = turn
+  }
+  private acceptsInput() { return this.enabled && !this.suspended && !document.hidden }
+  private samplePad() {
+    const pad = getPad(this.preferences.padDevice)
+    const device = pad ? padDeviceKey(pad) : ''
+    if (device !== this.drivingPad) {
+      this.drivingPad = device
+      this.waitForPadRelease = true
+    }
+    if (this.waitForPadRelease) {
+      this.waitForPadRelease = Object.values(this.preferences.pad)
+        .some(code => analog(pad, code, this.preferences.deadzone) > .05)
+      if (this.waitForPadRelease) return undefined
+    }
+    return pad
+  }
+  private state(action: Action, pad: Gamepad | undefined) {
+    for (const key of this.preferences.keys[action]) if (this.keys.has(key)) return 1
+    for (const touch of this.touch.values()) if (touch.action === action) return 1
+    return analog(pad, this.preferences.pad[action], this.preferences.deadzone)
+  }
+  private updateView(pad: Gamepad | undefined) {
+    const view = this.state('view', pad) > .5
+    if (view && !this.consumedView) this.first = !this.first
+    this.consumedView = view
+  }
+  sampleRearView() {
+    if (!this.acceptsInput()) return false
+    const pad = this.samplePad()
+    this.updateView(pad)
+    return this.state('rear', pad) > .5
+  }
+  sampleDriving(): Input {
+    if (!this.acceptsInput()) return { ...NEUTRAL, seq: this.seq }
+    const pad = this.samplePad()
+    this.updateView(pad)
+    const keyRight = this.preferences.keys.right.some(key => this.keys.has(key))
+    const keyLeft = this.preferences.keys.left.some(key => this.keys.has(key))
+    const desired = Number(keyRight) - Number(keyLeft)
+    const steeringStep = .38 * 60 / TICK_HZ
+    this.keySteer += clamp(desired - this.keySteer, -steeringStep, steeringStep)
+    let turn = keyRight || keyLeft ? this.keySteer
+      : analog(pad, this.preferences.pad.right, this.preferences.deadzone) - analog(pad, this.preferences.pad.left, this.preferences.deadzone)
+    if (!turn && !keyRight && !keyLeft) {
+      if (this.preferences.touchMode === 'gyro' && this.gyroOn) {
+        const value = (this.gyro - this.gyroOrigin + 540) % 360 - 180
+        const directional = Math.sign(value) * Math.max(0, Math.abs(value) - this.preferences.gyroDeadzone)
+        turn = clamp(directional * this.preferences.gyroSensitivity / 28, -1, 1)
+      } else turn = this.turn
+      if (!turn) turn = this.keySteer
+    }
+    const heldPadSkill = analog(pad, this.preferences.pad.skill, this.preferences.deadzone) > .5
+    const activate = this.skillPress || (heldPadSkill && !this.heldPadSkill)
+    this.skillPress = false
+    this.heldPadSkill = heldPadSkill
+    return { steer: turn, throttle: this.state('throttle', pad), brake: this.state('brake', pad), auto: this.preferences.auto, seq: this.seq,
+      ...(activate ? { ability: 'activate' } : {}) }
+  }
+}
+

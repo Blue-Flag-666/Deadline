@@ -1,0 +1,114 @@
+{
+  "recordedAt": "2026-12-02T17:59:35.698Z",
+  "browser": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+  "screen": [
+    800,
+    600
+  ],
+  "devicePixelRatio": 1,
+  "backend": "WebGPU",
+  "gpu": {
+    "vendor": "nvidia",
+    "renderer": "turing",
+    "version": "unknown version"
+  },
+  "renderSize": [
+    1920,
+    1080
+  ],
+  "viewport": [
+    1920,
+    1080
+  ],
+  "arena": "meridian",
+  "mode": "solo",
+  "rules": {
+    "lives": 999,
+    "rounds": 1,
+    "trailTime": 600,
+    "friendlyFire": false,
+    "shrinking": true,
+    "shrinkStart": 85,
+    "shrinkDuration": 20,
+    "shrinkHold": 10,
+    "shrinkSpeed": 0.22,
+    "outsideTime": 5,
+    "respawnTime": 0.3,
+    "spawnProtection": 2
+  },
+  "graphics": {
+    "scale": 1,
+    "bloom": true,
+    "shadows": true,
+    "particles": true,
+    "dynamic": false,
+    "fps": 0,
+    "fov": 66,
+    "shake": true,
+    "speedFx": true,
+    "backend": "webgpu"
+  },
+  "durationSec": 129,
+  "frames": 14948,
+  "averageFps": 118.58,
+  "frameWindowSec": 60,
+  "frameTimeline": [
+    {
+      "startSec": 0,
+      "frames": 6696,
+      "averageFps": 117.54,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 60,
+      "frames": 7164,
+      "averageFps": 119.4,
+      "p95FrameMs": 8.5
+    },
+    {
+      "startSec": 120,
+      "frames": 1088,
+      "averageFps": 119.67,
+      "p95FrameMs": 8.5
+    }
+  ],
+  "browserCallbackFps": 118.58,
+  "snapshotHz": 224.86,
+  "framesSkippedByCap": 0,
+  "p95FrameMs": 8.5,
+  "p95RenderCpuMs": 7.2,
+  "renderStages": {
+    "p95DrawCalls": 390,
+    "p95TrailUploadMs": 0.1,
+    "totalTrailUploadBytes": 1871872,
+    "p95TrailUploadBytes": 192,
+    "p95SceneSubmitMs": 7,
+    "gpuFrameSamples": 0,
+    "p95GpuFrameMs": null,
+    "gpuPassSamples": 13362,
+    "p95GpuPassMs": 0.52
+  },
+  "p95RttMs": null,
+  "rttSamples": 0,
+  "p95InputToRenderMs": 10.1,
+  "inputSamples": 63,
+  "inputBySource": {
+    "keyboard": {
+      "samples": 63,
+      "p95Ms": 10.1,
+      "p95ToPredictionMs": 0.2,
+      "p95PredictionToRenderMs": 10
+    },
+    "touch": {
+      "samples": 0,
+      "p95Ms": null,
+      "p95ToPredictionMs": null,
+      "p95PredictionToRenderMs": null
+    }
+  },
+  "generatedTrailSegments": 14453,
+  "peakActiveTrailSegments": 1430,
+  "observedRingStage": 2,
+  "lastRoundPlayTimeSec": 126.0625,
+  "entrants": 8
+}

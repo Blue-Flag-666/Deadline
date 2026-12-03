@@ -1,0 +1,9 @@
+{
+  "events": 8,
+  "windowMs": 650,
+  "frames": 76,
+  "avgBeforeDrawCalls": 216.98,
+  "avgBurstDrawCalls": 66.67,
+  "maxDrawCalls": 73,
+  "p95RenderCallbackMs": 6.7
+}

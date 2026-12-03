@@ -1,0 +1,17 @@
+elapsed_s,gpu,temp_c,graphics_mhz,util_pct,power_w,sw_thermal_limit,hw_thermal_limit
+1,NVIDIA GeForce RTX 2060, 50.90, 960, 31, 35.42, Not Active, Not Active
+60,NVIDIA GeForce RTX 2060, 52.00, 960, 24, 36.56, Not Active, Not Active
+120,NVIDIA GeForce RTX 2060, 52.30, 960, 27, 36.53, Not Active, Not Active
+180,NVIDIA GeForce RTX 2060, 52.40, 960, 25, 36.15, Not Active, Not Active
+240,NVIDIA GeForce RTX 2060, 52.50, 960, 24, 36.72, Not Active, Not Active
+300,NVIDIA GeForce RTX 2060, 52.40, 960, 27, 36.73, Not Active, Not Active
+360,NVIDIA GeForce RTX 2060, 52.30, 960, 30, 36.57, Not Active, Not Active
+420,NVIDIA GeForce RTX 2060, 52.30, 960, 27, 35.18, Not Active, Not Active
+480,NVIDIA GeForce RTX 2060, 52.40, 960, 27, 35.63, Not Active, Not Active
+540,NVIDIA GeForce RTX 2060, 52.40, 960, 29, 36.31, Not Active, Not Active
+600,NVIDIA GeForce RTX 2060, 52.30, 960, 25, 36.42, Not Active, Not Active
+660,NVIDIA GeForce RTX 2060, 52.40, 960, 24, 35.88, Not Active, Not Active
+720,NVIDIA GeForce RTX 2060, 52.60, 1020, 32, 36.19, Not Active, Not Active
+780,NVIDIA GeForce RTX 2060, 52.70, 960, 26, 36.04, Not Active, Not Active
+840,NVIDIA GeForce RTX 2060, 52.50, 960, 24, 36.90, Not Active, Not Active
+900,NVIDIA GeForce RTX 2060, 52.50, 1035, 27, 35.72, Not Active, Not Active

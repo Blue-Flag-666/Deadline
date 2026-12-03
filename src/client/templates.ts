@@ -1,0 +1,100 @@
+import { COLORS, DEFAULT_RULES, RULE_LIMITS } from '../config/defaults.ts'
+import type { Rules } from '../config/defaults.ts'
+import { ARENAS } from '../shared/maps.ts'
+import { ACTIONS, MENU_ACTIONS, TOUCH_LABELS, padLabel } from './input.ts'
+import type { Action, MenuAction, Preferences, TouchAction } from './input.ts'
+
+export const escape = (value: unknown) => String(value).replace(/[&<>"']/g, ch =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch)
+export const selected = (a: unknown, b: unknown) => a === b ? 'selected' : ''
+export const checked = (value: unknown) => value ? 'checked' : ''
+const titles: Record<keyof Rules, string> = {
+  lives: '每人生命数', rounds: '局数', trailTime: '尾流保留（秒）', minimumSpeed: '低速淘汰线（km/h）',
+  friendlyFire: '队友尾流伤害', shrinking: '两阶段缩圈', shrinkStart: '开局等待（秒）',
+  shrinkDuration: '第一阶段收缩（秒）', shrinkHold: '阶段间停留（秒）', shrinkSpeed: '第二阶段收缩（米/秒）',
+  outsideTime: '出圈倒计时（秒）', respawnTime: '复活等待（秒）', spawnProtection: '起步及复活保护（秒）',
+}
+export function ruleFields(rules: Rules) {
+  const field = (key: keyof Rules) => {
+    if (key === 'friendlyFire' || key === 'shrinking') return `<label class="toggle"><span>${titles[key]}</span><input type="checkbox" name="rule-${key}" ${checked(rules[key])}></label>`
+    const [min, max, step] = RULE_LIMITS[key]
+    return `<label class="field"><span>${titles[key]}</span><input type="number" name="rule-${key}" value="${rules[key]}" min="${min}" max="${max}" step="${step === 1 ? 1 : 'any'}" data-pad-step="${step}" required></label>`
+  }
+  return `<details><summary>对战规则</summary><div class="fields rule-fields">${(Object.keys(DEFAULT_RULES) as (keyof Rules)[]).map(field).join('')}</div></details>`
+}
+export function colorPicker(color: number, occupied: number[] = []) {
+  const names = ['冰蓝', '绯红', '金黄', '紫罗兰', '翡翠绿', '橙焰', '浅蓝', '玫粉']
+  return `<label class="field"><span>车手颜色</span><span class="color-picker"><i id="driver-color-preview" aria-hidden="true" style="--driver-color:${COLORS[color]}"></i>
+    <select name="color" id="driver-color">${COLORS.map((_, i) => `<option value="${i}" ${selected(i, color)} ${occupied.includes(i) ? 'disabled' : ''}>${names[i]}</option>`).join('')}</select></span></label>`
+}
+export function arenaPreview(arena: string, editable = false) {
+  const map = ARENAS.find(item => item.id === arena) ?? ARENAS[0]
+  const choice = editable
+    ? `<label class="field"><span>赛场</span><select name="arena">${ARENAS.map(a => `<option value="${a.id}" ${selected(a.id, arena)}>${escape(a.name)}</option>`).join('')}</select></label>`
+    : `<h3>${escape(map.name)}</h3>`
+  return `<div class="arena-preview"><canvas id="arena-preview" width="224" height="224" aria-label="${escape(map.name)}俯视图"></canvas>
+    <div class="arena-info">${choice}<p id="arena-description"></p>
+    <div class="arena-legend" aria-hidden="true"><span class="arena-island">障碍</span><span class="arena-ramp">坡道</span></div></div></div>`
+}
+export function lobbyForm(arena: string, rules: Rules, bots: number, difficulty: number, grouped: boolean,
+  button: string, host: boolean, solo: boolean, color = 0) {
+  return `<form id="match-form">
+    ${arenaPreview(arena, true)}
+    <div class="fields">
+      ${solo ? colorPicker(color) : ''}
+      ${solo ? '' : `<label class="toggle"><span>多人组队</span><input type="checkbox" name="grouped" ${checked(grouped)}></label>`}
+      <label class="field"><span>AI 数量</span><input name="bots" type="number" min="${solo ? 1 : 0}" max="7" step="1" value="${bots}" required></label>
+      <label class="field"><span>AI 难度</span><select name="difficulty">${['入门', '标准', '专家'].map((s, i) => `<option value="${i + 1}" ${selected(difficulty, i + 1)}>${s}</option>`).join('')}</select></label>
+    </div>
+    ${ruleFields(rules)}
+    <div class="actions">${host ? '<button type="button" id="apply-room" class="secondary">保存房间设置</button>' : ''}<button class="primary" type="submit">${button} <span aria-hidden="true">↗</span></button></div>
+  </form>`
+}
+export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
+  const tabs = `<div class="tabs" role="group" aria-label="设置分类">${Object.entries({ graphics: '画质与音量', input: '键盘与手柄', touch: '触屏与陀螺仪' }).map(([id, name]) =>
+    `<button data-tab="${id}" class="${id === tab ? 'on' : ''}" type="button">${name}</button>`).join('')}</div>`
+  const toggle = (name: string, text: string, value: boolean) => `<label class="toggle"><span>${text}</span><input name="${name}" type="checkbox" ${checked(value)}></label>`
+  const slider = (name: string, text: string, value: number, lo: number, hi: number, step: number) =>
+    `<label class="field"><span>${text}</span><input name="${name}" type="range" value="${value}" min="${lo}" max="${hi}" step="${step}"><output>${value}</output></label>`
+  const choices = (name: string, text: string, value: unknown, values: Record<string, string>) =>
+    `<label class="field"><span>${text}</span><select name="${name}">${Object.entries(values).map(([id, label]) =>
+      `<option value="${id}" ${selected(String(value), id)}>${label}</option>`).join('')}</select></label>`
+  let fields
+  if (tab === 'graphics') {
+    const g = p.graphics
+    const fps = [0, 30, 60, 90, 120, 144].includes(g.fps) ? g.fps : 'custom'
+    fields = `<div class="fields">
+      ${choices('preset', '画质档位', p.preset, { auto: '自动', low: '低', medium: '中', high: '高', custom: '自定义' })}
+      ${choices('backend', '渲染后端（重开游戏后生效）', g.backend, { auto: '自动（WebGL 2）', webgl: 'WebGL 2', webgpu: '优先 WebGPU' })}
+      ${choices('fps-preset', '帧率上限', fps, { 0: '不限帧（跟随浏览器）', 30: '30 FPS', 60: '60 FPS', 90: '90 FPS', 120: '120 FPS', 144: '144 FPS', custom: '自定义' })}
+      <label class="field" id="fps-custom" ${fps !== 'custom' ? 'hidden' : ''}><span>自定义帧率</span><input type="number" min="1" max="1000" name="fps" value="${g.fps || 60}"></label>
+      ${slider('scale', '渲染比例', g.scale, .5, 1.75, .01)}
+      ${slider('fov', '视野角度', g.fov, 48, 95, 1)}
+      ${slider('volume', '主音量', p.volume, 0, 1, .01)}
+      ${toggle('dynamic', '动态分辨率', g.dynamic)}${toggle('bloom', '光墙泛光', g.bloom)}
+      ${toggle('shadows', '动态阴影', g.shadows)}${toggle('particles', '完整爆炸粒子', g.particles)}
+      ${toggle('shake', '镜头震动', g.shake)}${toggle('speedFx', '速度效果', g.speedFx)}
+    </div>`
+  } else if (tab === 'input') {
+    fields = `<div class="fields">${toggle('auto', '自动加速（刹车优先）', p.auto)}${slider('deadzone', '手柄死区', p.deadzone, 0, .6, .01)}
+    <label class="field"><span>当前手柄</span><select name="padDevice" id="pad-device"></select></label><small id="pad-details" aria-live="polite"></small></div>
+    <table><thead><tr><th>动作</th><th>键盘</th><th>手柄</th></tr></thead><tbody>${Object.entries(ACTIONS).map(([id, name]) => {
+      const action = id as Action
+      return `<tr><th scope="row">${name}</th><td><button type="button" data-bind="keys:${id}">${escape(p.keys[action].map(k => k.replace(/^Key/, '')).join(' / '))}</button></td><td><button type="button" data-bind="pad:${id}">${escape(padLabel(p.pad[action]))}</button></td></tr>`
+    }).join('')}${Object.entries(MENU_ACTIONS).map(([id, label]) => `<tr><th scope="row">${label}</th><td>${id === 'pause' ? 'Esc' : ''}</td>
+      <td><button type="button" data-bind="padMenu:${id}">${escape(padLabel(p.padMenu[id as MenuAction]))}</button></td></tr>`).join('')}</tbody></table><button class="secondary" type="button" id="reset-bindings">还原默认键位</button>`
+  } else {
+    fields = `<div class="fields">
+      ${choices('touchMode', '转向方式', p.touchMode, { joystick: '虚拟摇杆', drag: '拖动转向', gyro: '陀螺仪' })}
+      ${toggle('auto', '自动加速（刹车优先）', p.auto)}
+      ${slider('opacity', '按钮透明度', p.opacity, .15, 1, .01)}
+      ${slider('dragSensitivity', '拖动灵敏度', p.dragSensitivity, .3, 2.5, .1)}
+      ${slider('gyroSensitivity', '陀螺仪灵敏度', p.gyroSensitivity, .3, 3, .1)}
+      ${slider('gyroDeadzone', '陀螺仪死区（度）', p.gyroDeadzone, 0, 15, 1)}
+    </div><div class="actions"><button class="secondary" type="button" id="gyro">启用并校准陀螺仪</button><button class="secondary" type="button" id="layout">编辑触控布局</button></div>
+    <details><summary>按钮尺寸</summary><div class="fields">${Object.entries(TOUCH_LABELS).map(([id, text]) =>
+      slider('size-' + id, text, p.positions[id as TouchAction].size, 36, 160, 2)).join('')}</div></details>`
+  }
+  return tabs + `<form id="preferences" autocomplete="off">${fields}</form>`
+}
+

@@ -1,0 +1,81 @@
+export const TICK_HZ = 240
+export const SNAPSHOT_HZ = TICK_HZ
+export const DEFAULT_ROOM = { arena: 'meridian', grouped: false, bots: 0, difficulty: 2 }
+export const DEFAULT_SOLO = { arena: 'meridian', bots: 3, difficulty: 2 }
+const DEFAULT_MINIMUM_KMH = 25
+export const PHYSICS = {
+  gravity: 18, acceleration: 15.5, braking: 31, drag: 2.7, linearDrag: .042, airDrag: .003812,
+  corneringDrag: .0026,
+  wallRestitution: .08, wallFriction: .24, vehicleRestitution: .07, vehicleFriction: .23,
+  bounceThreshold: 3.5, maxWallRebound: 2.4, wallReboundMargin: 1.1, impactYawLimit: .24,
+  wallLiftThreshold: 9, wallLiftScale: .367, maxWallLift: 8.25,
+  wallReboundBoost: .49, maxWallReboundBoost: 14.5,
+  spawnSpeed: 16, radius: 0.58, halfHeight: 0.53, wallHeight: 1.65,
+  wallThickness: 0.135, trailSpacing: 1.25, trailSpeed: DEFAULT_MINIMUM_KMH / 3.6, ownClearance: 3.1,
+  trailAnchor: { y: -0.50, z: -1.05 },
+  turnRate: 2.25, cellSize: 8, countdown: 3, launchProtection: 1, roundBreak: 4, reconnectMs: 30_000,
+}
+export const CAMERA = { speedReference: 150 / 3.6, chaseOffset: .95, chaseSpeedOffset: 1.95 }
+export const SKILL_BALL = {
+  respawnSeconds: 12, collectRadius: 1.85, jumpSpeed: 10.5, boostSeconds: 2, boostAcceleration: 10,
+  types: {
+    jump: { label: '原地起跳', color: '#b484ff' },
+    boost: { label: '加速', color: '#ffd065' },
+  },
+}
+export const DEFAULT_RULES = {
+  lives: 3, rounds: 3, trailTime: 5, minimumSpeed: DEFAULT_MINIMUM_KMH, friendlyFire: false, shrinking: true,
+  shrinkStart: 45, shrinkDuration: 30, shrinkHold: 20, shrinkSpeed: 2,
+  outsideTime: 5, respawnTime: 2, spawnProtection: 2,
+}
+export const DEVICE_BENCHMARK_RULES = {
+  lives: 999, rounds: 1, trailTime: 600, shrinking: true, friendlyFire: false,
+  shrinkStart: 612, shrinkDuration: 20, shrinkHold: 10, shrinkSpeed: .22, respawnTime: .3,
+} satisfies Partial<typeof DEFAULT_RULES>
+export const POWERTRAIN = {
+  idle: 1500, redline: 10800, fullLoadUpshift: 10350, lightLoadUpshift: 6500,
+  // Road speed in m/s at redline for each gear, including the final-drive ratio.
+  redlineSpeeds: [12.65, 15.52, 18.82, 22.5, 27.1, 32.9, 40.05, 48.75],
+  overdriveTorqueScale: .826,
+  // Compact low-RPM launch clutch and slower rise than fall with the drive engaged.
+  clutchRpmGain: 1450, rpmRise: 8, rpmFall: 13,
+  upshiftTime: .19, upshiftRpmResponse: 28, downshiftTime: .13, backfireTime: .115,
+}
+export type Rules = typeof DEFAULT_RULES
+export const RULE_LIMITS = {
+  lives: [1, 999, 1], rounds: [1, 999, 1], trailTime: [0.5, 600, 0.5], minimumSpeed: [1, 150, 1],
+  shrinkStart: [0, 86400, 0.1], shrinkDuration: [0, 86400, 0.1], shrinkHold: [0, 86400, 0.1],
+  shrinkSpeed: [0.01, 100, 0.01], outsideTime: [0.1, 3600, 0.1],
+  respawnTime: [0, 3600, 0.1], spawnProtection: [0, 120, 0.1],
+} as const satisfies Partial<Record<keyof Rules, readonly number[]>>
+export function readRules(value: unknown, base: Rules = DEFAULT_RULES): Rules {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('对战规则格式无效')
+  const fields = value as Record<string, unknown>
+  const result = { ...base }
+  for (const key of Object.keys(result) as (keyof Rules)[]) {
+    if (!(key in fields)) continue
+    const field = fields[key]
+    if (key === 'friendlyFire' || key === 'shrinking') {
+      if (typeof field !== 'boolean') throw new Error(`${key} 需要开关值`)
+      result[key] = field
+      continue
+    }
+    const [min, max, step] = RULE_LIMITS[key]
+    if (typeof field !== 'number' || !Number.isFinite(field) || field < min || field > max || (step === 1 && !Number.isInteger(field))) {
+      throw new Error(`${key} 的范围为 ${min}–${max}`)
+    }
+    result[key] = field
+  }
+  return result
+}
+export const QUALITY = {
+  low: { scale: 0.68, bloom: false, shadows: false, particles: false },
+  medium: { scale: 0.88, bloom: true, shadows: false, particles: true },
+  high: { scale: 1, bloom: true, shadows: true, particles: true },
+}
+export const COLORS = ['#32e7ff', '#ff476d', '#ffc75a', '#a081ff', '#57ffa7', '#ff9049', '#8bb9ff', '#ff83dc']
+export const DEFAULT_KEYS = { left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'],
+  throttle: ['KeyW', 'ArrowUp'], brake: ['KeyS', 'ArrowDown'], view: ['KeyV'], rear: ['KeyC'], skill: ['KeyF'] }
+export const DEFAULT_PAD = { left: 'a0-', right: 'a0+', throttle: 'b7', brake: 'b6', view: 'b3', rear: 'b11', skill: 'b2' }
+export const DEFAULT_PAD_MENU = { confirm: 'b0', back: 'b1', pause: 'b9', up: 'b12', down: 'b13', left: 'b14', right: 'b15' }
+

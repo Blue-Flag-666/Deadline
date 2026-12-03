@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "bike": "/art/models/vector.glb",
+  "driver": "/art/models/rider.glb",
+  "arenas": { "meridian": null, "relay": null },
+  "engineAudio": null,
+  "theme": { "floor": "#0c1724", "rail": "#193245", "trim": "#39748a", "fog": "#060c19" },
+  "explosion": { "sparks": 30, "smoke": 8, "duration": 0.85, "speed": 13, "ringSize": 14, "flash": 0.65, "shake": 0.22, "color": null, "smokeColor": "#526d83", "sound": null }
+}
