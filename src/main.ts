@@ -1178,7 +1178,7 @@ function animation(now: number) {
     if (dueAt < now - interval) dueAt = now + interval
   }
   const dt = Math.min(interval / 1000, .09)
-  if (mode === 'menu') { view.menu(dt, now); return }
+  if (mode === 'menu') { view.menu(dt); return }
   if (!frame) return
   if (measuringRace && measuredInterval !== undefined && interval > 0 && interval < 1000 && frameTimes.length < 220_000) {
     const startSec = Math.floor(Math.max(0, now - statsStarted) / reportWindowMs) * reportWindowMs / 1000
@@ -1335,7 +1335,7 @@ renderReady = loadArt().then(async art => {
   renderer.engine.onContextRestoredObservable.add(() => toast('图形上下文已恢复'))
   view = renderer
   renderer.arenaScene(ARENAS[0])
-  renderer.menu(0, performance.now())
+  renderer.menu(0)
   await renderer.scene.whenReadyAsync()
   canvas.classList.add('render-ready')
   const webGpu = renderer.engine.isWebGPU

@@ -10,7 +10,7 @@ export const PHYSICS = {
   bounceThreshold: 3.5, maxWallRebound: 2.4, wallReboundMargin: 1.1, impactYawLimit: .24,
   wallLiftThreshold: 9, wallLiftScale: .367, maxWallLift: 8.25,
   wallReboundBoost: .49, maxWallReboundBoost: 14.5,
-  spawnSpeed: 16, radius: 0.58, halfHeight: 0.53, wallHeight: 1.65,
+  spawnSpeed: 16, radius: 0.58, halfHeight: 0.53, wallHeight: .88,
   wallThickness: 0.135, trailSpacing: 1.25, trailSpeed: DEFAULT_MINIMUM_KMH / 3.6, ownClearance: 3.1,
   trailAnchor: { y: -0.50, z: -1.05 },
   turnRate: 2.25, cellSize: 8, countdown: 3, launchProtection: 1, roundBreak: 4, reconnectMs: 30_000,
@@ -20,7 +20,7 @@ export const CAMERA = {
   chaseDistance: 4.45, chaseYawOffset: .24, chasePitch: .29, chaseFocusHeight: .54,
 }
 export const NEON_LIGHT = {
-  wallEmission: .92, wallFill: .34,
+  wallEmission: .92, wallEdge: .16,
   bloomKernel: 24,
   teamEmission: 1.42, headlampEmission: 1.58,
   tailColor: '#a32a3e', brakeColor: '#ff6673', brakeEmission: 1.14,

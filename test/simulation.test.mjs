@@ -347,7 +347,8 @@ test('elimination clears only the victim’s trail immediately', () => {
 test('airborne kill follows the wall height at the impact', () => {
   for (const [bottom, airborne] of [[.05, undefined], [2, true]]) {
     const match = get()
-    position(match.riders[0], 0, 39, 0, 38, 2.18)
+    const height = bottom + PHYSICS.wallHeight + PHYSICS.halfHeight - .15
+    position(match.riders[0], 0, 39, 0, 38, height)
     match.riders[0].grounded = false
     addTrail(match, { ...wall, a: { ...wall.a, y: bottom }, b: { ...wall.b, y: bottom } })
     advance(match, ticks(1 / 30))

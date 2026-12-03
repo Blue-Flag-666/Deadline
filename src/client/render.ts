@@ -48,6 +48,27 @@ type Fx = { age: number; bits?: FxParticles; smoke?: FxParticles; ring: Mesh; la
 type BallVisual = { root: TransformNode; shell: Mesh; core: Mesh; ring: Mesh; mark: TransformNode; bars: Mesh[]; y: number; skill?: Skill }
 const tailLightColor = Color3.FromHexString(NEON_LIGHT.tailColor)
 const brakeLightColor = Color3.FromHexString(NEON_LIGHT.brakeColor).scale(NEON_LIGHT.brakeEmission)
+const SHOWCASE_HZ = 18
+const SHOWCASE_TRAIL = 23
+const SHOWCASE_COLORS = [0, 1]
+
+function showcasePose(time: number, side: number) {
+  const duel = time * .91 + .73
+  const phase = time * .44 + side * .056 * Math.cos(duel)
+  const radius = 55 + side * 2.7 * Math.sin(duel)
+  const radiusVelocity = side * 2.7 * .91 * Math.cos(duel)
+  const spin = .44 - side * .056 * .91 * Math.sin(duel)
+  const sin = Math.sin(phase), cos = Math.cos(phase)
+  const vx = radiusVelocity * sin + radius * spin * cos
+  const vz = radiusVelocity * cos - radius * spin * sin
+  return { x: radius * sin, y: P.halfHeight, z: radius * cos, vx, vz, yaw: Math.atan2(vx, vz), speed: Math.hypot(vx, vz) }
+}
+
+function showcaseTrailEnd(time: number, side: number): Point {
+  const pose = showcasePose(time, side)
+  return { x: pose.x + Math.sin(pose.yaw) * P.trailAnchor.z, y: P.halfHeight + P.trailAnchor.y,
+    z: pose.z + Math.cos(pose.yaw) * P.trailAnchor.z }
+}
 
 export class View {
   readonly scene: Scene
@@ -70,6 +91,9 @@ export class View {
   private boundaryTexture?: DynamicTexture
   private effects: Fx[] = []
   private skillBalls = new Map<string, BallVisual>()
+  private showcaseTime = 0
+  private showcaseSample = -SHOWCASE_TRAIL
+  private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private shake = 0
   private frameSum = 0
   private samples = 0
@@ -536,6 +560,8 @@ export class View {
       bike.brakeLight?.dispose()
     }
     this.tails.clear()
+    this.showcaseTime = 0
+    this.showcaseSample = -SHOWCASE_TRAIL
     for (const fx of this.effects) this.releaseFx(fx)
     this.effects = []
     this.bikes.clear()
@@ -1001,30 +1027,58 @@ export class View {
       this.camera.setTarget(center)
     }
   }
-  menu(dt: number, now: number) {
-    const t = now / 1000
-    const r: Rider = { id: 'showcase', name: '', team: 0, x: 31, y: .53, z: 12, yaw: -.98, speed: 0,
-      vx: 0, vy: 0, vz: 0, alive: true, lives: 1, out: 0, grounded: true, ack: 0, kills: 0, protectedUntil: 0, respawnAt: 0 }
-    const bike = this.getBike(r.id, 0)
-    this.poseDriver(bike)
-    bike.root.position.set(r.x, r.y, r.z)
-    bike.root.rotation.y = r.yaw
-    bike.body.rotation.z = .21
-    if (!this.tails.latest) {
-      const make = (x: number, z: number): Point => ({ x, y: .03, z })
-      this.trailUpdate([
-        { id: 1, owner: 'stage', team: 0, a: make(32.03, 11.35), b: make(38, 17), until: Infinity },
-        { id: 2, owner: 'stage', team: 0, a: make(38, 17), b: make(62, 37), until: Infinity },
-        { id: 3, owner: 'stage', team: 1, a: make(-32, 22), b: make(35, 47), until: Infinity },
-      ], 0, false)
+  menu(dt: number) {
+    const motion = this.reducedMotion.matches ? 0 : Math.min(dt, .05)
+    const t = this.showcaseTime += motion
+    const riders = SHOWCASE_COLORS.map((color, index): Rider => {
+      const side = index === 0 ? 1 : -1
+      const id = 'showcase-' + index
+      const pose = showcasePose(t, side)
+      const next = showcasePose(t + .06, side)
+      const delta = Math.atan2(Math.sin(next.yaw - pose.yaw), Math.cos(next.yaw - pose.yaw))
+      const bike = this.getBike(id, color)
+      bike.root.position.set(pose.x, pose.y, pose.z)
+      bike.root.rotation.y = pose.yaw
+      bike.body.rotation.z = clamp(-delta * 7.8, -.41, .41)
+      if (bike.steering) bike.steering.rotation.y = clamp(delta * 4.1, -.19, .19)
+      this.poseDriver(bike)
+      if (motion > 0) {
+        const spin = Quaternion.RotationAxis(Vector3.Right(), pose.speed * motion / .43)
+        for (const wheel of bike.wheels) wheel.rotationQuaternion?.multiplyInPlace(spin)
+      }
+      return { ...pose, id, name: '', team: color, vy: 0, alive: true, lives: 1, out: 0, grounded: true,
+        ack: 0, kills: 0, protectedUntil: 0, respawnAt: 0 }
+    })
+    const sample = Math.floor(t * SHOWCASE_HZ)
+    if (sample > this.showcaseSample) {
+      const segments: Trail[] = []
+      let id = this.tails.latest
+      for (let tick = this.showcaseSample + 1; tick <= sample; tick++) {
+        for (const [index, rider] of riders.entries()) {
+          const side = index === 0 ? 1 : -1
+          segments.push({ id: ++id, owner: rider.id, team: rider.team,
+            a: showcaseTrailEnd((tick - 1) / SHOWCASE_HZ, side), b: showcaseTrailEnd(tick / SHOWCASE_HZ, side), until: Infinity })
+        }
+      }
+      this.showcaseSample = sample
+      this.trailUpdate(segments, Math.max(0, id - SHOWCASE_TRAIL * riders.length), false)
     }
+    this.tails.drawTips(riders, 0, 0)
     this.tails.flush()
+
+    const angle = t * .44
+    const sin = Math.sin(angle), cos = Math.cos(angle)
+    const x = sin * 55, z = cos * 55
     const portrait = this.engine.getRenderWidth() < this.engine.getRenderHeight()
-    this.camera.position.set(26.7 + Math.sin(t * .16) * .55, 1.72 + Math.sin(t * .21) * .13, 7.85)
-    this.camera.setTarget(portrait ? new Vector3(31.5, .22, 13.4) : new Vector3(32.65, .49, 20.3))
+    const sweep = 6.9 + Math.sin(t * .53) * 1.9
+    const flank = 6.8 + Math.cos(t * .48) * .9
+    const dx = cos * sweep + sin * flank, dz = -sin * sweep + cos * flank
+    this.camera.position.set(x + dx, 2.25 + Math.sin(t * .62) * .34, z + dz)
+    const screenOffset = portrait ? 0 : .38
+    this.camera.setTarget(new Vector3(x + dz * screenOffset, portrait ? -1.45 : .64, z - dx * screenOffset))
     this.boundary?.mesh.setEnabled(false)
     this.boundaryWall?.setEnabled(false)
-    this.animateFx(dt)
+    this.animateFx(motion)
     this.renderScene()
   }
   measure(dt: number, target: number) {

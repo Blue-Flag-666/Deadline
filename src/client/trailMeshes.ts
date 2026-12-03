@@ -16,15 +16,15 @@ type Slot = { tile: Tile; index: number; owner: string }
 const geometry = wallGeometry()
 function wallGeometry() {
   const positions: number[] = [], colors: number[] = [], indices: number[] = []
-  const line = [0, .085, .13, .87, .93, 1]
+  const edge = NEON_LIGHT.wallEdge
+  const profile = [[0, edge], [.13, .38], [.34, 1], [.66, 1], [.87, .38], [1, edge]]
   for (const side of [-1, 1]) {
     const base = positions.length / 3
-    for (const t of line) {
+    for (const [t, tint] of profile) {
       for (const z of [0, 1]) positions.push(side * P.wallThickness / 2, t * P.wallHeight, z)
-      const tint = t >= .93 || t <= .085 ? 1 : NEON_LIGHT.wallFill
       colors.push(tint, tint, tint, 1, tint, tint, tint, 1)
     }
-    for (let j = 0; j < line.length - 1; j++) {
+    for (let j = 0; j < profile.length - 1; j++) {
       const i = base + j * 2
       indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3)
     }
@@ -33,7 +33,7 @@ function wallGeometry() {
     const i = positions.length / 3
     const x = P.wallThickness / 2
     positions.push(-x, y, 0, x, y, 0, -x, y, 1, x, y, 1)
-    colors.push(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+    for (let corner = 0; corner < 4; corner++) colors.push(edge, edge, edge, 1)
     indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3)
   }
   const result = new VertexData()
