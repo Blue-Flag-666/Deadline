@@ -15,9 +15,18 @@ export const PHYSICS = {
   trailAnchor: { y: -0.50, z: -1.05 },
   turnRate: 2.25, cellSize: 8, countdown: 3, launchProtection: 1, roundBreak: 4, reconnectMs: 30_000,
 }
-export const CAMERA = { speedReference: 150 / 3.6, chaseOffset: .95, chaseSpeedOffset: 1.95 }
+export const CAMERA = {
+  fovDegrees: 90, speedReference: 150 / 3.6, mouseRadiansPerCount: .003,
+  chaseDistance: 4.45, chaseYawOffset: .24, chasePitch: .29, chaseFocusHeight: .54,
+}
+export const NEON_LIGHT = {
+  wallEmission: .92, wallFill: .34,
+  bloomKernel: 24,
+  teamEmission: 1.42, headlampEmission: 1.58,
+  tailColor: '#a32a3e', brakeColor: '#ff6673', brakeEmission: 1.14,
+}
 export const SKILL_BALL = {
-  respawnSeconds: 12, collectRadius: 1.85, jumpSpeed: 10.5, boostSeconds: 2, boostAcceleration: 10,
+  respawnSeconds: 12, collectRadius: 1.85, jumpSpeed: 12.25, boostKmh: 45,
   types: {
     jump: { label: '原地起跳', color: '#b484ff' },
     boost: { label: '加速', color: '#ffd065' },

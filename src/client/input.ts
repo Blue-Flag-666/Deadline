@@ -18,15 +18,15 @@ export const TOUCH_DEFAULTS: Record<TouchAction, TouchPosition> = {
 }
 export type Preferences = {
   keys: Record<Action, string[]>; pad: Record<Action, string>; padMenu: Record<MenuAction, string>; padDevice: string; auto: boolean;
-  volume: number; deadzone: number; name: string; color: number; preset: 'auto' | 'low' | 'medium' | 'high' | 'custom';
+  volume: number; deadzone: number; mouseSensitivity: number; name: string; color: number; preset: 'auto' | 'low' | 'medium' | 'high' | 'custom';
   graphics: Graphics; touchMode: 'joystick' | 'drag' | 'gyro'; opacity: number;
   gyroSensitivity: number; gyroDeadzone: number; dragSensitivity: number;
   positions: Record<TouchAction, TouchPosition>
 }
 export function defaults(): Preferences {
   return { keys: structuredClone(DEFAULT_KEYS), pad: { ...DEFAULT_PAD }, padMenu: { ...DEFAULT_PAD_MENU }, padDevice: '', auto: false, volume: .55,
-    deadzone: .18, name: '车手', color: 0, preset: 'auto', graphics: { ...QUALITY.medium, dynamic: true, fps: 0, fov: 66,
-      shake: true, speedFx: true, backend: 'auto' }, touchMode: 'joystick', opacity: .76,
+    deadzone: .18, mouseSensitivity: 1, name: '车手', color: 0, preset: 'auto', graphics: { ...QUALITY.medium, dynamic: true, fps: 0,
+      shake: true, backend: 'auto' }, touchMode: 'joystick', opacity: .76,
     gyroSensitivity: 1, gyroDeadzone: 3, dragSensitivity: 1, positions: structuredClone(TOUCH_DEFAULTS) }
 }
 const STORE = 'deadline/preferences/v1'
@@ -35,7 +35,9 @@ export function readPreferences(): Preferences {
   try {
     const value = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Preferences>
     const color = Number.isInteger(value.color) && COLORS[value.color!] ? value.color! : baseline.color
-    return { ...baseline, ...value, color, keys: { ...baseline.keys, ...value.keys }, pad: { ...baseline.pad, ...value.pad },
+    const mouseSensitivity = typeof value.mouseSensitivity === 'number' && Number.isFinite(value.mouseSensitivity)
+      ? clamp(value.mouseSensitivity, .1, 3) : baseline.mouseSensitivity
+    return { ...baseline, ...value, color, mouseSensitivity, keys: { ...baseline.keys, ...value.keys }, pad: { ...baseline.pad, ...value.pad },
       padMenu: { ...baseline.padMenu, ...value.padMenu },
       graphics: { ...baseline.graphics, ...value.graphics }, positions: { ...baseline.positions, ...value.positions } }
   } catch { return baseline }

@@ -5,10 +5,9 @@ import type { Arena, PickupSpawn, Point, Spawn } from './maps.ts'
 import { clamp, collideVehicles, drive, mix, skillBallHit, wallHit, wallIsAirborneAtHit } from './physics.ts'
 import { NEUTRAL } from './protocol.ts'
 import type { Elimination, Frame, Input, Rider, Skill, SkillBall, StartData, Trail } from './protocol.ts'
-const BOT_PATH_HZ = 60
-const BOT_PROBE_STEPS = 4
-const BOT_STEP_TICKS = TICK_HZ / BOT_PATH_HZ
+import { BOT_STEP_TICKS, BotDrivers } from './bots.ts'
 const SKILLS = Object.keys(SKILL_BALL.types) as Skill[]
+const BOT_WALL_MARGIN = .24
 
 export function circle(arena: Arena, rules: StartData['rules'], seconds: number) {
   if (!rules.shrinking || seconds < rules.shrinkStart) return { ring: arena.ring, stage: 0 }
@@ -57,9 +56,9 @@ class TrailIndex {
   removeOwner(owner: string) {
     for (const trail of this.owners.get(owner) ?? []) this.remove(trail)
   }
-  near(a: Point, b: Point) {
+  near(a: Point, b: Point, margin = 0) {
     const result = new Set<Trail>()
-    for (const key of this.keys(a, b, P.radius + P.wallThickness)) {
+    for (const key of this.keys(a, b, P.radius + P.wallThickness + margin)) {
       for (const trail of this.cells.get(key) ?? []) result.add(trail)
     }
     return result
@@ -92,13 +91,14 @@ export class Match {
   private trailId = 0
   private expiredId = 0
   private eventId = 0
-  private botInputs = new Map<string, Input>()
+  private readonly botDrivers: BotDrivers
   private readonly skillSpawns: { spawn: PickupSpawn; refreshAt: number; ball?: SkillBall }[]
 
   constructor(data: StartData) {
     this.arena = arenaById(data.arena)
     this.rules = readRules(data.rules)
     this.minimumSpeed = this.rules.minimumSpeed / 3.6
+    this.botDrivers = new BotDrivers(this.arena, this.minimumSpeed, this.rules.outsideTime, (path, tick) => this.botWallHit(path, tick))
     this.skillSpawns = (this.arena.pickupSpawns ?? []).filter(spawn => spawn.pool === 'skills').map(spawn => ({ spawn, refreshAt: 0 }))
     this.riders = data.drivers.map((driver, i) => this.spawn({
       ...driver, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, vy: 0, speed: 0, grounded: true,
@@ -133,7 +133,7 @@ export class Match {
     rider.lives = 0
   }
   private spawn(rider: Rider, point: Spawn, startsAt: number): Rider {
-    this.botInputs.delete(rider.id)
+    this.botDrivers.reset(rider.id)
     const stationaryStart = startsAt > this.tick
     const speed = stationaryStart ? 0 : P.spawnSpeed
     const protection = stationaryStart ? Math.max(P.launchProtection, this.rules.spawnProtection) : this.rules.spawnProtection
@@ -201,7 +201,7 @@ export class Match {
     while (list.length > 4) list.shift()
     this.recent.set(rider.id, list)
   }
-  private lightWall(rider: Rider, old: Point, trails = this.index.near(old, rider), tick = this.tick) {
+  private lightWall(rider: Rider, old: Point, trails = this.index.near(old, rider), tick = this.tick, margin = 0) {
     let best: Trail | undefined
     let first = Infinity
     for (const trail of trails) {
@@ -210,7 +210,7 @@ export class Match {
         if (this.recent.get(rider.id)?.includes(trail)
           && Math.hypot(old.x - trail.b.x, old.z - trail.b.z) < P.ownClearance) continue
       } else if (trail.team === rider.team && !this.rules.friendlyFire) continue
-      const hit = wallHit(old, rider, trail)
+      const hit = wallHit(old, rider, trail, margin)
       if (hit !== undefined && hit < first) { first = hit; best = trail }
     }
     return best
@@ -223,64 +223,13 @@ export class Match {
       minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z)
     }
     // Share the spatial search, then sweep every segment of the sampled curve.
-    const trails = this.index.near({ x: minX, y: 0, z: minZ }, { x: maxX, y: 0, z: maxZ })
+    const trails = this.index.near({ x: minX, y: 0, z: minZ }, { x: maxX, y: 0, z: maxZ }, BOT_WALL_MARGIN)
     if (!trails.size) return -1
     for (let i = 1; i < path.length; i++) {
       const tick = endTick - (path.length - 1 - i) * BOT_STEP_TICKS
-      if (tick >= path[i].protectedUntil && this.lightWall(path[i], path[i - 1], trails, tick)) return i
+      if (tick >= path[i].protectedUntil && this.lightWall(path[i], path[i - 1], trails, tick, BOT_WALL_MARGIN)) return i
     }
     return -1
-  }
-  private bot(r: Rider, ring: number): Input {
-    const skill = r.bot ?? 1
-    const decisionTicks = Math.max(1, Math.round((12 - skill * 3) * TICK_HZ / BOT_PATH_HZ))
-    if ((this.tick + this.riders.indexOf(r)) % decisionTicks !== 0) return this.botInputs.get(r.id) ?? { ...NEUTRAL, throttle: 1 }
-    const target = this.riders.filter(p => p.alive && p.team !== r.team)
-      .sort((a, b) => Math.hypot(a.x - r.x, a.z - r.z) - Math.hypot(b.x - r.x, b.z - r.z))[0]
-    let winner = -Infinity
-    let steer = 0
-    const steps = Math.round((.45 + skill * .19) * BOT_PATH_HZ)
-    const throttle = skill === 1 ? .66 : .93
-    const shrinking = this.rules.shrinking && this.phase === 'playing'
-    for (const turn of [-1, -.56, -.22, 0, .22, .56, 1]) {
-      let sample = r
-      let score = -Math.abs(turn) * .7
-      const controls = { ...NEUTRAL, steer: turn, throttle }
-      const path = [r]
-      for (let step = 0; step < steps; step++) {
-        const next = drive(sample, controls, this.arena, 1 / BOT_PATH_HZ, this.minimumSpeed)
-        const impact = next.speed < sample.speed * .75
-        path.push(next)
-        if (path.length > BOT_PROBE_STEPS || step === steps - 1 || impact) {
-          const hit = this.botWallHit(path, this.tick - 1 + (step + 1) * BOT_STEP_TICKS)
-          if (hit !== -1 || impact) {
-            const hitStep = hit === -1 ? step : step - (path.length - 1 - hit)
-            score -= (1 - hitStep / steps) * 150
-            if (hit !== -1) sample = path[hit - 1]
-            break
-          }
-          path[0] = next
-          path.length = 1
-        }
-        if (shrinking) {
-          const distance = Math.hypot(next.x - this.arena.center.x, next.z - this.arena.center.z)
-          score -= Math.max(0, distance - ring * .87) * .065
-        }
-        sample = next
-      }
-      if (target) {
-        const towards = Math.hypot(target.x + target.vx * .3 - sample.x, target.z + target.vz * .3 - sample.z)
-        score -= Math.abs(towards - (skill > 1 ? 13 : 23)) * (.08 + skill * .025)
-      }
-      if (score > winner) { winner = score; steer = turn }
-    }
-    const activate = (r.skill?.held === 'boost' && Math.abs(steer) < .6 && winner > -10)
-      || (r.skill?.held === 'jump' && r.grounded && winner < -15)
-    const input = { ...NEUTRAL, steer, throttle: winner < -32 ? .16 : throttle,
-      ...(activate ? { seq: this.tick, ability: 'activate:' + this.tick } : {}),
-      brake: winner < -38 && r.speed > this.minimumSpeed + 11 ? .3 : 0 }
-    this.botInputs.set(r.id, input)
-    return input
   }
   private updateSkillBalls(old: Rider[]) {
     for (const slot of this.skillSpawns) {
@@ -346,7 +295,8 @@ export class Match {
       if (!r.alive) {
         return r
       }
-      const input = r.bot ? this.bot(r, ring) : this.inputs.get(r.id) ?? NEUTRAL
+      const input = r.bot ? this.botDrivers.input(r, old, this.tick, this.rules.shrinking && !freeDrive ? ring : undefined)
+        : this.inputs.get(r.id) ?? NEUTRAL
       return drive(r, input, this.arena, 1 / TICK_HZ, this.minimumSpeed)
     })
     this.riders = moved

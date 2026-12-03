@@ -69,14 +69,14 @@ export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
       ${choices('fps-preset', '帧率上限', fps, { 0: '不限帧（跟随浏览器）', 30: '30 FPS', 60: '60 FPS', 90: '90 FPS', 120: '120 FPS', 144: '144 FPS', custom: '自定义' })}
       <label class="field" id="fps-custom" ${fps !== 'custom' ? 'hidden' : ''}><span>自定义帧率</span><input type="number" min="1" max="1000" name="fps" value="${g.fps || 60}"></label>
       ${slider('scale', '渲染比例', g.scale, .5, 1.75, .01)}
-      ${slider('fov', '视野角度', g.fov, 48, 95, 1)}
       ${slider('volume', '主音量', p.volume, 0, 1, .01)}
       ${toggle('dynamic', '动态分辨率', g.dynamic)}${toggle('bloom', '光墙泛光', g.bloom)}
       ${toggle('shadows', '动态阴影', g.shadows)}${toggle('particles', '完整爆炸粒子', g.particles)}
-      ${toggle('shake', '镜头震动', g.shake)}${toggle('speedFx', '速度效果', g.speedFx)}
+      ${toggle('shake', '镜头震动', g.shake)}
     </div>`
   } else if (tab === 'input') {
-    fields = `<div class="fields">${toggle('auto', '自动加速（刹车优先）', p.auto)}${slider('deadzone', '手柄死区', p.deadzone, 0, .6, .01)}
+    fields = `<div class="fields">${toggle('auto', '自动加速（刹车优先）', p.auto)}
+    ${slider('mouseSensitivity', '鼠标视角灵敏度', p.mouseSensitivity, .1, 3, .05)}${slider('deadzone', '手柄死区', p.deadzone, 0, .6, .01)}
     <label class="field"><span>当前手柄</span><select name="padDevice" id="pad-device"></select></label><small id="pad-details" aria-live="polite"></small></div>
     <table><thead><tr><th>动作</th><th>键盘</th><th>手柄</th></tr></thead><tbody>${Object.entries(ACTIONS).map(([id, name]) => {
       const action = id as Action

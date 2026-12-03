@@ -75,13 +75,21 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
     if (Number.isSafeInteger(usedSeq) && usedSeq <= input.seq && usedSeq > (skill?.usedSeq ?? 0)) {
       const held = skill?.held
       jump = held === 'jump' && grounded
-      skill = { ...skill, usedSeq, held: jump || held === 'boost' ? undefined : held,
-        boostLeft: held === 'boost' ? SKILL_BALL.boostSeconds : skill?.boostLeft }
+      if (held === 'boost') {
+        const speed = Math.hypot(vx, vz)
+        const boost = SKILL_BALL.boostKmh / 3.6
+        if (speed > .001) {
+          const scale = 1 + boost / speed
+          vx *= scale
+          vz *= scale
+        } else {
+          vx = Math.sin(yaw) * boost
+          vz = Math.cos(yaw) * boost
+        }
+      }
+      skill = { usedSeq, held: jump || held === 'boost' ? undefined : held }
     }
   }
-  const boost = Math.min(dt, skill?.boostLeft ?? 0)
-  if (boost && skill?.boostLeft) skill = { ...skill, boostLeft: Math.max(0, skill.boostLeft - dt) || undefined }
-  const extraThrust = input.brake > .03 ? 0 : SKILL_BALL.boostAcceleration * boost
   let wallLift = grounded ? 0 : undefined
   const speed = Math.hypot(vx, vz)
   const yawRate = grounded ? input.steer * P.turnRate * clamp(speed / 7, .16, 1) / (1 + speed / 42) : input.steer * .55
@@ -95,7 +103,7 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
   if (grounded) {
     const thrust = input.brake > .03 ? -P.braking * input.brake : P.acceleration * driveTorque(powertrain, speed)
     const engineBrake = (1 - powertrain.load) * (powertrain.rpm / POWERTRAIN.redline) * Math.min(1, speed / 4) * 1.65
-    const nextSpeed = Math.max(0, speed + (thrust - resistance - engineBrake) * dt + extraThrust)
+    const nextSpeed = Math.max(0, speed + (thrust - resistance - engineBrake) * dt)
     yaw += yawRate * dt
     const grip = 1 - Math.exp(-16 * dt)
     vx = mix(vx, Math.sin(yaw) * nextSpeed, grip)
@@ -108,8 +116,6 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
     const coast = 1 / (1 + P.airDrag * speed * dt)
     vx *= coast
     vz *= coast
-    vx += Math.sin(yaw) * extraThrust
-    vz += Math.cos(yaw) * extraThrust
     vy -= P.gravity * dt
     yaw += yawRate * dt
   }
@@ -204,7 +210,7 @@ export function collideVehicles(a: Rider, b: Rider) {
 }
 // Parametric segment clipping against a convex volume. The wall has sloped
 // top/bottom planes and a bounded horizontal footprint, shared with rendering.
-export function wallHit(start: Point, end: Point, trail: Trail): number | undefined {
+export function wallHit(start: Point, end: Point, trail: Trail, margin = 0): number | undefined {
   const dx = trail.b.x - trail.a.x
   const dz = trail.b.z - trail.a.z
   const length = Math.hypot(dx, dz)
@@ -220,8 +226,9 @@ export function wallHit(start: Point, end: Point, trail: Trail): number | undefi
   }
   const a = local(start)
   const b = local(end)
-  const low = [-P.radius, -P.radius - P.wallThickness / 2, -P.halfHeight]
-  const high = [length + P.radius, P.radius + P.wallThickness / 2, P.wallHeight + P.halfHeight]
+  const radius = P.radius + margin
+  const low = [-radius, -radius - P.wallThickness / 2, -P.halfHeight]
+  const high = [length + radius, radius + P.wallThickness / 2, P.wallHeight + P.halfHeight]
   let enter = 0
   let exit = 1
   for (let i = 0; i < 3; i++) {

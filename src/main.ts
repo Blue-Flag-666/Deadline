@@ -1,5 +1,5 @@
 import './style.css'
-import { DEFAULT_RULES, DEFAULT_SOLO, DEVICE_BENCHMARK_RULES, RULE_LIMITS, COLORS, POWERTRAIN, QUALITY, SKILL_BALL, SNAPSHOT_HZ, TICK_HZ, readRules } from './config/defaults.ts'
+import { CAMERA, DEFAULT_RULES, DEFAULT_SOLO, DEVICE_BENCHMARK_RULES, RULE_LIMITS, COLORS, POWERTRAIN, QUALITY, SKILL_BALL, SNAPSHOT_HZ, TICK_HZ, readRules } from './config/defaults.ts'
 import { startPowertrain } from './shared/powertrain.ts'
 import type { Rules } from './config/defaults.ts'
 import { ARENAS, arenaById } from './shared/maps.ts'
@@ -743,15 +743,15 @@ function showSettings() {
       controls.releaseGamepad()
       refreshPadOptions()
     } else if (name === 'backend') preferences.graphics.backend = field.value as Preferences['graphics']['backend']
-    else if (name === 'fps' || name === 'scale' || name === 'fov') {
+    else if (name === 'fps' || name === 'scale') {
       if (field.value === '') return
       preferences.graphics[name] = number()
       if (name === 'scale') markCustom()
-    } else if (name === 'bloom' || name === 'shadows' || name === 'particles' || name === 'dynamic' || name === 'shake' || name === 'speedFx') {
+    } else if (name === 'bloom' || name === 'shadows' || name === 'particles' || name === 'dynamic' || name === 'shake') {
       preferences.graphics[name] = bool()
       if (['bloom', 'shadows', 'particles', 'dynamic'].includes(name)) markCustom()
     } else if (name === 'auto') preferences.auto = bool()
-    else if (name === 'volume' || name === 'deadzone' || name === 'opacity' || name === 'gyroSensitivity' || name === 'gyroDeadzone' || name === 'dragSensitivity') preferences[name] = number()
+    else if (name === 'volume' || name === 'deadzone' || name === 'mouseSensitivity' || name === 'opacity' || name === 'gyroSensitivity' || name === 'gyroDeadzone' || name === 'dragSensitivity') preferences[name] = number()
     else if (name === 'touchMode') preferences.touchMode = field.value as Preferences['touchMode']
     else if (name.startsWith('size-')) preferences.positions[name.slice(5) as TouchAction].size = number()
     save()
@@ -952,17 +952,13 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   const skillHud = $('skill-status')
   const touchSkill = $('touch').querySelector<HTMLButtonElement>('.touch-skill')
   const held = own?.alive ? own.skill?.held : undefined
-  const boostLeft = own?.alive ? own.skill?.boostLeft ?? 0 : 0
-  const activeSkill = held ?? (boostLeft > 0 ? 'boost' : undefined)
-  const skill = activeSkill && SKILL_BALL.types[activeSkill]
+  const skill = held && SKILL_BALL.types[held]
   skillHud.hidden = !skill
   if (skill) {
     skillHud.style.setProperty('--skill-color', skill.color)
     skillHud.querySelector('b')!.textContent = skill.label
-    skillHud.querySelector('span')!.textContent = held
-      ? (held === 'jump' && !own?.grounded ? '落地后可用' : touchDevice() ? '点击技能' : getPad(preferences.padDevice)
-        ? padLabel(preferences.pad.skill) : preferences.keys.skill.map(key => key.replace(/^Key/, '')).join(' / '))
-      : boostLeft.toFixed(1) + ' 秒'
+    skillHud.querySelector('span')!.textContent = held === 'jump' && !own?.grounded ? '落地后可用' : touchDevice() ? '点击技能'
+      : getPad(preferences.padDevice) ? padLabel(preferences.pad.skill) : preferences.keys.skill.map(key => key.replace(/^Key/, '')).join(' / ')
   }
   if (touchSkill) {
     touchSkill.dataset.ready = String(!!held && (held !== 'jump' || !!own?.grounded))
@@ -1275,16 +1271,22 @@ window.addEventListener('keydown', event => {
   }
 })
 function moveMouseLook(dx: number, dy: number) {
-  const yaw = lookYaw + dx * .003
+  const radiansPerCount = CAMERA.mouseRadiansPerCount * preferences.mouseSensitivity
+  const yaw = lookYaw + dx * radiansPerCount
   lookYaw = controls.first ? clamp(yaw, -1.65, 1.65) : Math.atan2(Math.sin(yaw), Math.cos(yaw))
-  lookPitch = clamp(lookPitch - dy * .003, -.57, .53)
+  lookPitch = clamp(lookPitch - dy * radiansPerCount, -.57, .53)
   canvas.dataset.lookYaw = String(lookYaw)
 }
-window.addEventListener('pointerdown', event => {
+window.addEventListener('pointerdown', async event => {
   if (event.target !== canvas || event.pointerType !== 'mouse' || event.button !== 0 || !controls.enabled || document.pointerLockElement) return
+  const surface = canvas
   mouseDrag = { id: event.pointerId, x: event.clientX, y: event.clientY }
-  canvas.setPointerCapture(event.pointerId)
-  try { void canvas.requestPointerLock?.()?.catch(() => {}) } catch { /* use drag when pointer lock is unavailable */ }
+  surface.setPointerCapture(event.pointerId)
+  try { await surface.requestPointerLock?.({ unadjustedMovement: true }) }
+  catch (error) {
+    if (!(error instanceof DOMException) || error.name !== 'NotSupportedError' || !controls.enabled || canvas !== surface) return
+    try { await surface.requestPointerLock() } catch { /* use drag when pointer lock is unavailable */ }
+  }
 })
 window.addEventListener('pointermove', event => {
   if (!controls.enabled || document.pointerLockElement || !mouseDrag || mouseDrag.id !== event.pointerId) return

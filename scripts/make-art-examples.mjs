@@ -373,6 +373,8 @@ await vector.save('models/vector.glb')
 const rider = asset()
 const detailedRider = rider.node('driver_full', [0, 0, 0])
 const distantRider = rider.node('driver_low', [0, 0, 0])
+const head = rider.node('driver_head', [0, 0, 0], undefined, detailedRider)
+rider.node('driver_eye', [0, .99, .185], undefined, head)
 const torso = sampleProfiles([[-.52, 0, .48, .48], [-.44, .128, .425, .585], [-.29, .147, .446, .664],
   [-.14, .158, .518, .744], [.015, .184, .594, .831], [.161, .194, .623, .853],
   [.238, .118, .661, .819], [.281, 0, .742, .742]], 3)
@@ -389,21 +391,42 @@ rider.indexedShape('riding boots and knee protectors', [0, 0, 0], sides.flatMap(
   tube([side * .231, -.015, -.354], [side * .249, -.068, -.147], .052),
   tube([side * .264, .229, .111], [side * .269, .244, .215], .054),
 ]), 'black', detailedRider)
-rider.indexedShape('full face helmet', [0, 0, 0], [bodySurface(helmet, 32)], 'gunmetal', detailedRider)
+rider.indexedShape('full face helmet', [0, 0, 0], [bodySurface(helmet, 32)], 'gunmetal', head)
 rider.indexedShape('tinted helmet visor', [0, 0, 0], [bodySurface(sampleProfiles([
   [.255, 0, .954, .954], [.331, .118, .911, 1.051], [.407, .109, .914, 1.045],
   [.478, .068, .927, 1.007], [.508, 0, .950, .950],
-], 3), 28)], 'visor', detailedRider)
-rider.indexedShape('suit accent', [0, 0, 0], sides.flatMap(side => [
-  contour(torso, -.375, .159, side * 2.35, .10),
-  contour(helmet, .157, .327, side * 2.04, .075),
-]), 'accent', detailedRider)
+], 3), 28)], 'visor', head)
+rider.indexedShape('suit accent', [0, 0, 0], sides.map(side => contour(torso, -.375, .159, side * 2.35, .10)), 'accent', detailedRider)
+rider.indexedShape('helmet accent', [0, 0, 0], sides.map(side => contour(helmet, .157, .327, side * 2.04, .075)), 'accent', head)
 for (const [name, side] of [['left', -1], ['right', 1]]) {
   const mount = rider.node('rider_forearm_' + name, [side * .278, .641, .348], undefined, detailedRider)
-  rider.indexedShape('glove and sleeve ' + name, [0, 0, 0], [bodySurface(sampleProfiles([
-    [-.03, 0, 0, 0], [0, .057, -.053, .052], [.24, .056, -.052, .048], [.64, .045, -.044, .039],
-    [.82, .042, -.033, .031], [.96, .053, -.044, .028], [1.10, .048, -.051, .017], [1.15, 0, -.028, -.028],
-  ], 2), 16)], 'suit', mount)
+  const sleeve = sampleProfiles([
+    [-.045, 0, 0, 0], [.025, .058, -.055, .055], [.26, .056, -.057, .049], [.57, .047, -.053, .036],
+    [.80, .038, -.048, .032], [.96, .039, -.041, .035], [1.035, .035, -.037, .033], [1.06, 0, -.004, -.004],
+  ], 3)
+  rider.indexedShape('race sleeve ' + name, [0, 0, 0], [bodySurface(sleeve, 18)], 'suit', mount)
+  rider.indexedShape('sleeve accent ' + name, [0, 0, 0], [
+    contour(sleeve, .08, 1.03, Math.PI + side * .46, .20),
+  ], 'accent', mount)
+
+  const hand = rider.node('rider_hand_' + name, [side * .398, .534, .680], undefined, detailedRider)
+  const palm = sampleProfiles([
+    [-.089, 0, -.009, -.009], [-.075, .034, -.035, .024], [-.050, .045, -.030, .038],
+    [-.013, .053, -.025, .041], [.023, .050, -.024, .038], [.040, .043, -.035, .030], [.051, 0, -.021, -.021],
+  ], 3)
+  const fingers = Array.from({ length: 4 }, (_, index) => {
+    const x = side * (index - 1.5) * .022
+    const reach = [.059, .066, .065, .055][index]
+    return placed(bodySurface(sampleProfiles([
+      [.012, 0, .010, .010], [.023, .011, -.014, .031], [.044, .012, -.033, .026],
+      [reach, .009, -.047, .001], [reach + .008, 0, -.033, -.033],
+    ], 2), 10), [x, 0, 0])
+  })
+  const thumb = tube([-side * .036, .003, -.026], [-side * .057, -.022, .009], .016, 10)
+  rider.indexedShape('racing glove ' + name, [0, 0, 0], [bodySurface(palm, 18), thumb, ...fingers], 'black', hand)
+  rider.indexedShape('glove accent ' + name, [0, 0, 0], [
+    contour(palm, -.056, .028, Math.PI - side * .42, .27),
+  ], 'accent', hand)
 }
 const coarse = rows => rows.filter((_, i) => i % 3 === 0 || i === rows.length - 1)
 rider.indexedShape('distant riding silhouette', [0, 0, 0], [

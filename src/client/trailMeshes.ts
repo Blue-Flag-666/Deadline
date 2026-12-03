@@ -5,7 +5,7 @@ import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
 import '@babylonjs/core/Meshes/thinInstanceMesh'
 import type { Scene } from '@babylonjs/core/scene'
 import type { Material } from '@babylonjs/core/Materials/material'
-import { PHYSICS as P } from '../config/defaults.ts'
+import { NEON_LIGHT, PHYSICS as P } from '../config/defaults.ts'
 import type { Rider, Trail } from '../shared/protocol.ts'
 
 const CELL = 45
@@ -21,7 +21,7 @@ function wallGeometry() {
     const base = positions.length / 3
     for (const t of line) {
       for (const z of [0, 1]) positions.push(side * P.wallThickness / 2, t * P.wallHeight, z)
-      const tint = t >= .93 || t <= .085 ? 1 : .15
+      const tint = t >= .93 || t <= .085 ? 1 : NEON_LIGHT.wallFill
       colors.push(tint, tint, tint, 1, tint, tint, tint, 1)
     }
     for (let j = 0; j < line.length - 1; j++) {

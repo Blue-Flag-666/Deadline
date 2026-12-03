@@ -5,6 +5,7 @@ import '@babylonjs/core/Engines/Extensions/engine.query'
 import { EngineInstrumentation } from '@babylonjs/core/Instrumentation/engineInstrumentation'
 import type { PerfCounter } from '@babylonjs/core/Misc/perfCounter'
 import { Scene } from '@babylonjs/core/scene'
+import { Camera } from '@babylonjs/core/Cameras/camera'
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color'
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector'
@@ -25,7 +26,7 @@ import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder'
 import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder'
 import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder'
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder'
-import { CAMERA, COLORS, PHYSICS as P, POWERTRAIN, SKILL_BALL, TICK_HZ } from '../config/defaults.ts'
+import { CAMERA, COLORS, NEON_LIGHT, PHYSICS as P, POWERTRAIN, SKILL_BALL, TICK_HZ } from '../config/defaults.ts'
 import type { Arena, Point, Ramp } from '../shared/maps.ts'
 import type { Elimination, Rider, Skill, SkillBall, Trail } from '../shared/protocol.ts'
 import { clamp } from '../shared/physics.ts'
@@ -33,22 +34,20 @@ import type { Art } from './art.ts'
 import { TrailMeshes } from './trailMeshes.ts'
 
 export type Graphics = { scale: number; bloom: boolean; shadows: boolean; particles: boolean; dynamic: boolean;
-  fps: number; fov: number; shake: boolean; speedFx: boolean; backend: 'auto' | 'webgl' | 'webgpu' }
+  fps: number; shake: boolean; backend: 'auto' | 'webgl' | 'webgpu' }
 export type RenderTiming = { drawCalls: number; trailUploadMs: number; trailUploadBytes: number; sceneSubmitMs: number;
   gpuFrameMs?: number; gpuPassMs?: number }
 type Bike = { root: TransformNode; body: TransformNode; wheels: TransformNode[]; yaw: number; grounded: boolean; suspension: number;
-  cockpit: Vector3; grips?: { left: Vector3; right: Vector3 }; steering?: TransformNode; color: string;
+  cockpit: Vector3; grips?: { left: Vector3; right: Vector3 }; steering?: TransformNode;
   shadowCasters: Mesh[]; runningLights?: StandardMaterial; lightColor: Color3; brakeLight?: StandardMaterial; brakeGlow: number;
-  flames?: Mesh[]; hands?: { root: TransformNode; arms: RiderArm[] }; driver?: BikeDriver }
-type BikeDriver = { root: TransformNode; detail: TransformNode; low?: TransformNode; distant: boolean;
-  arms: { pivot: TransformNode; grip: Vector3; direction: Vector3 }[] }
-type RiderArm = { hand: TransformNode; sleeve: TransformNode; grip: Vector3; elbow: Vector3; wrist: Vector3;
-  wristYaw: number }
+  flames?: Mesh[]; driver?: BikeDriver }
+type BikeDriver = { root: TransformNode; detail: TransformNode; low?: TransformNode; distant: boolean; head: TransformNode[]; eye?: Vector3;
+  arms: { pivot: TransformNode; grip: Vector3; direction: Vector3; hand?: TransformNode; wristYaw: number }[] }
 type FxParticles = { mesh: Mesh; transforms: Float32Array; velocities: Vector3[] }
 type Fx = { age: number; bits?: FxParticles; smoke?: FxParticles; ring: Mesh; lamp: Mesh }
 type BallVisual = { root: TransformNode; shell: Mesh; core: Mesh; ring: Mesh; mark: TransformNode; bars: Mesh[]; y: number; skill?: Skill }
-const tailLightColor = Color3.FromHexString('#681a25')
-const brakeLightColor = Color3.FromHexString('#ff5661')
+const tailLightColor = Color3.FromHexString(NEON_LIGHT.tailColor)
+const brakeLightColor = Color3.FromHexString(NEON_LIGHT.brakeColor).scale(NEON_LIGHT.brakeEmission)
 
 export class View {
   readonly scene: Scene
@@ -71,10 +70,6 @@ export class View {
   private boundaryTexture?: DynamicTexture
   private effects: Fx[] = []
   private skillBalls = new Map<string, BallVisual>()
-  private camAt = new Vector3(0, 0, 0)
-  private camFrom = new Vector3(0, 4, -10)
-  private lastTarget?: string
-  private lastCameraMode = ''
   private shake = 0
   private frameSum = 0
   private samples = 0
@@ -107,7 +102,7 @@ export class View {
       }
     }
     this.tails = new TrailMeshes(this.scene, team => {
-      const material = this.mat('light wall', COLORS[team % COLORS.length], .25)
+      const material = this.mat('light wall', COLORS[team % COLORS.length], NEON_LIGHT.wallEmission)
       material.disableLighting = true
       return material
     })
@@ -123,7 +118,9 @@ export class View {
     this.scene.fogColor = fog
     this.scene.fogMode = Scene.FOGMODE_EXP2
     this.scene.fogDensity = .0037
-    this.camera = new FreeCamera('rider-camera', this.camFrom.clone(), this.scene)
+    this.camera = new FreeCamera('rider-camera', new Vector3(0, 4, -10), this.scene)
+    this.camera.fovMode = Camera.FOVMODE_HORIZONTAL_FIXED
+    this.camera.fov = CAMERA.fovDegrees * Math.PI / 180
     this.camera.minZ = .09
     this.camera.maxZ = 650
     this.camera.inputs.clear()
@@ -223,7 +220,7 @@ export class View {
     }
     Object.assign(this.graphics, graphics)
     if (graphics.bloom && !this.glow) {
-      this.glow = new GlowLayer('emissive bleed', this.scene, { mainTextureRatio: .42, blurKernelSize: 32 })
+      this.glow = new GlowLayer('emissive bleed', this.scene, { mainTextureRatio: .42, blurKernelSize: NEON_LIGHT.bloomKernel })
       this.glow.intensity = .55
       if (this.boundary) this.glow.addExcludedMesh(this.boundary.mesh)
     }
@@ -235,7 +232,6 @@ export class View {
       for (const bike of this.bikes.values()) for (const mesh of bike.shadowCasters) this.shadow.addShadowCaster(mesh, false)
     }
     if (!graphics.shadows && this.shadow) { this.shadow.dispose(); this.shadow = undefined }
-    this.camera.fov = graphics.fov * Math.PI / 180
     this.resize()
   }
   resize() {
@@ -545,7 +541,6 @@ export class View {
     this.bikes.clear()
     for (const ball of this.skillBalls.values()) ball.root.dispose()
     this.skillBalls.clear()
-    this.lastTarget = undefined
   }
   showSkillBalls(balls: readonly SkillBall[], now: number) {
     for (const [id, visual] of this.skillBalls) visual.root.setEnabled(balls.some(ball => ball.id === id))
@@ -602,8 +597,8 @@ export class View {
     const hull = this.mat('carbon', '#182936')
     const fairing = this.mat('brushed panels', '#436073')
     const tire = this.mat('tires', '#10151c')
-    const neon = this.mat('team light', color, .95)
-    const white = this.mat('headlight', '#caf7ff', 1.2)
+    const neon = this.mat('team light', color, NEON_LIGHT.teamEmission)
+    const white = this.mat('headlight', '#caf7ff', NEON_LIGHT.headlampEmission)
     const meshes: Mesh[] = []
     const wheels: TransformNode[] = []
     let cockpit = new Vector3(0, .69, .34)
@@ -621,6 +616,7 @@ export class View {
       for (const node of model.rootNodes) for (const mesh of node.getChildMeshes()) if (mesh instanceof Mesh) meshes.push(mesh)
       for (const mesh of meshes) {
         if (mesh.name.match(/glow|accent/i)) mesh.material = neon
+        else if (/headlamp lens/i.test(mesh.name)) mesh.material = white
       }
       const descendants = body.getDescendants()
       const marker = descendants.find(node => node.name === 'camera_first')
@@ -691,14 +687,14 @@ export class View {
     }
     const driver = this.makeDriver(body, grips, neon, meshes)
     const rearLenses = meshes.filter(mesh => /brake lens/i.test(mesh.name))
-    const brakeLight = rearLenses.length ? this.mat('brake lens', '#681a25', 1).clone(id + '-brake light') : undefined
+    const brakeLight = rearLenses.length ? this.mat('brake lens', NEON_LIGHT.tailColor, 1).clone(id + '-brake light') : undefined
     for (const lens of rearLenses) lens.material = brakeLight!
     const lights = meshes.filter(mesh => mesh.material === neon)
     const shadowCasters = meshes.filter(mesh => mesh.material !== neon && mesh.material !== brakeLight)
     for (const mesh of shadowCasters) this.shadow?.addShadowCaster(mesh, false)
     const runningLights = lights.length ? neon.clone(id + '-running lights') : undefined
     for (const light of lights) light.material = runningLights!
-    const bike: Bike = { root, body, wheels, yaw: 0, grounded: true, suspension: 0, cockpit, grips, steering, color, shadowCasters, driver,
+    const bike: Bike = { root, body, wheels, yaw: 0, grounded: true, suspension: 0, cockpit, grips, steering, shadowCasters, driver,
       runningLights, lightColor: neon.emissiveColor, brakeLight, brakeGlow: 0 }
     this.bikes.set(id, bike)
     return bike
@@ -718,6 +714,16 @@ export class View {
     const descendants = root.getDescendants()
     const detailedModel = descendants.find(node => node.name === 'driver_full')
     const distantModel = descendants.find(node => node.name === 'driver_low')
+    const headGroup = descendants.find(node => node.name === 'driver_head')
+    const head = headGroup instanceof TransformNode ? [headGroup]
+      : descendants.filter((node): node is Mesh => node instanceof Mesh && /helmet|visor/i.test(node.name))
+    const eyeMarker = descendants.find(node => node.name === 'driver_eye')
+    let eye: Vector3 | undefined
+    if (eyeMarker instanceof TransformNode) {
+      eyeMarker.computeWorldMatrix(true)
+      const inBody = body.computeWorldMatrix(true).clone().invert()
+      eye = Vector3.TransformCoordinates(eyeMarker.getAbsolutePosition(), inBody)
+    }
     let detail = root
     let low: TransformNode | undefined
     if (detailedModel instanceof TransformNode && distantModel instanceof TransformNode) {
@@ -727,25 +733,34 @@ export class View {
       low = distantModel
       low.setEnabled(false)
     }
-    for (const hand of ['left', 'right'] as const) {
-      const forearm = descendants.find(node => node.name === 'rider_forearm_' + hand)
-      const grip = grips?.[hand]
+    for (const side of ['left', 'right'] as const) {
+      const forearm = descendants.find(node => node.name === 'rider_forearm_' + side)
+      const grip = grips?.[side]
       if (!(forearm instanceof TransformNode) || !grip) continue
-      const pivot = new TransformNode('driver elbow ' + hand, this.scene)
+      const pivot = new TransformNode('driver elbow ' + side, this.scene)
       pivot.parent = detail
       forearm.computeWorldMatrix(true)
       pivot.position.copyFrom(forearm.getAbsolutePosition())
       pivot.rotationQuaternion = Quaternion.Identity()
       forearm.setParent(pivot)
-      arms.push({ pivot, grip, direction: Vector3.Zero() })
+      const glove = descendants.find(node => node.name === 'rider_hand_' + side)
+      let hand: TransformNode | undefined
+      if (glove instanceof TransformNode) {
+        hand = new TransformNode('driver grip ' + side, this.scene)
+        hand.parent = detail
+        glove.computeWorldMatrix(true)
+        hand.position.copyFrom(glove.getAbsolutePosition())
+        glove.setParent(hand)
+      }
+      arms.push({ pivot, grip, direction: Vector3.Zero(), hand, wristYaw: side === 'left' ? .14 : -.14 })
     }
-    return { root, detail, low, distant: false, arms }
+    return { root, detail, low, distant: false, head, eye, arms }
   }
-  private selectDriverDetail(driver: BikeDriver, x: number, y: number, z: number) {
+  private selectDriverDetail(driver: BikeDriver, x: number, y: number, z: number, cockpit: boolean) {
     if (!driver.low) return
     const eye = this.camera.position
     const distanceSquared = (x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2
-    const distant = distanceSquared > (driver.distant ? 36 : 44) ** 2
+    const distant = !cockpit && distanceSquared > (driver.distant ? 36 : 44) ** 2
     if (distant === driver.distant) return
     driver.distant = distant
     driver.detail.setEnabled(!distant)
@@ -756,10 +771,18 @@ export class View {
     const yaw = bike.steering?.rotation.y ?? 0
     const s = Math.sin(yaw), c = Math.cos(yaw)
     const x0 = bike.steering?.position.x ?? 0, z0 = bike.steering?.position.z ?? 0
-    for (const { pivot, grip, direction } of bike.driver.arms) {
+    for (const { pivot, grip, direction, hand, wristYaw } of bike.driver.arms) {
       const x = grip.x - x0, z = grip.z - z0
-      direction.set(x0 + x * c + z * s - pivot.position.x, grip.y - pivot.position.y,
-        z0 - x * s + z * c - pivot.position.z)
+      direction.set(x0 + x * c + z * s, grip.y, z0 - x * s + z * c)
+      if (hand) {
+        hand.position.copyFrom(direction)
+        hand.rotation.y = yaw + wristYaw
+        // Refit the sleeve to the back of the glove without stretching the hand.
+        direction.x -= Math.sin(hand.rotation.y) * .071
+        direction.y -= .006
+        direction.z -= Math.cos(hand.rotation.y) * .071
+      }
+      direction.subtractInPlace(pivot.position)
       const length = direction.length()
       if (length < .001) continue
       pivot.scaling.z = length
@@ -859,107 +882,6 @@ export class View {
       this.engine.endFrame()
     }
   }
-  private cockpitHands(bike: Bike) {
-    const root = new TransformNode('cockpit rider', this.scene)
-    root.parent = bike.body
-    const fabric = this.mat('race suit fabric', '#27313b')
-    const leather = this.mat('racing glove leather', '#151b22')
-    const padding = this.mat('glove knuckle and cuff', '#414a56')
-    fabric.specularPower = 12
-    fabric.specularColor.set(.022, .024, .029)
-    padding.specularPower = 22
-    padding.specularColor.set(.039, .043, .050)
-    const light = this.mat('racing suit light piping', bike.color, .81)
-    const arms = [-1, 1].map(side => {
-      const { x, y, z } = bike.cockpit
-      const grip = bike.grips?.[side < 0 ? 'left' : 'right'] ?? new Vector3(x + side * .34, y - .22, z + .27)
-      const elbow = new Vector3(x + side * .50, y - .49, z - .56)
-      const wristYaw = -side * .16
-      const hand = new TransformNode(side < 0 ? 'left glove' : 'right glove', this.scene)
-      hand.parent = root
-      const sleeve = new TransformNode(side < 0 ? 'left race sleeve' : 'right race sleeve', this.scene)
-      sleeve.parent = root
-      sleeve.rotationQuaternion = Quaternion.Identity()
-      const oval = (name: string, mat: StandardMaterial, px: number, py: number, pz: number,
-        w: number, h: number, d: number, pitch = 0, yaw = 0) => {
-        const mesh = CreateSphere(name, { diameter: 1, segments: 8 }, this.scene)
-        mesh.material = mat
-        mesh.position.set(px, py, pz)
-        mesh.scaling.set(w, h, d)
-        mesh.rotation.set(pitch, yaw, 0)
-        return mesh
-      }
-      const fingers = Array.from({ length: 4 }, (_, i) => {
-        const across = (i - 1.5) * .021 * side
-        const reach = [.054, .062, .058, .048][i]
-        return [
-          oval('glove finger', leather, across, -.005, reach - .017, .024, .031, .060, .37),
-          oval('curled fingertip', leather, across, -.044, reach + .012, .023, .071, .029, -.24),
-        ]
-      }).flat()
-      const palm = oval('glove palm', leather, 0, .003, -.013, .101, .057, .125)
-      const thumb = oval('glove thumb', leather, -side * .049, -.025, -.003, .038, .044, .080, .32, -side * .33)
-      const patches = Array.from({ length: 4 }, (_, i) => oval('knuckle padding', padding,
-        (i - 1.5) * .022, .024, .027, .023, .017, .037))
-      Mesh.MergeMeshes([palm, thumb, ...fingers], true)!.parent = hand
-      Mesh.MergeMeshes(patches, true)!.parent = hand
-      oval('glove light', light, -side * .023, .030, -.010, .014, .006, .050, 0, side * .19).parent = hand
-
-      // A tapered fabric sleeve from elbow to wrist. The cuff and piping share its profile.
-      const profile = [[0, .082, .065], [.21, .083, .067], [.45, .071, .058],
-        [.70, .055, .048], [.86, .043, .037], [.96, .041, .035], [1, .041, .034]]
-      const skin = (name: string, mat: StandardMaterial, rows: number[][], columns: number,
-        angle: (t: number, phase: number) => number, offset: number) => {
-        const positions: number[] = [], indices: number[] = [], normals: number[] = []
-        for (const [t, w, h] of rows) for (let j = 0; j <= columns; j++) {
-          const a = angle(t, j / columns)
-          positions.push(Math.cos(a) * (w + offset), Math.sin(a) * (h + offset) - .023 * Math.sin(t * Math.PI), t)
-        }
-        const stride = columns + 1
-        for (let row = 0; row < rows.length - 1; row++) for (let j = 0; j < columns; j++) {
-          const a = row * stride + j
-          indices.push(a, a + stride, a + 1, a + 1, a + stride, a + stride + 1)
-        }
-        VertexData.ComputeNormals(positions, indices, normals)
-        const mesh = new Mesh(name, this.scene)
-        const data = new VertexData()
-        Object.assign(data, { positions, indices, normals })
-        data.applyToMesh(mesh)
-        mesh.material = mat
-        mesh.parent = sleeve
-      }
-      const circle = (_t: number, phase: number) => 2 * Math.PI * phase
-      skin('tailored race sleeve', fabric, profile, 16, circle, 0)
-      skin('reinforced wrist cuff', padding, profile.slice(-3), 16, circle, .003)
-      const piping = (offset: number) => (t: number, phase: number) =>
-        Math.PI / 2 + side * (.52 - .46 * t + offset) + (phase - .5) * .135
-      skin('sleeve light piping', light, profile.slice(0, -1), 2, piping(.04), .003)
-      skin('sleeve light inset', light, profile.slice(2, -2), 2, piping(.38), .003)
-      return { hand, sleeve, grip, elbow, wristYaw, wrist: new Vector3() }
-    })
-    return { root, arms }
-  }
-  private poseCockpit(bike: Bike) {
-    if (!bike.hands) return
-    const pivot = bike.steering?.position
-    const yaw = bike.steering?.rotation.y ?? 0
-    const s = Math.sin(yaw), c = Math.cos(yaw)
-    for (const arm of bike.hands.arms) {
-      const { hand, grip, sleeve, wrist, elbow } = arm
-      if (pivot) {
-        const x = grip.x - pivot.x, z = grip.z - pivot.z
-        hand.position.set(pivot.x + x * c + z * s, grip.y, pivot.z - x * s + z * c)
-      } else hand.position.copyFrom(grip)
-      hand.rotation.y = yaw + arm.wristYaw
-      // Keep the cuff attached to the back of the glove as each grip moves.
-      wrist.set(hand.position.x - Math.sin(hand.rotation.y) * .058, hand.position.y - .012,
-        hand.position.z - Math.cos(hand.rotation.y) * .058).subtractInPlace(elbow)
-      sleeve.position.copyFrom(elbow)
-      sleeve.scaling.z = wrist.length()
-      wrist.scaleInPlace(1 / sleeve.scaling.z)
-      Quaternion.FromUnitVectorsToRef(Vector3.LeftHandedForwardReadOnly, wrist, sleeve.rotationQuaternion!)
-    }
-  }
   private exhaust(bike: Bike, backfire: number) {
     if (!bike.flames && backfire > 0) {
       bike.flames = [-1, 1].map(side => {
@@ -987,13 +909,11 @@ export class View {
       const bike = this.getBike(r.id, r.color ?? r.team)
       const protectionLeft = r.protectedUntil - protectionTick
       const cockpit = r.alive && r.id === follow && first
-      if (cockpit && !bike.hands) bike.hands = this.cockpitHands(bike)
-      bike.hands?.root.setEnabled(cockpit && !rear)
-      bike.driver?.root.setEnabled(r.alive && !cockpit)
+      bike.driver?.root.setEnabled(r.alive)
       bike.root.setEnabled(r.alive)
       if (!r.alive) continue
       this.exhaust(bike, r.powertrain?.backfire ?? 0)
-      const lightPulse = protectionLeft > 0 ? .82 + .18 * Math.cos(protectionLeft * 5 * Math.PI / TICK_HZ) : 1
+      const lightPulse = protectionLeft > 0 ? .69 + .31 * Math.cos(protectionLeft * 5 * Math.PI / TICK_HZ) : 1
       if (bike.runningLights) bike.lightColor.scaleToRef(lightPulse, bike.runningLights.emissiveColor)
       if (bike.brakeLight) {
         const brake = r.powertrain?.brake ?? 0
@@ -1006,9 +926,9 @@ export class View {
         const angle = steer * (.34 - .14 * clamp(r.speed / CAMERA.speedReference, 0, 1))
         bike.steering.rotation.y += (angle - bike.steering.rotation.y) * (1 - Math.exp(-19 * dt))
       }
-      if (cockpit && !rear) this.poseCockpit(bike)
-      if (!cockpit && bike.driver) {
-        this.selectDriverDetail(bike.driver, r.x, r.y, r.z)
+      if (bike.driver) {
+        for (const part of bike.driver.head) if (part.isEnabled(false) === cockpit) part.setEnabled(!cockpit)
+        this.selectDriverDetail(bike.driver, r.x, r.y, r.z, cockpit)
         if (!bike.driver.distant) this.poseDriver(bike)
       }
       if (!bike.grounded && r.grounded) bike.suspension = -.21
@@ -1056,46 +976,30 @@ export class View {
   }
   private track(r: Rider, first: boolean, rear: boolean, dt: number, lookYaw: number, lookPitch: number) {
     const yaw = r.yaw + (rear ? Math.PI : 0) + (first ? clamp(lookYaw, -1.65, 1.65) : lookYaw)
-    const direction = new Vector3(Math.sin(yaw), 0, Math.cos(yaw))
-    const point = new Vector3(r.x, r.y, r.z)
-    const mode = String(first) + rear
-    const bike = this.bikes.get(r.id)!
-    const speed = clamp(r.speed / CAMERA.speedReference, 0, 1)
-    const distance = 5.9 + speed * 2.3
-    const from = first && r.alive ? Vector3.TransformCoordinates(bike.cockpit.add(new Vector3(0, .025, -.24)), bike.body.computeWorldMatrix(true))
-      : point.subtract(direction.scale(distance * Math.cos(lookPitch))).add(new Vector3(0, Math.max(.8, 2.45 + speed * .68 - distance * Math.sin(lookPitch)), 0))
-    const forward = Math.max(0, Math.cos(lookYaw))
-    if (!first && !rear) {
-      // Move the camera off the bike's centerline so its own wall does not obscure the rider.
-      const offset = (CAMERA.chaseOffset + speed * CAMERA.chaseSpeedOffset) * forward ** 2 * Math.cos(lookPitch)
-      from.x += direction.z * offset
-      from.z -= direction.x * offset
-    }
-    const lead = rear ? 1.8 : 1.8 + (4.7 + speed * 4) * forward
-    const aim = first && r.alive ? from.add(direction.scale(12)).add(new Vector3(0, 12 * Math.tan(lookPitch - .15), 0))
-      : point.add(direction.scale(lead)).add(new Vector3(0, .6, 0))
-    if (this.lastTarget !== r.id || mode !== this.lastCameraMode || Vector3.Distance(this.camFrom, from) > 35) {
-      this.camFrom.copyFrom(from)
-      this.camAt.copyFrom(aim)
-    } else if (first && r.alive) {
-      // Keep the eye point fixed to the cockpit while easing only the view direction.
-      this.camAt.addInPlace(from.subtract(this.camFrom))
-      this.camFrom.copyFrom(from)
-      Vector3.LerpToRef(this.camAt, aim, 1 - Math.exp(-37 * dt), this.camAt)
-    } else {
-      const blend = 1 - Math.exp(-15 * dt)
-      Vector3.LerpToRef(this.camFrom, from, blend, this.camFrom)
-      Vector3.LerpToRef(this.camAt, aim, blend, this.camAt)
-    }
-    this.lastCameraMode = mode
-    this.lastTarget = r.id
-    this.camera.position.copyFrom(this.camFrom)
+    let shake = 0
     if (this.graphics.shake && this.shake > .001) {
-      this.camera.position.y += Math.sin(performance.now() * .13) * this.shake
+      shake = Math.sin(performance.now() * .13) * this.shake
       this.shake *= Math.exp(-8 * dt)
     }
-    this.camera.fov = (this.graphics.fov + (this.graphics.speedFx ? speed * 7 : 0)) * Math.PI / 180
-    this.camera.setTarget(this.camAt)
+    if (first) {
+      const bike = this.bikes.get(r.id)!
+      const eye = bike.driver?.eye ?? bike.cockpit.add(new Vector3(0, .025, -.24))
+      Vector3.TransformCoordinatesToRef(eye, bike.body.computeWorldMatrix(true), this.camera.position)
+      this.camera.position.y += shake
+      const pitch = lookPitch - (bike.driver?.eye ? .35 : .15)
+      const horizontal = Math.cos(pitch)
+      this.camera.setTarget(this.camera.position.add(new Vector3(Math.sin(yaw) * horizontal, Math.sin(pitch), Math.cos(yaw) * horizontal)))
+    } else {
+      const center = new Vector3(r.x, r.y + CAMERA.chaseFocusHeight, r.z)
+      // A small azimuth offset keeps the camera beside the trail without changing the orbit radius.
+      const azimuth = yaw - CAMERA.chaseYawOffset
+      const minimumPitch = Math.asin(clamp((.8 - center.y) / CAMERA.chaseDistance, -1, 1))
+      const elevation = Math.max(minimumPitch, CAMERA.chasePitch - lookPitch + shake / CAMERA.chaseDistance)
+      const horizontal = CAMERA.chaseDistance * Math.cos(elevation)
+      this.camera.position.set(center.x - Math.sin(azimuth) * horizontal,
+        center.y + Math.sin(elevation) * CAMERA.chaseDistance, center.z - Math.cos(azimuth) * horizontal)
+      this.camera.setTarget(center)
+    }
   }
   menu(dt: number, now: number) {
     const t = now / 1000
@@ -1115,7 +1019,6 @@ export class View {
       ], 0, false)
     }
     this.tails.flush()
-    this.camera.fov = .79
     const portrait = this.engine.getRenderWidth() < this.engine.getRenderHeight()
     this.camera.position.set(26.7 + Math.sin(t * .16) * .55, 1.72 + Math.sin(t * .21) * .13, 7.85)
     this.camera.setTarget(portrait ? new Vector3(31.5, .22, 13.4) : new Vector3(32.65, .49, 20.3))

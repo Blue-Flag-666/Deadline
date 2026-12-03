@@ -65,12 +65,19 @@ test('jump routes collect skill balls, replicate held skills, and refresh after 
   assert(airborne.vy >= SKILL_BALL.jumpSpeed && !airborne.grounded)
   assert.equal(airborne.skill.held, undefined)
   assert(drive(airborne, action, flatArena).vy < airborne.vy)
+  let apex = airborne
+  while (apex.vy > 0) apex = drive(apex, NEUTRAL, flatArena)
+  assert(apex.y - rider.y > 4, 'the skill reaches at least four metres above the launch point')
   const failedAirJump = drive({ ...airborne, skill: { held: 'jump' } }, action, flatArena)
   assert.equal(failedAirJump.skill.held, 'jump')
-  const motor = { ...rider, skill: { held: 'boost' } }
-  const boosted = drive(motor, action, flatArena)
-  assert(boosted.speed > drive(motor, NEUTRAL, flatArena).speed)
-  assert(drive(boosted, action, flatArena).skill.boostLeft < boosted.skill.boostLeft)
+  for (const state of [rider, airborne]) {
+    const motor = { ...state, skill: { held: 'boost' } }
+    const boosted = drive(motor, action, flatArena)
+    const gainKmh = (boosted.speed - drive(motor, NEUTRAL, flatArena).speed) * 3.6
+    assert(Math.abs(gainKmh - SKILL_BALL.boostKmh) < .3, 'one tick applies the full speed impulse')
+    assert.equal(boosted.skill.held, undefined)
+    assert.equal(drive(boosted, action, flatArena).speed, drive(boosted, NEUTRAL, flatArena).speed)
+  }
 })
 
 test('automatic transmission reaches eighth, cuts power, pops on lift and returns to first', () => {
@@ -264,7 +271,7 @@ test('AI scans every leg of its projected path with shared wall rules', () => {
   const match = get({})
   const trail = { ...wall, team: 0 }
   addTrail(match, trail)
-  const path = [37.8, 38.5, 39.2, 39.9, 40.6].map(z => ({ ...match.riders[0], x: 0, y: .53, z }))
+  const path = [37.8, 38.5, 39.05, 39.9, 40.6].map(z => ({ ...match.riders[0], x: 0, y: .53, z }))
   const endTick = match.tick + TICK_HZ / 15
   assert.equal(match.botWallHit(path, endTick), -1, 'a teammate wall is ignored when friendly fire is off')
   match.rules.friendlyFire = true
@@ -273,6 +280,34 @@ test('AI scans every leg of its projected path with shared wall rules', () => {
   assert.equal(match.botWallHit(path.map(r => ({ ...r, protectedUntil: endTick + 1 })), endTick), -1)
   trail.until = match.tick + 1
   assert.equal(match.botWallHit(path, endTick), -1, 'the wall expires before the projected rider reaches it')
+})
+test('expert AI brakes past a light-wall tip and can seal a lane beside the arena wall', () => {
+  const scenario = () => {
+    const match = new Match({ arena: 'meridian', drivers: [{ ...drivers[0], bot: 3 }, drivers[1]], rules: rules({ shrinking: false }) })
+    match.phase = 'playing'
+    match.tick = 900
+    for (const rider of match.riders) rider.protectedUntil = 0
+    return match
+  }
+  const detour = scenario()
+  position(detour.riders[0], 0, 30, 0, 26)
+  position(detour.riders[1], -71, -65, 0, 0)
+  detour.riders[1].protectedUntil = 100_000
+  addTrail(detour, { ...wall, a: { x: -23, y: .03, z: 42 }, b: { x: 4, y: .03, z: 42 } })
+  const input = detour.botDrivers.input(detour.riders[0], detour.riders, detour.tick)
+  assert(input.brake > 0 && input.steer > .6)
+  advance(detour, ticks(1.5))
+  assert(detour.riders[0].x > 4.6 && detour.riders[0].z > 42)
+  assert.deepEqual(detour.events, [])
+
+  const cutoff = scenario()
+  position(cutoff.riders[0], 73, 14, Math.sin(1.22) * 22, Math.cos(1.22) * 22)
+  position(cutoff.riders[1], 98, -6, 0, 26)
+  cutoff.input('b', { ...NEUTRAL, throttle: .9, seq: 1 })
+  for (let tick = 0; tick < ticks(1.8) && !cutoff.events.length; tick++) cutoff.step()
+  assert.equal(cutoff.events[0]?.killer, 'a')
+  assert.equal(cutoff.events[0]?.victim, 'b')
+  assert.equal(cutoff.events[0]?.reason, 'trail')
 })
 test('elimination clears only the victim’s trail immediately', () => {
   const match = get({ respawnTime: 0 })
