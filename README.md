@@ -22,6 +22,8 @@ pnpm start
 
 从 [Cloudflare 版](https://sites.b-f.fun/deadline/) 进入「局域网联机」，点击「开房」即可在房主浏览器里运行比赛，无需启动 Node.js。其他玩家连接同一局域网，扫描房主页面的二维码，或输入邀请链接或房间码。首次加入和重连需要访问 Cloudflare 来交换连接信息。比赛状态、光墙和操控数据经 WebRTC 在浏览器之间直接传输。房主应保持页面在前台。需要在完全无外网的环境从零开房时，使用上文的本地服务。
 
+本地和 Cloudflare 使用同一个 `dist/`。在 Cloudflare Workers 的 Git 构建设置里，仓库根目录留空，构建命令填 `npm run build`，部署命令填 `npx wrangler deploy`，预览命令填 `npx wrangler preview`。Node 与 pnpm 版本由仓库声明，路由、资源目录及房间信令绑定由 `wrangler.jsonc` 管理。
+
 更新上线时，离线缓存保留当前版和上一版。已打开的比赛可以继续读取上一版带内容指纹的脚本等资源。断网重新打开会加载已激活版本的缓存。
 
 ## 操作

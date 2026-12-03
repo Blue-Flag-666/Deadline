@@ -17,9 +17,9 @@ import { Audio } from './client/audio.ts'
 import { Connection } from './client/network.ts'
 import { MatchWakeLock } from './client/wakeLock.ts'
 import { arenaPreview, colorPicker, escape, lobbyForm, selected, settings } from './client/templates.ts'
+import { siteRoot } from './client/site.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
-const localRoomServer = import.meta.env.MODE !== 'cloudflare'
 $('app').innerHTML = `
   <canvas id="world" aria-label="3D 竞技场"></canvas>
   <main id="home">
@@ -91,6 +91,8 @@ let arena = ARENAS[0]
 let rules: Rules = { ...DEFAULT_RULES }
 let minimumSpeed = rules.minimumSpeed / 3.6
 let lanUrls: string[] = []
+let roomTransport: 'browser' | 'local' | undefined
+let roomCheck: Promise<void> | undefined
 let selectedInvite = ''
 let lobby: Lobby | undefined
 let player = 'me'
@@ -284,71 +286,64 @@ async function solo(start: StartData) {
     syncRacingActivity()
   } catch (error) { status((error as Error).message) }
 }
-function openPublishedLanes() {
+function openLanes() {
+  if (!roomTransport) {
+    void refreshRoomServer().then(() => {
+      if (mode === 'menu' && !dialog.open) {
+        if (roomTransport) openLanes()
+        else toast('联机服务无法访问，请检查网络后重试')
+      }
+    })
+    return
+  }
+  const browser = roomTransport === 'browser'
+  if (!browser) void refreshRoomServer()
+  const code = new URLSearchParams(location.search).get(browser ? 'peer' : 'room') ?? ''
   panel('局域网联机', `
-    <p class="lan-intro">房主浏览器运行比赛。请连接同一网络，并保持房主页面在前台。</p>
-    <label class="field"><span>车手昵称</span><input id="driver-name" maxlength="20" value="${escape(preferences.name)}"></label>
+    ${browser ? '<p class="lan-intro">房主浏览器运行比赛。请连接同一网络，并保持房主页面在前台。</p>' : ''}
+    <label class="field"><span>车手昵称</span><input id="driver-name" type="text" maxlength="20" value="${escape(preferences.name)}"></label>
     <section class="room-segment"><h3>创建房间</h3><button id="create-room" class="primary" type="button">开房 <span aria-hidden="true">↗</span></button></section>
-    <form id="join-form"><h3>加入房间</h3>
-      <label class="field"><span>房间码或邀请链接</span><input id="room-code" required autocapitalize="off" spellcheck="false" value="${escape(new URLSearchParams(location.search).get('peer') ?? '')}"></label>
-      <button class="secondary" type="submit">加入</button>
-    </form>`, 'lan')
-  const open = (kind: 'create' | 'join', code?: string) => {
+    <form id="join-form"><h3>加入房间</h3><div class="fields">
+      <label class="field"><span>${browser ? '房间码或邀请链接' : '房间码'}</span><input id="room-code" required
+        ${browser ? 'autocapitalize="off" spellcheck="false"' : 'pattern="[0-9A-Fa-f]{6}" maxlength="6" autocapitalize="characters"'} value="${escape(code)}"></label>
+      ${browser ? '' : `<label class="field"><span>房主地址</span><input id="room-address" type="url" placeholder="${escape(location.origin)}"></label>`}
+    </div><button class="secondary" type="submit">加入</button></form>`, 'lan')
+  const open = (kind: 'create' | 'join') => {
     void audio?.unlock().catch(console.warn)
     preferences.name = $<HTMLInputElement>('driver-name').value.trim() || '车手'
     save()
-    try { connection.openBrowser({ kind, code, name: preferences.name, color: preferences.color }) }
-    catch (error) { status((error as Error).message) }
+    let code = kind === 'join' ? $<HTMLInputElement>('room-code').value.trim() : undefined
+    if (browser && code) {
+      try { code = new URL(code).searchParams.get('peer') ?? code } catch { /* room code */ }
+    }
+    const first = { kind, ...(code ? { code: code.toUpperCase() } : {}), name: preferences.name, color: preferences.color }
+    try {
+      if (browser) connection.openBrowser(first)
+      else connection.open(first, (kind === 'join' && $<HTMLInputElement>('room-address').value) || location.origin)
+    } catch (error) { status((error as Error).message) }
   }
   $('create-room').onclick = () => open('create')
   $<HTMLFormElement>('join-form').onsubmit = event => {
     event.preventDefault()
-    const value = $<HTMLInputElement>('room-code').value.trim()
-    let code = value
-    try { code = new URL(value).searchParams.get('peer') ?? value } catch { /* room code */ }
-    open('join', code)
+    open('join')
   }
 }
-function openLanes() {
-  if (!localRoomServer) { openPublishedLanes(); return }
-  refreshInviteHosts()
-  panel('局域网联机', `
-    <label class="field"><span>车手昵称</span><input id="driver-name" type="text" maxlength="20" value="${escape(preferences.name)}"></label>
-    <section class="room-segment"><h3>创建房间</h3><button id="create-room" class="primary" type="button">开房 <span aria-hidden="true">↗</span></button></section>
-    <form id="join-form"><h3>加入房间</h3><div class="fields">
-      <label class="field"><span>房间码</span><input id="room-code" required pattern="[0-9A-Fa-f]{6}" maxlength="6" autocapitalize="characters" value="${escape(new URLSearchParams(location.search).get('room') ?? '')}"></label>
-      <label class="field"><span>房主地址</span><input id="room-address" type="url" placeholder="${escape(location.origin)}"></label>
-    </div><button class="secondary" type="submit">加入</button></form>`, 'lan')
-  const name = () => {
-    preferences.name = $<HTMLInputElement>('driver-name').value.trim() || '车手'
-    save()
-    return preferences.name
-  }
-  $('create-room').onclick = () => {
-    void audio?.unlock().catch(console.warn)
-    connection.open({ kind: 'create', name: name(), color: preferences.color })
-  }
-  $<HTMLFormElement>('join-form').onsubmit = event => {
-    event.preventDefault()
-    void audio?.unlock().catch(console.warn)
-    try { connection.open({ kind: 'join', code: $<HTMLInputElement>('room-code').value.toUpperCase(), name: name(), color: preferences.color },
-      $<HTMLInputElement>('room-address').value || location.origin) }
-    catch (error) { status((error as Error).message) }
-  }
-}
-function refreshInviteHosts() {
-  void fetch('/api/server', { cache: 'no-store' }).then(async response => {
-    if (!response.headers.get('content-type')?.includes('application/json')) return
+function refreshRoomServer() {
+  return roomCheck ??= fetch(new URL('api/server', siteRoot), { cache: 'no-store' }).then(async response => {
+    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return
     const json = await response.json()
+    if (json.roomTransport === 'browser') roomTransport = 'browser'
+    // Existing LAN processes advertised their addresses before adding the transport field.
+    else if (json.roomTransport === 'local' || Array.isArray(json.lanUrls)) roomTransport = 'local'
     lanUrls = Array.isArray(json.lanUrls) ? json.lanUrls : []
     if (currentPanel === 'room' && lobby) fillInviteOptions(lobby.code)
-  }).catch(() => {})
+  }).catch(() => {}).finally(() => { roomCheck = undefined })
 }
 function fillInviteOptions(code: string) {
   const invite = $<HTMLSelectElement>('invite-link')
   const hosts = lanUrls.includes(location.origin) ? [location.origin, ...lanUrls] : [...lanUrls, location.origin]
   const links = connection.browserCode
-    ? [new URL(import.meta.env.BASE_URL + '?peer=' + connection.browserCode, location.origin).href]
+    ? [new URL('?peer=' + connection.browserCode, siteRoot).href]
     : [...new Set(hosts)].map(host => new URL('/?room=' + code, host).href)
   invite.replaceChildren(...links.map(link => new Option(link, link)))
   if (links.includes(selectedInvite)) invite.value = selectedInvite
@@ -1322,11 +1317,14 @@ document.addEventListener('visibilitychange', () => {
 })
 window.addEventListener('pointerdown', () => { void audio?.unlock().catch(console.warn) }, { once: true })
 if (touchDevice()) $('homekeys').textContent = '触屏操作 · 横屏体验'
-if (localRoomServer) {
+void refreshRoomServer().then(() => {
+  if (!roomTransport || mode !== 'menu' || dialog.open) return
   const params = new URLSearchParams(location.search)
-  if (params.has('room') || params.get('lan') === '1') openLanes()
-  else refreshInviteHosts()
-} else if (new URLSearchParams(location.search).has('peer')) openLanes()
+  const browser = roomTransport === 'browser'
+  const invite = params.get(browser ? 'peer' : 'room')
+  if (invite || (!browser && params.get('lan') === '1')) openLanes()
+  connection.restore(invite, browser)
+})
 renderReady = loadArt().then(async art => {
   audio = new Audio(art)
   const renderer = await View.create(canvas, art, preferences.graphics, new URLSearchParams(location.search).get('gpuTiming') === '1')
@@ -1349,11 +1347,10 @@ renderReady = loadArt().then(async art => {
   throw error
 })
 void renderReady.catch(() => {})
-connection.restore(new URLSearchParams(location.search).get(localRoomServer ? 'room' : 'peer'), !localRoomServer)
 requestAnimationFrame(animation)
 if (import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register(import.meta.env.BASE_URL + 'sw.js').catch(console.warn)
+    void navigator.serviceWorker.register(new URL('sw.js', siteRoot)).catch(console.warn)
   })
 }
 

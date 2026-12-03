@@ -258,7 +258,10 @@ try {
   await eventually(() => evaluate(`document.querySelector('#world')?.dataset.bikeModel===${JSON.stringify(bikePath)}`), 'packaged bike')
   if (browserRoom) {
     await evaluate("document.querySelector('#lan').click(); document.querySelector('#create-room').click(); true")
-    const invite = await eventually(() => evaluate("document.querySelector('#invite-link')?.value"), 'browser host creates room')
+    const invite = await eventually(() => evaluate("document.querySelector('#invite-link')?.value"), 'browser host creates room').catch(async error => {
+      console.error('Host room', await evaluate("document.querySelector('#status')?.textContent"), errors)
+      throw error
+    })
     assert.match(invite, /\/deadline\/\?peer=[0-9a-f]{16}$/)
     const device = await (await fetch(debug + '/json/new?about:blank', { method: 'PUT' })).json()
     secondSocket = new WebSocket(device.webSocketDebuggerUrl)

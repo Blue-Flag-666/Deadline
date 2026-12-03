@@ -42,17 +42,20 @@ export class RoomSignal {
 export default {
   fetch(request, env) {
     const url = new URL(request.url)
+    if (url.pathname === '/' || url.pathname === base) {
+      url.pathname = base + '/'
+      return Response.redirect(url, 308)
+    }
+    if (!url.pathname.startsWith(base + '/')) return new Response('Not found', { status: 404 })
+    if (url.pathname === base + '/api/server') {
+      return Response.json({ roomTransport: 'browser' }, { headers: { 'Cache-Control': 'no-store' } })
+    }
     const signal = roomPath.exec(url.pathname)
     if (signal) {
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('WebSocket required', { status: 426 })
       if (request.headers.get('Origin') !== url.origin) return new Response('Forbidden', { status: 403 })
       return env.ROOM_SIGNAL.getByName(signal[1]).fetch(request)
     }
-    if (url.pathname === base) {
-      url.pathname = base + '/'
-      return Response.redirect(url, 308)
-    }
-    if (!url.pathname.startsWith(base + '/')) return new Response('Not found', { status: 404 })
     url.pathname = url.pathname.slice(base.length)
     if (url.pathname === '/') url.pathname = '/index.html'
     return env.ASSETS.fetch(new Request(url, request))

@@ -1,4 +1,5 @@
 import { SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE } from '../shared/wire.ts'
+import { siteRoot } from './site.ts'
 
 export const browserRoomCode = /^[a-f0-9]{16}$/i
 
@@ -25,7 +26,7 @@ type Signal = { type: 'ready' | 'guest' | 'offer' | 'answer' | 'unavailable'; id
 const matchChannel = 'deadline'
 const randomCode = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, '0')).join('')
 function signalSocket(code: string, hostKey?: string) {
-  const url = new URL(import.meta.env.BASE_URL + 'api/signal/' + code, location.origin)
+  const url = new URL('api/signal/' + code, siteRoot)
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
   if (hostKey) url.searchParams.set('host', hostKey)
   return new WebSocket(url)

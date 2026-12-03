@@ -49,7 +49,7 @@ function serve(req, res) {
     const secure = !!req.socket.encrypted
     const lanUrls = listeners.filter(listener => listener.secure === secure).flatMap(listener =>
       inviteHosts(secure).map(host => inviteUrl(host, listener.port, secure)))
-    res.end(JSON.stringify({ rules, lanUrls }))
+    res.end(JSON.stringify({ roomTransport: 'local', rules, lanUrls }))
     return
   }
   if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405).end(); return }

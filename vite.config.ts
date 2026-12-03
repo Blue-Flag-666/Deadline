@@ -2,13 +2,9 @@ import { defineConfig } from 'vite'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-export default defineConfig(({ mode }) => {
-  const cloudflare = mode === 'cloudflare'
-  const base = cloudflare ? '/deadline/' : '/'
-  const cachePrefix = cloudflare ? 'deadline@/deadline/:' : 'deadline-'
-  return {
-    base,
-    build: { chunkSizeWarningLimit: 1200, target: 'es2022', outDir: cloudflare ? 'dist-cloudflare' : 'dist' },
+export default defineConfig({
+    base: './',
+    build: { chunkSizeWarningLimit: 1200, target: 'es2022' },
     plugins: [{
       name: 'deadline-offline',
       generateBundle(_, bundle) {
@@ -18,9 +14,10 @@ export default defineConfig(({ mode }) => {
         const assets = [...Object.keys(bundle), ...publicFiles]
         if (!assets.includes('index.html')) assets.push('index.html')
         const worker = `
-const FILES = new Set(${JSON.stringify(assets.map(path => base + path))})
-const BASE = ${JSON.stringify(base)}
-const CACHE_PREFIX = ${JSON.stringify(cachePrefix)}
+const BASE = new URL(self.registration.scope).pathname
+const FILES = new Set(${JSON.stringify(assets)}.map(path => BASE + path))
+const CACHE_PREFIX = BASE === '/' ? 'deadline-' : 'deadline@' + BASE + ':'
+const CACHE = CACHE_PREFIX + VERSION
 async function previousCaches() {
   const keys = await caches.keys()
   return keys.filter(key => key.startsWith(CACHE_PREFIX) && key !== CACHE)
@@ -55,10 +52,8 @@ self.addEventListener('fetch', event => {
 `
         const version = createHash('sha256').update(worker)
         for (const file of publicFiles) version.update(readFileSync(resolve(publicDir, file)))
-        const cache = cachePrefix + version.digest('hex').slice(0, 12)
-        this.emitFile({ type: 'asset', fileName: 'sw.js', source: `const CACHE = ${JSON.stringify(cache)}\n${worker}` })
+        this.emitFile({ type: 'asset', fileName: 'sw.js', source: `const VERSION = ${JSON.stringify(version.digest('hex').slice(0, 12))}\n${worker}` })
       },
     }],
-  }
 })
 

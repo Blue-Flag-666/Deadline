@@ -3,6 +3,7 @@ import type { Driver, Frame, Input } from '../shared/protocol.ts'
 import { COMPACT_FRAME_PROTOCOL, SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE, packInput,
   riderIdentity, unpackFrame, unpackRosterFrame } from '../shared/wire.ts'
 import { browserRoomCode, hostBrowserRoom, joinBrowserRoom, type RoomSocket } from './browser-room.ts'
+import { siteRoot } from './site.ts'
 const SEAT = 'deadline/seat/v1'
 const BROWSER_SEAT = 'deadline/browser-seat/v1'
 
@@ -68,11 +69,12 @@ export class Connection {
     this.connect()
   }
   private connect(host?: RoomSocket) {
-    const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const matchUrl = new URL('match', siteRoot)
+    matchUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
     this.compactInput = false
     this.onStatus(this.lostAt ? '正在重连…' : '正在连接…')
     const socket = this.socket = host ?? (this.browserCode ? joinBrowserRoom(this.browserCode)
-      : new WebSocket(scheme + '//' + location.host + '/match', COMPACT_FRAME_PROTOCOL))
+      : new WebSocket(matchUrl, COMPACT_FRAME_PROTOCOL))
     let drivers: Driver[] = []
     socket.addEventListener('open', () => {
       const first = this.token ? { kind: 'resume', ...this.token } : this.previous!
@@ -124,7 +126,7 @@ export class Connection {
       }
       this.latency = undefined
       if (!this.token) {
-        this.onStatus(host ? '无法开房，请检查 Cloudflare 网页连接后重试' : this.browserCode
+        this.onStatus(host ? '无法开房，请检查网页连接后重试' : this.browserCode
           ? '无法直连房主。请核对房间码，并确认已连接同一网络' : '无法连接房主。请确认已启动局域网服务')
         return
       }
