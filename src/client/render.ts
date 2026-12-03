@@ -32,6 +32,7 @@ import type { Elimination, Rider, Skill, SkillBall, Trail } from '../shared/prot
 import { clamp } from '../shared/physics.ts'
 import type { Art } from './art.ts'
 import { TrailMeshes } from './trailMeshes.ts'
+import { SHOWCASE, showcasePose, type ShowcaseJump } from './showcase.ts'
 
 export type Graphics = { scale: number; bloom: boolean; shadows: boolean; particles: boolean; dynamic: boolean;
   fps: number; shake: boolean; backend: 'auto' | 'webgl' | 'webgpu' }
@@ -52,21 +53,9 @@ const SHOWCASE_HZ = 18
 const SHOWCASE_TRAIL = 23
 const SHOWCASE_COLORS = [0, 1]
 
-function showcasePose(time: number, side: number) {
-  const duel = time * .91 + .73
-  const phase = time * .44 + side * .056 * Math.cos(duel)
-  const radius = 55 + side * 2.7 * Math.sin(duel)
-  const radiusVelocity = side * 2.7 * .91 * Math.cos(duel)
-  const spin = .44 - side * .056 * .91 * Math.sin(duel)
-  const sin = Math.sin(phase), cos = Math.cos(phase)
-  const vx = radiusVelocity * sin + radius * spin * cos
-  const vz = radiusVelocity * cos - radius * spin * sin
-  return { x: radius * sin, y: P.halfHeight, z: radius * cos, vx, vz, yaw: Math.atan2(vx, vz), speed: Math.hypot(vx, vz) }
-}
-
-function showcaseTrailEnd(time: number, side: number): Point {
-  const pose = showcasePose(time, side)
-  return { x: pose.x + Math.sin(pose.yaw) * P.trailAnchor.z, y: P.halfHeight + P.trailAnchor.y,
+function showcaseTrailEnd(time: number, side: number, jump?: ShowcaseJump): Point {
+  const pose = showcasePose(time, side, jump)
+  return { x: pose.x + Math.sin(pose.yaw) * P.trailAnchor.z, y: pose.y + P.trailAnchor.y,
     z: pose.z + Math.cos(pose.yaw) * P.trailAnchor.z }
 }
 
@@ -93,6 +82,10 @@ export class View {
   private skillBalls = new Map<string, BallVisual>()
   private showcaseTime = 0
   private showcaseSample = -SHOWCASE_TRAIL
+  private showcaseSide = 1
+  private showcaseNextAttempt = SHOWCASE.attemptInterval
+  private showcaseJump?: ShowcaseJump
+  private showcasePulse?: Mesh
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private shake = 0
   private frameSum = 0
@@ -562,6 +555,11 @@ export class View {
     this.tails.clear()
     this.showcaseTime = 0
     this.showcaseSample = -SHOWCASE_TRAIL
+    this.showcaseSide = 1
+    this.showcaseNextAttempt = SHOWCASE.attemptInterval
+    this.showcaseJump = undefined
+    this.showcasePulse?.dispose()
+    this.showcasePulse = undefined
     for (const fx of this.effects) this.releaseFx(fx)
     this.effects = []
     this.bikes.clear()
@@ -1030,23 +1028,32 @@ export class View {
   menu(dt: number) {
     const motion = this.reducedMotion.matches ? 0 : Math.min(dt, .05)
     const t = this.showcaseTime += motion
+    if (t >= this.showcaseNextAttempt) {
+      this.showcaseNextAttempt += SHOWCASE.attemptInterval
+      if (Math.random() < SHOWCASE.jumpChance) {
+        this.showcaseJump = { start: t, takeoffSide: Math.random() < .5 ? 1 : -1 }
+      }
+    }
+    const jump = this.showcaseJump
+    const sideOf = (index: number) => index === 0 ? this.showcaseSide : -this.showcaseSide
     const riders = SHOWCASE_COLORS.map((color, index): Rider => {
-      const side = index === 0 ? 1 : -1
+      const side = sideOf(index)
       const id = 'showcase-' + index
-      const pose = showcasePose(t, side)
-      const next = showcasePose(t + .06, side)
+      const pose = showcasePose(t, side, jump)
+      const next = showcasePose(t + .06, side, jump)
       const delta = Math.atan2(Math.sin(next.yaw - pose.yaw), Math.cos(next.yaw - pose.yaw))
       const bike = this.getBike(id, color)
       bike.root.position.set(pose.x, pose.y, pose.z)
       bike.root.rotation.y = pose.yaw
       bike.body.rotation.z = clamp(-delta * 7.8, -.41, .41)
+      bike.body.rotation.x += (-Math.atan2(pose.vy, pose.speed) - bike.body.rotation.x) * (1 - Math.exp(-24 * motion))
       if (bike.steering) bike.steering.rotation.y = clamp(delta * 4.1, -.19, .19)
       this.poseDriver(bike)
       if (motion > 0) {
         const spin = Quaternion.RotationAxis(Vector3.Right(), pose.speed * motion / .43)
         for (const wheel of bike.wheels) wheel.rotationQuaternion?.multiplyInPlace(spin)
       }
-      return { ...pose, id, name: '', team: color, vy: 0, alive: true, lives: 1, out: 0, grounded: true,
+      return { ...pose, id, name: '', team: color, alive: true, lives: 1, out: 0,
         ack: 0, kills: 0, protectedUntil: 0, respawnAt: 0 }
     })
     const sample = Math.floor(t * SHOWCASE_HZ)
@@ -1055,9 +1062,9 @@ export class View {
       let id = this.tails.latest
       for (let tick = this.showcaseSample + 1; tick <= sample; tick++) {
         for (const [index, rider] of riders.entries()) {
-          const side = index === 0 ? 1 : -1
+          const side = sideOf(index)
           segments.push({ id: ++id, owner: rider.id, team: rider.team,
-            a: showcaseTrailEnd((tick - 1) / SHOWCASE_HZ, side), b: showcaseTrailEnd(tick / SHOWCASE_HZ, side), until: Infinity })
+            a: showcaseTrailEnd((tick - 1) / SHOWCASE_HZ, side, jump), b: showcaseTrailEnd(tick / SHOWCASE_HZ, side, jump), until: Infinity })
         }
       }
       this.showcaseSample = sample
@@ -1066,20 +1073,50 @@ export class View {
     this.tails.drawTips(riders, 0, 0)
     this.tails.flush()
 
-    const angle = t * .44
+    if (jump) {
+      this.showcaseJumpPulse(jump, t)
+      // Keep the outgoing lane assignment until the trail has sampled the landing.
+      if (this.showcaseSample / SHOWCASE_HZ >= jump.start + SHOWCASE.jumpDuration) {
+        this.showcaseSide *= -1
+        this.showcaseJump = undefined
+      }
+    }
+    const angle = t * SHOWCASE.spin
     const sin = Math.sin(angle), cos = Math.cos(angle)
-    const x = sin * 55, z = cos * 55
+    const x = sin * SHOWCASE.radius, z = cos * SHOWCASE.radius
     const portrait = this.engine.getRenderWidth() < this.engine.getRenderHeight()
     const sweep = 6.9 + Math.sin(t * .53) * 1.9
     const flank = 6.8 + Math.cos(t * .48) * .9
     const dx = cos * sweep + sin * flank, dz = -sin * sweep + cos * flank
-    this.camera.position.set(x + dx, 2.25 + Math.sin(t * .62) * .34, z + dz)
+    const lift = Math.max(...riders.map(rider => rider.y)) - P.halfHeight
+    this.camera.position.set(x + dx, 2.25 + Math.sin(t * .62) * .34 + lift * .28, z + dz)
     const screenOffset = portrait ? 0 : .38
-    this.camera.setTarget(new Vector3(x + dz * screenOffset, portrait ? -1.45 : .64, z - dx * screenOffset))
+    this.camera.setTarget(new Vector3(x + dz * screenOffset, (portrait ? -1.45 : .64) + lift * .36, z - dx * screenOffset))
     this.boundary?.mesh.setEnabled(false)
     this.boundaryWall?.setEnabled(false)
     this.animateFx(motion)
     this.renderScene()
+  }
+  private showcaseJumpPulse(jump: ShowcaseJump, time: number) {
+    const fade = clamp((time - jump.start) / .46, 0, 1)
+    if (fade === 1) {
+      this.showcasePulse?.setEnabled(false)
+      return
+    }
+    if (!this.showcasePulse) {
+      const pulse = CreateTorus('showcase jump pulse', { diameter: 1.05, thickness: .09, tessellation: 24 }, this.scene)
+      pulse.material = this.mat('showcase jump pulse', SKILL_BALL.types.jump.color, 1.5)
+      pulse.isPickable = false
+      this.showcasePulse = pulse
+    }
+    const pulse = this.showcasePulse
+    if (!pulse.isEnabled() || fade === 0) {
+      const launch = showcasePose(jump.start, jump.takeoffSide)
+      pulse.position.set(launch.x, .09, launch.z)
+      pulse.setEnabled(true)
+    }
+    pulse.scaling.set(1 + fade * 3.5, 1, 1 + fade * 3.5)
+    pulse.visibility = (1 - fade) ** 2
   }
   measure(dt: number, target: number) {
     if (Math.abs(target - this.resolutionTarget) > .001) {

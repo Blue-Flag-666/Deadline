@@ -125,7 +125,7 @@ test('speed settles where drag balances drive and tire scrub slows tighter turns
     return rider
   }
   const straight = accelerate(launch, 0, 35)
-  assert.equal(accelerate(launch, 0, 25, .65).powertrain.gear, 7)
+  assert.equal(accelerate(launch, 0, 25, .65).powertrain.gear, 8, 'eighth follows the same part-throttle shift rule')
   const { speed } = straight
   assert(Math.abs(speed * 3.6 - 150) < .3)
   const drag = PHYSICS.drag + PHYSICS.linearDrag * speed + PHYSICS.airDrag * speed ** 2
@@ -135,9 +135,15 @@ test('speed settles where drag balances drive and tire scrub slows tighter turns
   const mirrored = accelerate(straight, -1, 3)
   assert(gentle.speed < speed && tight.speed < gentle.speed - 1)
   assert(Math.abs(tight.speed - mirrored.speed) < 1e-8)
-  assert.equal(gentle.powertrain.gear, 8)
-  assert.equal(tight.powertrain.gear, 7, 'eighth kicks down when it cannot pull through a tight turn')
-  assert.equal(accelerate(tight, 0, 4).powertrain.gear, 8, 'straightening out lets eighth re-engage')
+  const entryRadius = atSpeed => {
+    const entry = accelerate({ ...launch, speed: atSpeed, vz: atSpeed }, 1, 1 / TICK_HZ)
+    return atSpeed / (Math.abs(entry.yaw - launch.yaw) * TICK_HZ)
+  }
+  assert(entryRadius(speed) > entryRadius(30) * 3, 'full steering at top speed takes a much wider line')
+  assert(speed - tight.speed < 3.5, 'three seconds of full steering costs less than 13 km/h')
+  const sustained = accelerate(tight, 1, 12)
+  assert.equal(tight.powertrain.gear, 8)
+  assert.equal(sustained.powertrain.gear, 8, 'sustained steering at speed keeps eighth engaged')
   const fast = drive({ ...straight, vz: 45, speed: 45 }, { ...NEUTRAL, throttle: 1 }, flatArena)
   assert(fast.speed < 45 && fast.speed > 44.8)
 })
@@ -164,8 +170,8 @@ test('circle starts, reaches the map target, holds, and keeps shrinking to zero'
   assert.equal(circle(arena, rules(), 60).ring, (arena.ring + arena.target) / 2)
   assert.equal(circle(arena, rules(), 75).ring, arena.target)
   assert.equal(circle(arena, rules(), 94).stage, 1)
-  assert.deepEqual(circle(arena, rules(), 96), { ring: arena.target - 2, stage: 2 })
-  assert.deepEqual(circle(arena, rules(), 180), { ring: 0, stage: 2 })
+  assert.deepEqual(circle(arena, rules(), 96), { ring: arena.target - 2, stage: 2, suddenDeath: true })
+  assert.deepEqual(circle(arena, rules(), 180), { ring: 0, stage: 2, suddenDeath: true })
 })
 test('swept collision hits a sloped wall and clears above or below it', () => {
   const w = { ...wall, a: { x: -15, y: 3, z: 40 }, b: { x: 15, y: 7, z: 40 } }
@@ -465,19 +471,27 @@ test('re-entering resets the timer and sudden death can eliminate everyone toget
   advance(match, ticks(PHYSICS.roundBreak))
   assert.equal(match.phase, 'finished')
 })
-test('sudden death immediately respawns waiting drivers and removes all remaining lives', () => {
-  const match = get({ lives: 3, rounds: 2, shrinkStart: 0, shrinkDuration: 0, shrinkHold: 0, shrinkSpeed: 100, outsideTime: .2 },
-    [...drivers, { id: 'out', team: 2, name: 'Out' }])
+test('finishing the first shrink immediately respawns waiting drivers and starts sudden death', () => {
+  const roster = [...drivers, { id: 'out', team: 2, name: 'Out' }]
+  const match = get({ lives: 3, rounds: 2, shrinkStart: .1, shrinkDuration: .2, shrinkHold: 10, outsideTime: .2 }, roster)
   const [waiting, survivor, eliminated] = match.riders
   Object.assign(waiting, { alive: false, lives: 2, respawnAt: match.tick + ticks(30) })
   Object.assign(eliminated, { alive: false, lives: 0 })
-  position(survivor, -25, 45, 0, 18)
-  survivor.out = 1
-  match.startedAt = match.tick - TICK_HZ * 20
+  position(survivor, -15, -18, 0, 18)
+  advance(match, ticks(.3) - 1)
+  assert.equal(match.riders[0].alive, false)
+  assert.equal(match.riders[0].lives, 2)
+  assert.equal(match.snapshot().suddenDeath, undefined)
   match.step()
   assert.equal(match.phase, 'playing')
+  const frame = match.snapshot()
+  assert.equal(frame.ringStage, 1, 'second shrink has to wait for the hold')
+  assert.equal(frame.ring, match.arena.target)
+  assert.equal(frame.suddenDeath, true)
+  assert.equal(unpackRosterFrame(packRosterFrame(frame), roster).suddenDeath, true)
   assert.deepEqual(match.riders.map(r => r.alive), [true, true, false])
   assert.ok(match.riders.every(r => r.lives === 0 && r.respawnAt === 0))
+  position(match.riders[1], match.arena.target + 5, 0, 0, 18)
   advance(match, ticks(.2))
   assert.equal(match.phase, 'break')
   assert.equal(match.winner, waiting.team)

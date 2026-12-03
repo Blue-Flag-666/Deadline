@@ -92,13 +92,17 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
   }
   let wallLift = grounded ? 0 : undefined
   const speed = Math.hypot(vx, vz)
-  const yawRate = grounded ? input.steer * P.turnRate * clamp(speed / 7, .16, 1) / (1 + speed / 42) : input.steer * .55
+  // Widen the steering arc at high speed before applying tire scrub.
+  const highSpeedSteer = Math.max(0, speed - P.highSpeedSteerStart) / P.highSpeedSteerRange
+  const yawRate = grounded
+    ? input.steer * P.turnRate * clamp(speed / 7, .16, 1) / ((1 + speed / 42) * (1 + highSpeedSteer ** 2))
+    : input.steer * .55
   const airResistance = P.airDrag * speed ** 2
   // Side load increases tire scrub. Tighter or faster turns dissipate more energy.
   const tireLoss = grounded ? P.corneringDrag * (speed * yawRate) ** 2 : 0
   const resistance = P.drag + P.linearDrag * speed + airResistance + tireLoss
   const powertrain = stepPowertrain(rider.powertrain ?? startPowertrain(speed), speed,
-    Math.max(input.throttle, input.auto ? 1 : 0), input.brake, grounded, resistance, dt)
+    Math.max(input.throttle, input.auto ? 1 : 0), input.brake, grounded, dt)
   const oldGround = groundUnder(arena, x, z, y - P.halfHeight)
   if (grounded) {
     const thrust = input.brake > .03 ? -P.braking * input.brake : P.acceleration * driveTorque(powertrain, speed)

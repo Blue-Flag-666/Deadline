@@ -1,4 +1,4 @@
-import { PHYSICS, POWERTRAIN as P } from '../config/defaults.ts'
+import { POWERTRAIN as P } from '../config/defaults.ts'
 
 export type Powertrain = { gear: number; rpm: number; load: number; shift: number; backfire: number; brake?: number }
 
@@ -12,32 +12,23 @@ export function startPowertrain(speed = 0): Powertrain {
   return { gear, rpm: Math.max(P.idle, Math.min(P.redline, linkedRpm(speed, gear))), load: 0, shift: 0, backfire: 0 }
 }
 
-function canPullOverdrive(speed: number, load: number, resistance: number) {
-  const gear = P.redlineSpeeds.length
-  const rpm = Math.min(P.redline, Math.max(P.idle, linkedRpm(speed, gear)))
-  const thrust = PHYSICS.acceleration * driveTorque({ gear, rpm, load, shift: 0, backfire: 0 }, speed)
-  return thrust > resistance
-}
-
 export function stepPowertrain(previous: Powertrain, speed: number, throttle: number, brake: number,
-  grounded: boolean, resistance: number, dt: number): Powertrain {
+  grounded: boolean, dt: number): Powertrain {
   let { gear, shift } = previous
   const load = brake > .03 ? 0 : throttle
   const up = P.lightLoadUpshift + load * (P.fullLoadUpshift - P.lightLoadUpshift)
-  const down = 3450 + load * 3250 + brake * 800
+  const down = P.coastDownshift + load * (P.fullLoadDownshift - P.coastDownshift)
   const linked = linkedRpm(speed, gear)
   const topGear = P.redlineSpeeds.length
   let backfire = Math.max(0, previous.backfire - dt)
   if (previous.load > .64 && load < .16 && previous.rpm > 6800) backfire = P.backfireTime
   if (shift > 0) shift = Math.max(0, shift - dt)
   else if (shift < 0) shift = Math.min(0, shift + dt)
-  else if (grounded && gear < topGear && load > .1 && linked >= up && previous.rpm >= up
-    && (gear + 1 < topGear || canPullOverdrive(speed, load, resistance))) {
+  else if (grounded && gear < topGear && load > .1 && linked >= up && previous.rpm >= up) {
     gear++
     shift = P.upshiftTime
     if (load > .78 && linked > 9200) backfire = P.backfireTime
-  } else if (grounded && gear > 1 && linkedRpm(speed, gear - 1) < up - 500
-    && (linked < down || (gear === topGear && load >= .7 && !canPullOverdrive(speed, load, resistance)))) {
+  } else if (grounded && gear > 1 && linked < down && linkedRpm(speed, gear - 1) < up - P.downshiftRpmMargin) {
     gear--
     shift = -P.downshiftTime
     if (brake > .1 && linkedRpm(speed, gear) > 5200) backfire = P.backfireTime

@@ -5,7 +5,7 @@ export const DEFAULT_SOLO = { arena: 'meridian', bots: 3, difficulty: 2 }
 const DEFAULT_MINIMUM_KMH = 25
 export const PHYSICS = {
   gravity: 18, acceleration: 15.5, braking: 31, drag: 2.7, linearDrag: .042, airDrag: .003812,
-  corneringDrag: .0026,
+  corneringDrag: .0026, highSpeedSteerStart: 27, highSpeedSteerRange: 13,
   wallRestitution: .08, wallFriction: .24, vehicleRestitution: .07, vehicleFriction: .23,
   bounceThreshold: 3.5, maxWallRebound: 2.4, wallReboundMargin: 1.1, impactYawLimit: .24,
   wallLiftThreshold: 9, wallLiftScale: .367, maxWallLift: 8.25,
@@ -17,7 +17,7 @@ export const PHYSICS = {
 }
 export const CAMERA = {
   fovDegrees: 90, speedReference: 150 / 3.6, mouseRadiansPerCount: .003,
-  chaseDistance: 6, chaseYawOffset: .24, chasePitch: .5322, chaseFocusHeight: .54,
+  chaseDistance: 6, chaseYawOffset: .24, chasePitch: 0.7397, chaseFocusHeight: .54,
 }
 export const NEON_LIGHT = {
   wallEmission: .92, wallEdge: .16,
@@ -43,9 +43,10 @@ export const DEVICE_BENCHMARK_RULES = {
 } satisfies Partial<typeof DEFAULT_RULES>
 export const POWERTRAIN = {
   idle: 1500, redline: 10800, fullLoadUpshift: 10350, lightLoadUpshift: 6500,
+  fullLoadDownshift: 6700, coastDownshift: 3450, downshiftRpmMargin: 500,
   // Road speed in m/s at redline for each gear, including the final-drive ratio.
-  redlineSpeeds: [12.65, 15.52, 18.82, 22.5, 27.1, 32.9, 40.05, 46],
-  overdriveTorqueScale: .898,
+  redlineSpeeds: [12.65, 15.52, 18.82, 22.5, 27.1, 32.9, 40.05, 45.5],
+  overdriveTorqueScale: .9133,
   // Compact low-RPM launch clutch and slower rise than fall with the drive engaged.
   clutchRpmGain: 1450, rpmRise: 8, rpmFall: 13,
   upshiftTime: .19, upshiftRpmResponse: 28, downshiftTime: .13, backfireTime: .115,

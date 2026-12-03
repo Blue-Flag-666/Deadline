@@ -17,12 +17,17 @@ const NEAR_WALL: WallProbe = { hit: -1, close: true }
 const FOLLOWING_OWN_WALL: WallProbe = { hit: -1, close: true, ownParallel: true }
 
 export function circle(arena: Arena, rules: StartData['rules'], seconds: number) {
-  if (!rules.shrinking || seconds < rules.shrinkStart) return { ring: arena.ring, stage: 0 }
-  const time = seconds - rules.shrinkStart
-  if (time < rules.shrinkDuration + rules.shrinkHold) {
-    return { ring: mix(arena.ring, arena.target, rules.shrinkDuration ? clamp(time / rules.shrinkDuration, 0, 1) : 1), stage: 1 }
+  // Treat decimal settings that land within rounding error of a tick as that tick.
+  const boundary = seconds + 1e-9
+  if (!rules.shrinking || boundary < rules.shrinkStart) return { ring: arena.ring, stage: 0, suddenDeath: false }
+  const firstEnd = rules.shrinkStart + rules.shrinkDuration
+  if (boundary < firstEnd) {
+    const progress = clamp((seconds - rules.shrinkStart) / rules.shrinkDuration, 0, 1)
+    return { ring: mix(arena.ring, arena.target, progress), stage: 1, suddenDeath: false }
   }
-  return { ring: Math.max(0, arena.target - (time - rules.shrinkDuration - rules.shrinkHold) * rules.shrinkSpeed), stage: 2 }
+  const secondStart = firstEnd + rules.shrinkHold
+  if (boundary < secondStart) return { ring: arena.target, stage: 1, suddenDeath: true }
+  return { ring: Math.max(0, arena.target - Math.max(0, seconds - secondStart) * rules.shrinkSpeed), stage: 2, suddenDeath: true }
 }
 
 class TrailIndex {
@@ -315,8 +320,8 @@ export class Match {
       return
     }
     const freeDrive = this.phase === 'break'
-    const ring = freeDrive ? this.arena.ring : circle(this.arena, this.rules, (this.tick - this.startedAt) / TICK_HZ).ring
-    const suddenDeath = this.rules.shrinking && !freeDrive && ring <= 0
+    const seconds = (this.tick - this.startedAt) / TICK_HZ
+    const { ring, suddenDeath } = freeDrive ? { ring: this.arena.ring, suddenDeath: false } : circle(this.arena, this.rules, seconds)
     const enteringSuddenDeath = suddenDeath && !this.suddenDeath
     this.suddenDeath = suddenDeath
     while (this.trails[this.oldest]?.until <= this.tick) {
@@ -404,6 +409,7 @@ export class Match {
     const first = afterTrail === undefined ? this.oldest : Math.max(this.oldest, afterTrail + 1 - firstId)
     return { tick: this.tick, time, round: this.round, phase: this.phase,
       phaseLeft: Math.max(0, (this.phaseEnd - this.tick) / TICK_HZ), ring, ringStage: stage,
+      ...(this.phase === 'playing' && this.suddenDeath ? { suddenDeath: true } : {}),
       riders: this.riders.map(r => ({ ...r })), scores: { ...this.scores }, winner: this.winner,
       events: afterEvent >= this.eventId ? [] : this.events.filter(event => event.id > afterEvent),
       skillBalls: this.skillSpawns.flatMap(slot => slot.ball ? [slot.ball] : []),
