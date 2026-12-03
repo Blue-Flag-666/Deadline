@@ -11,8 +11,10 @@ const SKILLS = Object.keys(SKILL_BALL.types) as Skill[]
 const BOT_WALL_MARGIN = .24
 const BOT_WALL_SPACE = 2.55
 const BOT_OWN_WALL_SPACE = 3.05
+const EXPERT_PARALLEL_SPACE = 4.6
 const OPEN_PATH: WallProbe = { hit: -1, close: false }
 const NEAR_WALL: WallProbe = { hit: -1, close: true }
+const FOLLOWING_OWN_WALL: WallProbe = { hit: -1, close: true, ownParallel: true }
 
 export function circle(arena: Arena, rules: StartData['rules'], seconds: number) {
   if (!rules.shrinking || seconds < rules.shrinkStart) return { ring: arena.ring, stage: 0 }
@@ -223,13 +225,15 @@ export class Match {
   }
   private botWallProbe(path: Rider[], endTick: number, checkSpace = true): WallProbe {
     if (!this.index.count) return OPEN_PATH
+    const rider = path[path.length - 1]
+    const expert = rider.bot === 3
     let minX = path[0].x, maxX = minX, minZ = path[0].z, maxZ = minZ
     for (const { x, z } of path) {
       minX = Math.min(minX, x); maxX = Math.max(maxX, x)
       minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z)
     }
     // Share the spatial search, then sweep every segment of the sampled curve.
-    const margin = checkSpace ? BOT_OWN_WALL_SPACE : BOT_WALL_MARGIN
+    const margin = checkSpace ? (expert ? EXPERT_PARALLEL_SPACE : BOT_OWN_WALL_SPACE) : BOT_WALL_MARGIN
     const trails = this.index.near({ x: minX, y: 0, z: minZ }, { x: maxX, y: 0, z: maxZ }, margin)
     if (!trails.size) return OPEN_PATH
     for (let i = 1; i < path.length; i++) {
@@ -239,9 +243,9 @@ export class Match {
       }
     }
     if (!checkSpace) return OPEN_PATH
-    const rider = path[path.length - 1]
     const forwardX = Math.sin(rider.yaw), forwardZ = Math.cos(rider.yaw)
     const recent = this.recent.get(rider.id)
+    let close = false
     for (const trail of trails) {
       if (trail.until <= endTick) continue
       const own = trail.owner === rider.id
@@ -251,9 +255,20 @@ export class Match {
         const b = (trail.b.x - rider.x) * forwardX + (trail.b.z - rider.z) * forwardZ
         if (Math.max(a, b) < -.25) continue
       } else if (!own && trail.team === rider.team && !this.rules.friendlyFire) continue
-      if (wallHit(rider, rider, trail, own ? BOT_OWN_WALL_SPACE : BOT_WALL_SPACE) !== undefined) return NEAR_WALL
+      if (expert && own && !recent?.includes(trail)) {
+        const dx = trail.b.x - trail.a.x, dz = trail.b.z - trail.a.z
+        const lengthSquared = dx * dx + dz * dz
+        const along = (rider.x - trail.a.x) * dx + (rider.z - trail.a.z) * dz
+        const parallel = forwardX * dx + forwardZ * dz
+        if (lengthSquared > 0 && along >= 0 && along <= lengthSquared && parallel ** 2 > lengthSquared * .72
+            && wallHit(rider, rider, trail, EXPERT_PARALLEL_SPACE) !== undefined) return FOLLOWING_OWN_WALL
+      }
+      if (!close && wallHit(rider, rider, trail, own ? BOT_OWN_WALL_SPACE : BOT_WALL_SPACE) !== undefined) {
+        if (!expert) return NEAR_WALL
+        close = true
+      }
     }
-    return OPEN_PATH
+    return close ? NEAR_WALL : OPEN_PATH
   }
   private updateSkillBalls(old: Rider[]) {
     for (const slot of this.skillSpawns) {

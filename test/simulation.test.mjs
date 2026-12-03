@@ -326,6 +326,45 @@ test('AI makes room instead of following a parallel arena wall or light wall', (
     assert(lightWall ? after.x > 47 : after.x < 91, 'the bot moves away from the wall under normal driving')
   }
 })
+test('AI attack initiative rises across difficulties and expert hunts outside standard range', () => {
+  const pursuit = (difficulty, distant) => {
+    const match = new Match({ arena: 'meridian', drivers: [{ ...drivers[0], bot: difficulty }, drivers[1]], rules: rules({ shrinking: false }) })
+    match.phase = 'playing'
+    match.tick = 900
+    const [rider, opponent] = match.riders
+    position(rider, distant ? -45 : -52, distant ? -38 : -57, distant ? 0 : Math.sin(.05) * 21, distant ? 21 : Math.cos(.05) * 21)
+    position(opponent, distant ? 40 : -6, distant ? -25 : -51, 0, 16)
+    rider.protectedUntil = opponent.protectedUntil = 0
+    match.input('b', { ...NEUTRAL, throttle: .6, seq: 1 })
+    advance(match, ticks(2))
+    const [a, b] = match.riders
+    const gap = Math.hypot(a.x - b.x, a.z - b.z)
+    if (!distant) advance(match, ticks(3))
+    return { gap, cut: match.events.some(event => event.reason === 'trail' && event.killer === 'a' && event.victim === 'b') }
+  }
+  const [beginner, standard, expert] = [1, 2, 3].map(difficulty => pursuit(difficulty, false))
+  assert(standard.gap < beginner.gap - 12, 'standard starts pursuing a rival the beginner leaves alone')
+  assert(expert.cut, 'expert converts the approach into a light-wall elimination')
+  assert(pursuit(3, true).gap < pursuit(2, true).gap - 22, 'expert actively closes a gap beyond standard range')
+})
+test('expert AI leaves a lane that runs alongside its own older light wall', () => {
+  const run = difficulty => {
+    const match = new Match({ arena: 'meridian', drivers: [{ ...drivers[0], bot: difficulty }, drivers[1]], rules: rules({ shrinking: false }) })
+    match.phase = 'playing'
+    match.tick = 900
+    const [rider, opponent] = match.riders
+    position(rider, 44.3, -18, 0, 23)
+    position(opponent, -80, -80, 0, 0)
+    rider.protectedUntil = 0
+    opponent.protectedUntil = 100_000
+    addTrail(match, { ...wall, owner: 'a', team: rider.team, a: { x: 40, y: .05, z: -50 }, b: { x: 40, y: .05, z: 62 } })
+    advance(match, ticks(2.3))
+    assert(match.riders[0].alive)
+    return match.riders[0].x
+  }
+  const [standardX, expertX] = [2, 3].map(run)
+  assert(expertX > standardX + 4, `expert leaves more room to its own wall (${expertX} vs ${standardX})`)
+})
 test('elimination clears only the victim’s trail immediately', () => {
   const match = get({ respawnTime: 0 })
   const own = { ...wall, owner: 'a', team: 0, a: { x: -15, y: .05, z: 60 }, b: { x: 15, y: .05, z: 60 } }

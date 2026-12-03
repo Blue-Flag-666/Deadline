@@ -17,7 +17,7 @@ export const PHYSICS = {
 }
 export const CAMERA = {
   fovDegrees: 90, speedReference: 150 / 3.6, mouseRadiansPerCount: .003,
-  chaseDistance: 4.45, chaseYawOffset: .24, chasePitch: .29, chaseFocusHeight: .54,
+  chaseDistance: 6, chaseYawOffset: .24, chasePitch: .5322, chaseFocusHeight: .54,
 }
 export const NEON_LIGHT = {
   wallEmission: .92, wallEdge: .16,
@@ -44,7 +44,7 @@ export const DEVICE_BENCHMARK_RULES = {
 export const POWERTRAIN = {
   idle: 1500, redline: 10800, fullLoadUpshift: 10350, lightLoadUpshift: 6500,
   // Road speed in m/s at redline for each gear, including the final-drive ratio.
-  redlineSpeeds: [12.65, 15.52, 18.82, 22.5, 27.1, 32.9, 40.05, 48.75],
+  redlineSpeeds: [12.65, 15.52, 18.82, 22.5, 27.1, 32.9, 38.7, 48.75],
   overdriveTorqueScale: .826,
   // Compact low-RPM launch clutch and slower rise than fall with the drive engaged.
   clutchRpmGain: 1450, rpmRise: 8, rpmFall: 13,
