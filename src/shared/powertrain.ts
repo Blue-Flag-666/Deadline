@@ -26,16 +26,18 @@ export function stepPowertrain(previous: Powertrain, speed: number, throttle: nu
   const up = P.lightLoadUpshift + load * (P.fullLoadUpshift - P.lightLoadUpshift)
   const down = 3450 + load * 3250 + brake * 800
   const linked = linkedRpm(speed, gear)
+  const topGear = P.redlineSpeeds.length
   let backfire = Math.max(0, previous.backfire - dt)
   if (previous.load > .64 && load < .16 && previous.rpm > 6800) backfire = P.backfireTime
   if (shift > 0) shift = Math.max(0, shift - dt)
   else if (shift < 0) shift = Math.min(0, shift + dt)
-  else if (grounded && gear < P.redlineSpeeds.length && load > .1 && linked >= up && previous.rpm >= up
-    && (gear + 1 < P.redlineSpeeds.length || canPullOverdrive(speed, load, resistance))) {
+  else if (grounded && gear < topGear && load > .1 && linked >= up && previous.rpm >= up
+    && (gear + 1 < topGear || canPullOverdrive(speed, load, resistance))) {
     gear++
     shift = P.upshiftTime
     if (load > .78 && linked > 9200) backfire = P.backfireTime
-  } else if (grounded && gear > 1 && linked < down && linkedRpm(speed, gear - 1) < up - 500) {
+  } else if (grounded && gear > 1 && linkedRpm(speed, gear - 1) < up - 500
+    && (linked < down || (gear === topGear && load >= .7 && !canPullOverdrive(speed, load, resistance)))) {
     gear--
     shift = -P.downshiftTime
     if (brake > .1 && linkedRpm(speed, gear) > 5200) backfire = P.backfireTime
