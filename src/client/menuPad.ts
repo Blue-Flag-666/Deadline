@@ -2,6 +2,51 @@ import { analog, padDeviceKey } from './input.ts'
 import type { Preferences } from './input.ts'
 import { clamp } from '../shared/physics.ts'
 
+function menuControls(scope: HTMLElement) {
+  return Array.from(scope.querySelectorAll<HTMLElement>('button, input, select, a[href], summary'))
+    .filter(element => element.getClientRects().length && !element.matches(':disabled,[type=hidden],[tabindex="-1"]'))
+}
+
+function currentMenuControl(controls: HTMLElement[]) {
+  return controls.find(control => control === document.activeElement)
+    ?? controls.find(control => control.hasAttribute('data-menu-highlight'))
+}
+
+function nextControl(controls: HTMLElement[], active: HTMLElement, step: number) {
+  return controls[(controls.indexOf(active) + step + controls.length) % controls.length]
+}
+
+function canConfirm(control: HTMLElement) {
+  return !(control instanceof HTMLSelectElement)
+    && !(control instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit'].includes(control.type))
+}
+
+export function navigateMenuByKey(event: KeyboardEvent, scope: HTMLElement) {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const key = event.key
+  const horizontal = key === 'ArrowLeft' || key === 'ArrowRight'
+  const vertical = key === 'ArrowUp' || key === 'ArrowDown'
+  const confirm = key === 'Enter' || key === ' '
+  if (!horizontal && !vertical && !confirm) return
+
+  const controls = menuControls(scope)
+  const current = currentMenuControl(controls)
+  const active = current ?? controls[0]
+  if (!active || (confirm && !canConfirm(active))) return
+  if (horizontal && (current instanceof HTMLSelectElement || (current instanceof HTMLInputElement && !canConfirm(current)))) return
+
+  event.preventDefault()
+  if (confirm) {
+    if (event.repeat) return
+    if (active !== document.activeElement) active.focus()
+    active.click()
+  } else {
+    const step = key === 'ArrowUp' || key === 'ArrowLeft' ? -1 : 1
+    const target = current ? nextControl(controls, current, step) : active
+    target.focus()
+  }
+}
+
 export class MenuPad {
   private device = ''
   private waitForRelease = false
@@ -42,13 +87,13 @@ export class MenuPad {
     if (nudge) this.repeatAt = now + (direction === this.direction ? 105 : 325)
     this.direction = direction
     if (!nudge && !(pressed.confirm && !prior.confirm)) return
-    const controls = Array.from(scope.querySelectorAll<HTMLElement>('button, input, select, a[href], summary'))
-      .filter(element => element.getClientRects().length && !element.matches(':disabled,[type=hidden],[tabindex="-1"]'))
-    const active = controls.find(element => element === document.activeElement) ?? controls[0]
+    const controls = menuControls(scope)
+    const current = currentMenuControl(controls)
+    const active = current ?? controls[0]
     if (!active) return
     const focus = (element: HTMLElement) => { element.dataset.padFocus = ''; element.focus() }
-    if (active !== document.activeElement) { focus(active); if (nudge) return }
-    active.dataset.padFocus = ''
+    if (active !== document.activeElement && (!current || !nudge)) { focus(active); if (nudge) return }
+    if (active === document.activeElement) active.dataset.padFocus = ''
     if (nudge) {
       const step = direction === 'up' || direction === 'left' ? -1 : 1
       if (direction === 'left' || direction === 'right') {
@@ -74,9 +119,8 @@ export class MenuPad {
           return
         }
       }
-      const index = controls.indexOf(active)
-      focus(controls[(index + step + controls.length) % controls.length])
-    } else if (!(active instanceof HTMLSelectElement) && !(active instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit'].includes(active.type))) {
+      focus(nextControl(controls, active, step))
+    } else if (canConfirm(active)) {
       active.click()
     }
   }

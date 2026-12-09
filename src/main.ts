@@ -9,7 +9,7 @@ import { NEUTRAL } from './shared/protocol.ts'
 import type { Driver, Elimination, Frame, Input, Lobby, Rider, StartData, Trail } from './shared/protocol.ts'
 import { Controls, autoGraphics, defaults, getPad, listPads, padDeviceKey, padLabel, pressedPadCodes, readPreferences, savePreferences, touchDevice } from './client/input.ts'
 import type { Action, MenuAction, Preferences, TouchAction } from './client/input.ts'
-import { MenuPad } from './client/menuPad.ts'
+import { MenuPad, navigateMenuByKey } from './client/menuPad.ts'
 import { View } from './client/render.ts'
 import type { RenderTiming } from './client/render.ts'
 import { loadArt } from './client/art.ts'
@@ -20,20 +20,37 @@ import { arenaPreview, colorPicker, escape, lobbyForm, selected, settings } from
 import { siteRoot } from './client/site.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+const wordmarkLetters = [...'DEADLINE'].map(letter =>
+  `<span${letter === 'I' ? ' class="wordmark-trail"' : ''}>${letter}</span>`).join('')
 $('app').innerHTML = `
   <canvas id="world" aria-label="3D 竞技场"></canvas>
   <main id="home">
     <section class="hero">
       <div class="hero-copy">
-        <h1>DEADLINE<span>.</span></h1>
+        <h1 class="wordmark" aria-label="DEADLINE">
+          <span class="wordmark-text" aria-hidden="true">
+            <span class="wordmark-glow">${wordmarkLetters}</span>
+            <span class="wordmark-rim">${wordmarkLetters}</span>
+            <span class="wordmark-outline">${wordmarkLetters}</span>
+            <span class="wordmark-fill">${wordmarkLetters}</span>
+            <span class="wordmark-edge">${wordmarkLetters}</span>
+            <span class="wordmark-sweep">${wordmarkLetters}</span>
+          </span>
+        </h1>
         <nav aria-label="游戏模式">
-          <button id="solo" class="menu" type="button"><span><strong>单机对战</strong><small>与 AI 车手较量</small></span><span class="menu-arrow" aria-hidden="true">→</span></button>
-          <button id="lan" class="menu" type="button"><span><strong>局域网联机</strong><small>创建房间或加入好友</small></span><span class="menu-arrow" aria-hidden="true">→</span></button>
-          <button id="settings" class="menu" type="button"><span><strong>设置</strong><small>画质、音量和操控</small></span><span class="menu-arrow" aria-hidden="true">→</span></button>
+          <button id="solo" class="menu" type="button" data-menu-highlight><strong>单人游戏</strong><span class="menu-arrow" aria-hidden="true">→</span></button>
+          <button id="lan" class="menu" type="button"><strong>局域网联机</strong><span class="menu-arrow" aria-hidden="true">→</span></button>
+          <button id="settings" class="menu" type="button"><strong>设置</strong><span class="menu-arrow" aria-hidden="true">→</span></button>
         </nav>
       </div>
       <div class="scene-label"><div><small>子午环</small><b>VECTOR</b></div></div>
     </section>
+    <a class="repo-link" href="https://github.com/Blue-Flag-666/Deadline" target="_blank" rel="noopener noreferrer"
+      aria-label="在新标签页打开 Deadline 的 GitHub 仓库">
+      <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/>
+      </svg>
+    </a>
   </main>
   <div id="hud" hidden aria-label="比赛状态">
     <div class="race-top"><div class="race-data"><b id="race-map"></b><small id="round"></small></div><div id="teams"></div>
@@ -344,7 +361,7 @@ function showLobby() {
   const scrollTop = dialog.scrollTop
   const invite = new URL('?peer=' + code, siteRoot).href
   panel('房间 ' + code.toUpperCase(), `
-    <div class="invite"><div><p>让同一网络的玩家打开邀请地址。</p><input id="invite-link" aria-label="邀请地址" value="${escape(invite)}" readonly>
+    <div class="invite"><div><p>让同一网络的玩家打开邀请地址。</p><output id="invite-link" aria-label="邀请地址">${escape(invite)}</output>
     <button type="button" id="copy" class="secondary">复制链接</button></div><canvas id="qr" aria-label="扫描加入房间"></canvas></div>
     <div class="players">${data.players.map(p => `<div><i style="--team:${COLORS[p.color ?? p.team]}"></i><b>${escape(p.name)}</b>${p.id === data.host ? '<small>房主</small>' : ''}${data.grouped && (host || p.id === player) ?
       `<select data-player="${escape(p.id)}" aria-label="队伍">${COLORS.map((_, i) => `<option value="${i}" ${selected(i, p.team)}>队伍 ${i + 1}</option>`).join('')}</select>` : ''}</div>`).join('')}</div>
@@ -709,7 +726,12 @@ function showSettings() {
     const bool = () => (field as HTMLInputElement).checked
     const number = () => Number(field.value)
     const output = field.parentElement?.querySelector('output')
-    if (output) output.textContent = field.value
+    if (output) {
+      output.textContent = field.value
+      if (field instanceof HTMLInputElement && field.type === 'range') {
+        field.style.setProperty('--range-fill', (number() - Number(field.min)) / (Number(field.max) - Number(field.min)) * 100 + '%')
+      }
+    }
     if (name === 'preset') {
       const next = preferences.preset = field.value as Preferences['preset']
       if (next !== 'custom') Object.assign(preferences.graphics, next === 'auto' ? autoGraphics() : QUALITY[next])
@@ -1112,6 +1134,10 @@ function presentTrails(tick: number) {
   while (ready < pendingTrails.length && pendingTrails[ready].until <= visibleThrough) ready++
   if (ready) view?.trailUpdate(pendingTrails.splice(0, ready), 0, false)
 }
+function menuScope() {
+  return dialog.open ? dialog : controls.editing ? $('layout-bar') : mode === 'menu' ? $('home') : null
+}
+
 function animation(now: number) {
   requestAnimationFrame(animation)
   if (!document.hidden) {
@@ -1119,7 +1145,7 @@ function animation(now: number) {
       refreshPadOptions()
       nextPadRefresh = now + 250
     }
-    const scope = dialog.open ? dialog : mode === 'menu' ? $('home') : controls.editing ? $('layout-bar') : null
+    const scope = menuScope()
     const pad = getPad(preferences.padDevice)
     menuPad.poll(pad, preferences, now, scope, binding || !document.hasFocus(),
       () => { if (dialog.open) closePanel(); else if (controls.editing) $('layout-done').click() }, togglePause)
@@ -1219,6 +1245,26 @@ function animation(now: number) {
   renderHud(now, target, riders)
 }
 
+let highlightedMenu = $('solo')
+for (const button of $('home').querySelectorAll<HTMLButtonElement>('.menu')) {
+  const highlight = () => {
+    if (highlightedMenu === button) return
+    highlightedMenu.removeAttribute('data-menu-highlight')
+    button.dataset.menuHighlight = ''
+    highlightedMenu = button
+  }
+  button.addEventListener('focus', highlight)
+  const select = () => {
+    highlight()
+    button.focus({ preventScroll: true })
+  }
+  button.addEventListener('click', select)
+  button.addEventListener('pointermove', event => {
+    if (highlightedMenu === button || (event.pointerType !== 'mouse' && event.pointerType !== 'pen')) return
+    delete button.dataset.padFocus
+    select()
+  })
+}
 $('solo').onclick = () => { void audio?.unlock().catch(console.warn); setupSolo() }
 $('lan').onclick = openLanes
 $('settings').onclick = () => { settingsBack = false; showSettings() }
@@ -1239,6 +1285,11 @@ function noteDrivingInput(source: InputSource) {
   }
 }
 window.addEventListener('keydown', event => {
+  const scope = menuScope()
+  if (scope && !binding) {
+    navigateMenuByKey(event, scope)
+    if (event.defaultPrevented) return
+  }
   if (event.code === 'Escape' && !event.repeat && !event.defaultPrevented && !document.pointerLockElement
       && (currentPanel === 'pause' || (!dialog.open && mode !== 'menu' && !controls.editing))) {
     event.preventDefault()

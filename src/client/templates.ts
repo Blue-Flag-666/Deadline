@@ -56,7 +56,7 @@ export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
   const card = (title: string, contents: string) => `<section class="settings-card"><h3>${title}</h3>${contents}</section>`
   const toggle = (name: string, text: string, value: boolean) => `<label class="toggle"><span>${text}</span><input name="${name}" type="checkbox" ${checked(value)}></label>`
   const slider = (name: string, text: string, value: number, lo: number, hi: number, step: number) =>
-    `<label class="field"><span>${text}</span><input name="${name}" type="range" value="${value}" min="${lo}" max="${hi}" step="${step}"><output>${value}</output></label>`
+    `<label class="field settings-slider"><span>${text}</span><input name="${name}" type="range" value="${value}" min="${lo}" max="${hi}" step="${step}" style="--range-fill:${(value - lo) / (hi - lo) * 100}%"><output>${value}</output></label>`
   const choices = (name: string, text: string, value: unknown, values: Record<string, string>) =>
     `<label class="field"><span>${text}</span><select name="${name}">${Object.entries(values).map(([id, label]) =>
       `<option value="${id}" ${selected(String(value), id)}>${label}</option>`).join('')}</select></label>`
