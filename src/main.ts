@@ -23,19 +23,17 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 $('app').innerHTML = `
   <canvas id="world" aria-label="3D 竞技场"></canvas>
   <main id="home">
-    <header class="mast"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="mast-side"><i></i> 光墙竞技</span></header>
     <section class="hero">
       <div class="hero-copy">
         <h1>DEADLINE<span>.</span></h1>
         <nav aria-label="游戏模式">
-          <button id="solo" class="menu primary"><span>单机对战<small>与 AI 车手较量</small></span><b aria-hidden="true">↗</b></button>
-          <button id="lan" class="menu secondary"><span>局域网联机<small>创建房间或加入好友</small></span><b aria-hidden="true">↗</b></button>
-          <button id="settings" class="menu quiet"><span>设置</span><b aria-hidden="true">＋</b></button>
+          <button id="solo" class="menu" type="button"><span><strong>单机对战</strong><small>与 AI 车手较量</small></span><span class="menu-arrow" aria-hidden="true">→</span></button>
+          <button id="lan" class="menu" type="button"><span><strong>局域网联机</strong><small>创建房间或加入好友</small></span><span class="menu-arrow" aria-hidden="true">→</span></button>
+          <button id="settings" class="menu" type="button"><span><strong>设置</strong><small>画质、音量和操控</small></span><span class="menu-arrow" aria-hidden="true">→</span></button>
         </nav>
       </div>
       <div class="scene-label"><div><small>子午环</small><b>VECTOR</b></div></div>
     </section>
-    <footer class="foot"><span id="runtime">正在加载赛场…</span><span id="homekeys"><kbd>W A S D</kbd> 驾驶 <kbd>V</kbd> 视角 <kbd>C</kbd> 回头 <kbd>Esc</kbd> 暂停 · 点击赛场后用鼠标环视</span></footer>
   </main>
   <div id="hud" hidden aria-label="比赛状态">
     <div class="race-top"><div class="race-data"><b id="race-map"></b><small id="round"></small></div><div id="teams"></div>
@@ -51,7 +49,7 @@ $('app').innerHTML = `
   </div>
   <div id="touch" hidden></div>
   <div id="layout-bar" hidden><b>拖动按钮调整位置</b><button type="button" id="layout-reset" class="secondary">恢复布局</button><button type="button" id="layout-done" class="primary">完成</button></div>
-  <dialog id="panel"><div class="panel-top"><h2 id="panel-title"></h2><button id="close-panel" class="icon-button" type="button" aria-label="关闭">×</button></div>
+  <dialog id="panel" aria-labelledby="panel-title"><div class="panel-top"><h2 id="panel-title"></h2><button id="close-panel" class="icon-button" type="button" aria-label="关闭">×</button></div>
   <div id="panel-content"></div><p id="status" role="status" hidden></p></dialog>
   <div id="toast" role="status" hidden></div>
 `
@@ -152,6 +150,7 @@ function status(text: string) {
 function panel(title: string, html: string, kind: string) {
   resetMouseLook()
   currentPanel = kind
+  dialog.dataset.kind = kind
   $('panel-title').textContent = title
   $('panel-content').innerHTML = html
   $('status').hidden = true
@@ -683,11 +682,23 @@ function refreshPadOptions() {
   if (details.textContent !== text) details.textContent = text
 }
 function showSettings() {
+  const active = document.activeElement as HTMLElement | null
+  const tab = active?.getAttribute('data-tab')
+  const name = active?.getAttribute('name')
+  const scrollTop = currentPanel === 'settings' ? dialog.scrollTop : 0
   cancelBind()
   panel('设置', settings(preferences, openTab), 'settings')
+  if (tab) $('panel-content').querySelector<HTMLElement>(`[data-tab="${openTab}"]`)?.focus({ preventScroll: true })
+  if (name) $('preferences').querySelector<HTMLElement>(`[name="${CSS.escape(name)}"]`)?.focus({ preventScroll: true })
+  dialog.scrollTop = scrollTop
   updateTouch()
   $('panel-content').querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(button => {
-    button.onclick = () => { openTab = button.dataset.tab as typeof openTab; showSettings() }
+    button.onclick = () => {
+      if (openTab === button.dataset.tab) return
+      openTab = button.dataset.tab as typeof openTab
+      dialog.scrollTop = 0
+      showSettings()
+    }
   })
   const form = $<HTMLFormElement>('preferences')
   refreshPadOptions()
@@ -1091,8 +1102,6 @@ let previousAnimation = 0
 let previousCallbackMs = standardFrameMs
 let fastestCadenceMs = standardFrameMs
 let nextPadRefresh = 0
-let showingPadHelp = false
-const defaultHomeKeys = $('homekeys').innerHTML
 function presentationDelay() {
   return Math.max(TICK_HZ / SNAPSHOT_HZ * (mode === 'solo' ? 1.5 : 2.5), TICK_HZ * (mode === 'solo' ? .0125 : .025))
 }
@@ -1112,12 +1121,6 @@ function animation(now: number) {
     }
     const scope = dialog.open ? dialog : mode === 'menu' ? $('home') : controls.editing ? $('layout-bar') : null
     const pad = getPad(preferences.padDevice)
-    if (mode === 'menu' && Boolean(pad) !== showingPadHelp) {
-      showingPadHelp = Boolean(pad)
-      if (showingPadHelp) $('homekeys').textContent = '十字键／左摇杆 导航 · 确认／返回可在设置中改键'
-      else if (touchDevice()) $('homekeys').textContent = '触屏操作 · 横屏体验'
-      else $('homekeys').innerHTML = defaultHomeKeys
-    }
     menuPad.poll(pad, preferences, now, scope, binding || !document.hasFocus(),
       () => { if (dialog.open) closePanel(); else if (controls.editing) $('layout-done').click() }, togglePause)
   }
@@ -1293,7 +1296,6 @@ document.addEventListener('visibilitychange', () => {
   }
 })
 window.addEventListener('pointerdown', () => { void audio?.unlock().catch(console.warn) }, { once: true })
-if (touchDevice()) $('homekeys').textContent = '触屏操作 · 横屏体验'
 void refreshRoomServer().then(() => {
   if (!roomAvailable || mode !== 'menu' || dialog.open) return
   const params = new URLSearchParams(location.search)
@@ -1314,11 +1316,10 @@ renderReady = loadArt().then(async art => {
   canvas.classList.add('render-ready')
   const webGpu = renderer.engine.isWebGPU
   const fallback = !webGpu && preferences.graphics.backend === 'webgpu'
-  $('runtime').textContent = (webGpu ? 'WEBGPU' : 'WEBGL 2') + ' · 准备就绪' + (fallback ? '（WebGPU 不可用）' : '')
+  canvas.dataset.runtime = (webGpu ? 'WEBGPU' : 'WEBGL 2') + ' · 准备就绪' + (fallback ? '（WebGPU 不可用）' : '')
   canvas.dataset.gpu = JSON.stringify(renderer.adapterInfo())
   return renderer
 }).catch(error => {
-  $('runtime').textContent = (error as Error).message
   toast((error as Error).message)
   throw error
 })

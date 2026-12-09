@@ -51,8 +51,9 @@ export function lobbyForm(arena: string, rules: Rules, bots: number, difficulty:
   </form>`
 }
 export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
-  const tabs = `<div class="tabs" role="group" aria-label="设置分类">${Object.entries({ graphics: '画质与音量', input: '键盘与手柄', touch: '触屏与陀螺仪' }).map(([id, name]) =>
-    `<button data-tab="${id}" class="${id === tab ? 'on' : ''}" type="button">${name}</button>`).join('')}</div>`
+  const tabs = `<nav class="settings-nav" aria-label="设置分类">${Object.entries({ graphics: '画质与音量', input: '键盘与手柄', touch: '触屏与陀螺仪' }).map(([id, name]) =>
+    `<button data-tab="${id}" ${id === tab ? 'aria-current="true"' : ''} type="button">${name}</button>`).join('')}</nav>`
+  const card = (title: string, contents: string) => `<section class="settings-card"><h3>${title}</h3>${contents}</section>`
   const toggle = (name: string, text: string, value: boolean) => `<label class="toggle"><span>${text}</span><input name="${name}" type="checkbox" ${checked(value)}></label>`
   const slider = (name: string, text: string, value: number, lo: number, hi: number, step: number) =>
     `<label class="field"><span>${text}</span><input name="${name}" type="range" value="${value}" min="${lo}" max="${hi}" step="${step}"><output>${value}</output></label>`
@@ -63,38 +64,39 @@ export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
   if (tab === 'graphics') {
     const g = p.graphics
     const fps = [0, 30, 60, 90, 120, 144].includes(g.fps) ? g.fps : 'custom'
-    fields = `<div class="fields">
+    fields = card('显示', `<div class="fields">
       ${choices('preset', '画质档位', p.preset, { auto: '自动', low: '低', medium: '中', high: '高', custom: '自定义' })}
       ${choices('backend', '渲染后端（重开游戏后生效）', g.backend, { auto: '自动（WebGL 2）', webgl: 'WebGL 2', webgpu: '优先 WebGPU' })}
       ${choices('fps-preset', '帧率上限', fps, { 0: '不限帧（跟随浏览器）', 30: '30 FPS', 60: '60 FPS', 90: '90 FPS', 120: '120 FPS', 144: '144 FPS', custom: '自定义' })}
       <label class="field" id="fps-custom" ${fps !== 'custom' ? 'hidden' : ''}><span>自定义帧率</span><input type="number" min="1" max="1000" name="fps" value="${g.fps || 60}"></label>
       ${slider('scale', '渲染比例', g.scale, .5, 1.75, .01)}
-      ${slider('volume', '主音量', p.volume, 0, 1, .01)}
+    </div>`) + card('画面效果', `<div class="fields">
       ${toggle('dynamic', '动态分辨率', g.dynamic)}${toggle('bloom', '光墙泛光', g.bloom)}
       ${toggle('shadows', '动态阴影', g.shadows)}${toggle('particles', '完整爆炸粒子', g.particles)}
       ${toggle('shake', '镜头震动', g.shake)}
-    </div>`
+    </div>`) + card('音量', `<div class="fields">${slider('volume', '主音量', p.volume, 0, 1, .01)}</div>`)
   } else if (tab === 'input') {
-    fields = `<div class="fields">${toggle('auto', '自动加速（刹车优先）', p.auto)}
+    fields = card('驾驶输入', `<div class="fields">${toggle('auto', '自动加速（刹车优先）', p.auto)}
     ${slider('mouseSensitivity', '鼠标视角灵敏度', p.mouseSensitivity, .1, 3, .05)}${slider('deadzone', '手柄死区', p.deadzone, 0, .6, .01)}
-    <label class="field"><span>当前手柄</span><select name="padDevice" id="pad-device"></select></label><small id="pad-details" aria-live="polite"></small></div>
+    <label class="field"><span>当前手柄</span><select name="padDevice" id="pad-device"></select></label><small id="pad-details" aria-live="polite"></small></div>`) + card('按键绑定', `
     <table><thead><tr><th>动作</th><th>键盘</th><th>手柄</th></tr></thead><tbody>${Object.entries(ACTIONS).map(([id, name]) => {
       const action = id as Action
       return `<tr><th scope="row">${name}</th><td><button type="button" data-bind="keys:${id}">${escape(p.keys[action].map(k => k.replace(/^Key/, '')).join(' / '))}</button></td><td><button type="button" data-bind="pad:${id}">${escape(padLabel(p.pad[action]))}</button></td></tr>`
     }).join('')}${Object.entries(MENU_ACTIONS).map(([id, label]) => `<tr><th scope="row">${label}</th><td>${id === 'pause' ? 'Esc' : ''}</td>
-      <td><button type="button" data-bind="padMenu:${id}">${escape(padLabel(p.padMenu[id as MenuAction]))}</button></td></tr>`).join('')}</tbody></table><button class="secondary" type="button" id="reset-bindings">还原默认键位</button>`
+      <td><button type="button" data-bind="padMenu:${id}">${escape(padLabel(p.padMenu[id as MenuAction]))}</button></td></tr>`).join('')}</tbody></table><button class="secondary" type="button" id="reset-bindings">还原默认键位</button>`)
   } else {
-    fields = `<div class="fields">
+    fields = card('触屏转向', `<div class="fields">
       ${choices('touchMode', '转向方式', p.touchMode, { joystick: '虚拟摇杆', drag: '拖动转向', gyro: '陀螺仪' })}
       ${toggle('auto', '自动加速（刹车优先）', p.auto)}
-      ${slider('opacity', '按钮透明度', p.opacity, .15, 1, .01)}
       ${slider('dragSensitivity', '拖动灵敏度', p.dragSensitivity, .3, 2.5, .1)}
+    </div>`) + card('陀螺仪', `<div class="fields">
       ${slider('gyroSensitivity', '陀螺仪灵敏度', p.gyroSensitivity, .3, 3, .1)}
       ${slider('gyroDeadzone', '陀螺仪死区（度）', p.gyroDeadzone, 0, 15, 1)}
-    </div><div class="actions"><button class="secondary" type="button" id="gyro">启用并校准陀螺仪</button><button class="secondary" type="button" id="layout">编辑触控布局</button></div>
+    </div><button class="secondary" type="button" id="gyro">启用并校准陀螺仪</button>`) + card('触控布局', `<div class="fields">${slider('opacity', '按钮透明度', p.opacity, .15, 1, .01)}</div>
+    <button class="secondary" type="button" id="layout">编辑触控布局</button>
     <details><summary>按钮尺寸</summary><div class="fields">${Object.entries(TOUCH_LABELS).map(([id, text]) =>
-      slider('size-' + id, text, p.positions[id as TouchAction].size, 36, 160, 2)).join('')}</div></details>`
+      slider('size-' + id, text, p.positions[id as TouchAction].size, 36, 160, 2)).join('')}</div></details>`)
   }
-  return tabs + `<form id="preferences" autocomplete="off">${fields}</form>`
+  return `<div class="settings-layout">${tabs}<form id="preferences" data-section="${tab}" autocomplete="off">${fields}</form></div>`
 }
 

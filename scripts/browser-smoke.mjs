@@ -203,7 +203,7 @@ try {
   if (duration && process.env.DEADLINE_GPU_TIMING === '1') firstPage.searchParams.set('gpuTiming', '1')
   await send('Page.navigate', { url: firstPage.href })
   try {
-    await eventually(() => evaluate("document.querySelector('#runtime')?.textContent.includes('准备就绪')"), '3D engine')
+    await eventually(() => evaluate("document.querySelector('#world')?.dataset.runtime?.includes('准备就绪')"), '3D engine')
   } catch (error) {
     console.error('Renderer', await evaluate("({url:location.href,title:document.title,state:document.readyState,text:document.body?.innerText?.slice(0,400)})"), errors)
     throw error
@@ -243,22 +243,39 @@ try {
     assert.deepEqual(guest.errors, [])
     console.log('Browser room smoke passed: create, invite, WebRTC race, seat resume and host close.')
   } else if (duration) {
-    console.log('Renderer', await evaluate("[document.querySelector('#runtime').textContent,JSON.parse(document.querySelector('#world').dataset.gpu)]"))
+    console.log('Renderer', await evaluate("[document.querySelector('#world').dataset.runtime,JSON.parse(document.querySelector('#world').dataset.gpu)]"))
     await benchmark(send, evaluate)
     await assertVisibleScene(send, evaluate)
     assert.deepEqual(errors, [])
   } else {
     if (checkGpuFallback) {
       assert.equal(await evaluate('window.failedGpuConfigure'), true)
-      assert.match(await evaluate("document.querySelector('#runtime').textContent"), /^WEBGL 2 .*WebGPU 不可用/)
+      assert.match(await evaluate("document.querySelector('#world').dataset.runtime"), /^WEBGL 2 .*WebGPU 不可用/)
     }
     const assertBackend = async () => {
       if (!process.env.DEADLINE_EXPECT_BACKEND) return
-      const runtime = await evaluate("document.querySelector('#runtime').textContent")
+      const runtime = await evaluate("document.querySelector('#world').dataset.runtime")
       assert.ok(runtime.startsWith(process.env.DEADLINE_EXPECT_BACKEND + ' ·'), runtime)
     }
     await assertBackend()
     await assertVisibleScene(send, evaluate)
+    await evaluate("document.querySelector('#settings').click(); true")
+    assert.equal(await evaluate(`(() => {
+      const panel = document.querySelector('#panel');
+      const bounds = panel.getBoundingClientRect();
+      const columns = getComputedStyle(document.querySelector('#preferences')).gridTemplateColumns.split(' ');
+      return panel.open && bounds.width >= innerWidth - 1 && bounds.height >= innerHeight - 1 && columns.length >= 2;
+    })()`), true, 'desktop settings fill the screen and use multiple columns')
+    await evaluate("document.querySelector('[data-tab=input]').click(); true")
+    assert.equal(await evaluate("document.querySelector('[data-tab=input]').getAttribute('aria-current')==='true' && !!document.querySelector('#pad-device')"), true)
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 1, mobile: false })
+    await evaluate("document.querySelector('[data-tab=touch]').click(); document.querySelector('#preferences details').open = true; true")
+    assert.equal(await evaluate(`(() => {
+      const panel = document.querySelector('#panel');
+      return panel.scrollWidth <= innerWidth + 1 && panel.scrollHeight > panel.clientHeight && !!document.querySelector('#layout');
+    })()`), true, 'phone settings scroll vertically without clipping the controls')
+    await send('Emulation.clearDeviceMetricsOverride')
+    await evaluate("document.querySelector('#close-panel').click(); true")
     await evaluate("document.querySelector('#lan').click(); true")
     await eventually(() => evaluate("!!document.querySelector('#create-room') && !!document.querySelector('#join-form')"), 'browser room controls')
     await evaluate("document.querySelector('#close-panel').click(); true")
@@ -276,7 +293,7 @@ try {
     await send('Network.enable')
     await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
     await send('Page.reload')
-    await eventually(() => evaluate("document.querySelector('#runtime')?.textContent.includes('准备就绪')"), 'static offline reopen')
+    await eventually(() => evaluate("document.querySelector('#world')?.dataset.runtime?.includes('准备就绪')"), 'static offline reopen')
     await assertBackend()
     await evaluate("document.querySelector('#solo').click(); document.querySelector('#match-form').requestSubmit(); true")
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87 })
