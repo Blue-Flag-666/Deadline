@@ -4,7 +4,7 @@ import relay from './arenas/relay.json' with { type: 'json' }
 
 export type Point = { x: number; y: number; z: number }
 export type Spawn = { x: number; z: number; yaw: number }
-export type Barrier = { x: number; z: number; w: number; d: number; h: number }
+type Barrier = { x: number; z: number; w: number; d: number; h: number }
 export type Ramp = { x: number; z: number; w: number; d: number; h: number; direction: 1 | -1 }
 export type PickupSpawn = { id: string; position: Point; pool: string }
 export type Arena = {

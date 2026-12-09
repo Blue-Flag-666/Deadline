@@ -32,7 +32,7 @@ function packRider(r: Rider) {
 }
 
 type PackedRider = ReturnType<typeof packRider>
-export type CompactFrame = Omit<Frame, 'riders'> & { riders: PackedRider[] }
+type CompactFrame = Omit<Frame, 'riders'> & { riders: PackedRider[] }
 type RiderState = ReturnType<typeof packRiderState>
 type RosterFrame = Omit<Frame, 'riders'> & { riders: RiderState[] }
 

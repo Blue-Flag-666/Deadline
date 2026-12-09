@@ -7,14 +7,14 @@ import type { Action, MenuAction, Preferences, TouchAction } from './input.ts'
 export const escape = (value: unknown) => String(value).replace(/[&<>"']/g, ch =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch)
 export const selected = (a: unknown, b: unknown) => a === b ? 'selected' : ''
-export const checked = (value: unknown) => value ? 'checked' : ''
+const checked = (value: unknown) => value ? 'checked' : ''
 const titles: Record<keyof Rules, string> = {
   lives: '每人生命数', rounds: '局数', trailTime: '尾流保留（秒）', minimumSpeed: '低速淘汰线（km/h）',
   friendlyFire: '队友尾流伤害', shrinking: '两阶段缩圈', shrinkStart: '开局等待（秒）',
   shrinkDuration: '第一阶段收缩（秒）', shrinkHold: '阶段间停留（秒）', shrinkSpeed: '第二阶段收缩（米/秒）',
   outsideTime: '出圈倒计时（秒）', respawnTime: '复活等待（秒）', spawnProtection: '起步及复活保护（秒）',
 }
-export function ruleFields(rules: Rules) {
+function ruleFields(rules: Rules) {
   const field = (key: keyof Rules) => {
     if (key === 'friendlyFire' || key === 'shrinking') return `<label class="toggle"><span>${titles[key]}</span><input type="checkbox" name="rule-${key}" ${checked(rules[key])}></label>`
     const [min, max, step] = RULE_LIMITS[key]

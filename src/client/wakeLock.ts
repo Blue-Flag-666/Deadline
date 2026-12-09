@@ -1,4 +1,4 @@
-export type WakeState = 'off' | 'available' | 'held' | 'unavailable'
+type WakeState = 'off' | 'available' | 'held' | 'unavailable'
 
 export class MatchWakeLock {
   private active = false

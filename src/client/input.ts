@@ -8,10 +8,10 @@ export type MenuAction = keyof typeof DEFAULT_PAD_MENU
 export const MENU_ACTIONS: Record<MenuAction, string> = { confirm: '菜单确认', back: '菜单返回', pause: '暂停／继续',
   up: '菜单上移', down: '菜单下移', left: '菜单左移', right: '菜单右移' }
 export type TouchAction = 'steer' | 'throttle' | 'brake' | 'view' | 'rear' | 'skill'
-export type TouchPosition = { x: number; y: number; size: number }
+type TouchPosition = { x: number; y: number; size: number }
 export const ACTIONS: Record<Action, string> = { left: '左转', right: '右转', throttle: '油门', brake: '刹车', view: '切换视角', rear: '回头观察', skill: '使用技能' }
 export const TOUCH_LABELS: Record<TouchAction, string> = { steer: '转向', throttle: '油门', brake: '刹车', view: '视角', rear: '回头', skill: '技能' }
-export const TOUCH_DEFAULTS: Record<TouchAction, TouchPosition> = {
+const TOUCH_DEFAULTS: Record<TouchAction, TouchPosition> = {
   steer: { x: 12, y: 81, size: 110 }, throttle: { x: 90, y: 79, size: 75 },
   brake: { x: 77, y: 86, size: 62 }, view: { x: 91, y: 52, size: 52 }, rear: { x: 81, y: 61, size: 57 },
   skill: { x: 72, y: 63, size: 54 },

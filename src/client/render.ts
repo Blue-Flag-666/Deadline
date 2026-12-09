@@ -38,8 +38,9 @@ export type Graphics = { scale: number; bloom: boolean; shadows: boolean; partic
   fps: number; shake: boolean; backend: 'auto' | 'webgl' | 'webgpu' }
 export type RenderTiming = { drawCalls: number; trailUploadMs: number; trailUploadBytes: number; sceneSubmitMs: number;
   gpuFrameMs?: number; gpuPassMs?: number }
+type Grips = { left: Vector3; right: Vector3 }
 type Bike = { root: TransformNode; body: TransformNode; wheels: TransformNode[]; yaw: number; grounded: boolean; suspension: number;
-  cockpit: Vector3; grips?: { left: Vector3; right: Vector3 }; steering?: TransformNode;
+  cockpit: Vector3; steering?: TransformNode;
   shadowCasters: Mesh[]; runningLights?: StandardMaterial; lightColor: Color3; brakeLight?: StandardMaterial; brakeGlow: number;
   flames?: Mesh[]; driver?: BikeDriver }
 type BikeDriver = { root: TransformNode; detail: TransformNode; low?: TransformNode; distant: boolean; head: TransformNode[]; eye?: Vector3;
@@ -626,7 +627,7 @@ export class View {
     const meshes: Mesh[] = []
     const wheels: TransformNode[] = []
     let cockpit = new Vector3(0, .69, .34)
-    let grips: Bike['grips']
+    let grips: Grips | undefined
     const steeringPivot = (position: Vector3) => {
       const node = new TransformNode(id + '-steering', this.scene)
       node.parent = body
@@ -718,12 +719,12 @@ export class View {
     for (const mesh of shadowCasters) this.shadow?.addShadowCaster(mesh, false)
     const runningLights = lights.length ? neon.clone(id + '-running lights') : undefined
     for (const light of lights) light.material = runningLights!
-    const bike: Bike = { root, body, wheels, yaw: 0, grounded: true, suspension: 0, cockpit, grips, steering, shadowCasters, driver,
+    const bike: Bike = { root, body, wheels, yaw: 0, grounded: true, suspension: 0, cockpit, steering, shadowCasters, driver,
       runningLights, lightColor: neon.emissiveColor, brakeLight, brakeGlow: 0 }
     this.bikes.set(id, bike)
     return bike
   }
-  private makeDriver(body: TransformNode, grips: Bike['grips'], neon: StandardMaterial, meshes: Mesh[]): BikeDriver | undefined {
+  private makeDriver(body: TransformNode, grips: Grips | undefined, neon: StandardMaterial, meshes: Mesh[]): BikeDriver | undefined {
     if (!this.driverModel) return
     const root = new TransformNode('mounted driver', this.scene)
     root.parent = body

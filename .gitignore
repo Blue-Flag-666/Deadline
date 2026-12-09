@@ -1,7 +1,5 @@
 node_modules/
 dist/
-dist-cloudflare/
-dist-lan-validation/
 .wrangler/
 *.log
 deadline.config.json

@@ -1,14 +1,12 @@
 import { PHYSICS } from '../config/defaults.ts'
 import type { Driver, Frame, Input } from '../shared/protocol.ts'
-import { COMPACT_FRAME_PROTOCOL, SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE, packInput,
+import { SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE, packInput,
   riderIdentity, unpackFrame, unpackRosterFrame } from '../shared/wire.ts'
 import { browserRoomCode, hostBrowserRoom, joinBrowserRoom, type RoomSocket } from './browser-room.ts'
-import { siteRoot } from './site.ts'
-const SEAT = 'deadline/seat/v1'
 const BROWSER_SEAT = 'deadline/browser-seat/v1'
 
 export class Connection {
-  socket?: WebSocket | RoomSocket
+  socket?: RoomSocket
   browserCode?: string
   private retry?: number
   private reconnectDeadline?: number
@@ -23,21 +21,19 @@ export class Connection {
     private onStatus: (status: string) => void,
     private onLatency: (latency: number) => void,
   ) {}
-  restore(invite: string | null, browser = false) {
+  restore(invite: string | null) {
     let saved: { code?: string; token?: string; browserCode?: string } | null
-    try { saved = JSON.parse(sessionStorage.getItem(browser ? BROWSER_SEAT : SEAT) ?? 'null') }
+    try { saved = JSON.parse(sessionStorage.getItem(BROWSER_SEAT) ?? 'null') }
     catch { return }
     if (!saved?.code || !saved.token) return
-    if (browser) {
-      if (!saved.browserCode || !browserRoomCode.test(saved.browserCode) || (invite && invite.toLowerCase() !== saved.browserCode)) return
-      this.browserCode = saved.browserCode
-    } else if (invite && invite.toUpperCase() !== saved.code) return
+    if (!saved.browserCode || !browserRoomCode.test(saved.browserCode) || (invite && invite.toLowerCase() !== saved.browserCode)) return
+    this.browserCode = saved.browserCode
     this.token = { code: saved.code, token: saved.token }
     this.closing = false
     this.startReconnectWindow()
     this.connect()
   }
-  openBrowser(first: { kind: 'create' | 'join'; code?: string; name: string; color?: number }) {
+  open(first: { kind: 'create' | 'join'; code?: string; name: string; color?: number }) {
     this.close()
     this.closing = false
     this.previous = first
@@ -53,28 +49,11 @@ export class Connection {
       this.connect()
     }
   }
-  open(first: { kind: string; code?: string; name?: string; color?: number }, url = location.origin) {
-    this.close()
-    this.closing = false
-    this.lostAt = 0
-    this.previous = first
-    const site = new URL(url, location.origin)
-    if (!/^https?:$/.test(site.protocol)) throw new Error('请输入 HTTP 或 HTTPS 局域网地址')
-    if (site.origin !== location.origin) {
-      const dest = new URL('/', site.origin)
-      if ('code' in first) dest.searchParams.set('room', String(first.code))
-      location.assign(dest)
-      return
-    }
-    this.connect()
-  }
   private connect(host?: RoomSocket) {
-    const matchUrl = new URL('match', siteRoot)
-    matchUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    if (!this.browserCode) return
     this.compactInput = false
     this.onStatus(this.lostAt ? '正在重连…' : '正在连接…')
-    const socket = this.socket = host ?? (this.browserCode ? joinBrowserRoom(this.browserCode)
-      : new WebSocket(matchUrl, COMPACT_FRAME_PROTOCOL))
+    const socket = this.socket = host ?? joinBrowserRoom(this.browserCode)
     let drivers: Driver[] = []
     socket.addEventListener('open', () => {
       const first = this.token ? { kind: 'resume', ...this.token } : this.previous!
@@ -87,7 +66,7 @@ export class Connection {
         this.compactInput = data.compactInput === true
         this.token = { code: data.lobby.code, token: data.token }
         try {
-          if (!host) sessionStorage.setItem(this.browserCode ? BROWSER_SEAT : SEAT, JSON.stringify({ ...this.token, browserCode: this.browserCode }))
+          if (!host) sessionStorage.setItem(BROWSER_SEAT, JSON.stringify({ ...this.token, browserCode: this.browserCode }))
         } catch { /* private browsing */ }
         this.lostAt = 0
         clearTimeout(this.reconnectDeadline)
@@ -126,8 +105,7 @@ export class Connection {
       }
       this.latency = undefined
       if (!this.token) {
-        this.onStatus(host ? '无法开房，请检查网页连接后重试' : this.browserCode
-          ? '无法直连房主。请核对房间码，并确认已连接同一网络' : '无法连接房主。请确认已启动局域网服务')
+        this.onStatus(host ? '无法开房，请检查网页连接后重试' : '无法直连房主。请核对房间码，并确认已连接同一网络')
         return
       }
       if (!this.lostAt) this.startReconnectWindow()
@@ -161,7 +139,7 @@ export class Connection {
     this.socket = undefined
     this.token = undefined
     this.latency = undefined
-    try { sessionStorage.removeItem(this.browserCode ? BROWSER_SEAT : SEAT) } catch { /* private browsing */ }
+    try { sessionStorage.removeItem(BROWSER_SEAT) } catch { /* private browsing */ }
     this.browserCode = undefined
   }
 }
