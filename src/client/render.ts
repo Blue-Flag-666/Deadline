@@ -449,7 +449,8 @@ export class View {
       texture.uScale = texture.vScale = 6
       texture.anisotropicFilteringLevel = 8
       texture.update()
-      mat.diffuseColor = Color3.White()
+      mat.diffuseColor.setAll(.22)
+      mat.specularColor.setAll(0)
       mat.diffuseTexture = texture
     }
     const half = arena.half
