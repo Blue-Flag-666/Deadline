@@ -1,5 +1,5 @@
 import './style.css'
-import { CAMERA, DEFAULT_RULES, DEFAULT_SOLO, DEVICE_BENCHMARK_RULES, RULE_LIMITS, COLORS, POWERTRAIN, QUALITY, SKILL_BALL, SNAPSHOT_HZ, TICK_HZ, readRules } from './config/defaults.ts'
+import { CAMERA, DEFAULT_RULES, DEFAULT_SOLO, DEVICE_BENCHMARK_RULES, RULE_LIMITS, COLORS, POWERTRAIN, QUALITY, SKILL_BALL, SNAPSHOT_HZ, TICK_HZ, readRules, suddenDeathStart } from './config/defaults.ts'
 import { startPowertrain } from './shared/powertrain.ts'
 import type { Rules } from './config/defaults.ts'
 import { ARENAS, arenaById } from './shared/maps.ts'
@@ -53,7 +53,8 @@ $('app').innerHTML = `
     </a>
   </main>
   <div id="hud" hidden aria-label="比赛状态">
-    <div class="race-top"><div class="race-data"><b id="race-map"></b><small id="round"></small></div><div id="teams"></div>
+    <div class="race-top"><div class="race-data"><b id="race-map"></b><small id="round"></small>
+      <small id="sudden-death-countdown" class="sudden-death" hidden></small></div><div id="teams"></div>
     <button id="pause" class="icon-button" type="button" aria-label="比赛菜单">Ⅱ</button></div>
     <div id="notices"><div id="race-status" hidden></div><div id="out" hidden></div></div>
     <div id="feed" aria-live="polite"></div>
@@ -943,6 +944,12 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   $('round').textContent = '第 ' + frame.round + ' / ' + rules.rounds + ' 局'
     + (suddenDeath ? ' · 突然死亡' : frame.ringStage ? ' · 缩圈 ' + frame.ringStage : '')
   $('round').classList.toggle('sudden-death', suddenDeath)
+  const deathCountdown = $('sudden-death-countdown')
+  const secondsToSuddenDeath = suddenDeathStart(rules) - frame.time
+  const showSuddenDeathNotice = suddenDeath && secondsToSuddenDeath > -3
+  deathCountdown.hidden = frame.phase !== 'playing' || !rules.shrinking || suddenDeath
+    || secondsToSuddenDeath <= 0 || secondsToSuddenDeath > 10
+  if (!deathCountdown.hidden) deathCountdown.textContent = '突然死亡 · ' + Math.ceil(secondsToSuddenDeath) + ' 秒后'
   const text = frame.riders.map(r => `<div class="team" style="--team:${COLORS[r.color ?? r.team]};opacity:${r.alive || r.lives > 0 ? 1 : .42}">
     <i></i><span>${lobby?.grouped ? `队 ${r.team + 1} · ` : ''}${escape(r.name)}</span><b>${r.lives}</b></div>`).join('')
   if ($('teams').dataset.previous !== text) { $('teams').innerHTML = text; $('teams').dataset.previous = text }
@@ -972,8 +979,12 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
     touchSkill.dataset.ready = String(!!held && (held !== 'jump' || !!own?.grounded))
     if (skill) touchSkill.style.setProperty('--skill-color', skill.color)
   }
-  $('out').hidden = !own?.alive || !own.out
-  if (!$('out').hidden) $('out').textContent = '离开安全区 · ' + Math.max(0, rules.outsideTime - (own?.out ?? 0) / TICK_HZ).toFixed(1) + ' 秒'
+  const outsideWarning = $('out')
+  outsideWarning.hidden = !own?.alive || !own.out
+  if (own?.alive && own.out) {
+    outsideWarning.textContent = suddenDeath ? '离开安全区'
+      : '离开安全区 · ' + Math.max(0, rules.outsideTime - own.out / TICK_HZ).toFixed(1) + ' 秒'
+  }
   let notice = ''
   if (frame.phase === 'countdown') notice = String(Math.max(1, Math.ceil(frame.phaseLeft)))
   else if (frame.phase === 'break') {
@@ -981,13 +992,14 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
     const activity = own?.alive ? '自由驾驶' : target ? '观战' : '等待结算'
     notice = winner + ' · ' + activity + ' ' + Math.ceil(frame.phaseLeft) + ' 秒'
   }
+  else if (showSuddenDeathNotice) notice = '进入突然死亡'
   else if (own && !own.alive && own.lives) notice = '等待复活'
   else if (own?.alive && own.speed < minimumSpeed + 2) {
     notice = '低速淘汰线 ' + rules.minimumSpeed + ' km/h · 请加速'
   }
   $('race-status').hidden = !notice
   $('race-status').textContent = notice
-  $('race-status').dataset.phase = frame.phase
+  $('race-status').dataset.phase = showSuddenDeathNotice ? 'sudden-death' : frame.phase
   $('race-status').classList.toggle('speed-warning', notice.endsWith('请加速'))
   const average = frameTimes.slice(-45).reduce((sum, n) => sum + n, 0) / Math.max(1, Math.min(45, frameTimes.length))
   $('stats').textContent = (average ? Math.round(1000 / average) : '—') + ' FPS' +

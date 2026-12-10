@@ -24,6 +24,7 @@ type Plan = { steer: number; pace: number; brake: number; ability?: string; exit
 type Evaluation = { input: Input; score: number; safeSteps: number }
 type Profile = typeof PROFILES[number]
 type Target = { rider: Rider; distance: number; pressure: number; aimX: number; aimZ: number }
+type SafeZone = { ring: number; outsideTicks: number }
 export type WallProbe = { hit: number; close: boolean; ownParallel?: boolean }
 function angleDifference(from: number, to: number) {
   return Math.atan2(Math.sin(to - from), Math.cos(to - from))
@@ -33,17 +34,15 @@ export class BotDrivers {
   private readonly memory = new Map<string, Memory>()
   private readonly arena: Arena
   private readonly minimumSpeed: number
-  private readonly outsideTime: number
   private readonly probeWalls: (path: Rider[], endTick: number, checkSpace: boolean) => WallProbe
-  constructor(arena: Arena, minimumSpeed: number, outsideTime: number, probeWalls: (path: Rider[], endTick: number, checkSpace: boolean) => WallProbe) {
+  constructor(arena: Arena, minimumSpeed: number, probeWalls: (path: Rider[], endTick: number, checkSpace: boolean) => WallProbe) {
     this.arena = arena
     this.minimumSpeed = minimumSpeed
-    this.outsideTime = outsideTime
     this.probeWalls = probeWalls
   }
   reset(id: string) { this.memory.delete(id) }
 
-  input(rider: Rider, riders: readonly Rider[], tick: number, ring?: number): Input {
+  input(rider: Rider, riders: readonly Rider[], tick: number, zone?: SafeZone): Input {
     let memory = this.memory.get(rider.id)
     if (!memory) {
       memory = { input: { ...NEUTRAL, throttle: 1 }, visits: [] }
@@ -75,14 +74,14 @@ export class BotDrivers {
       }
       plans.push({ steer: 0, pace, brake: .48 }, { steer: 0, pace: .32, brake: 0 })
     }
-    let best = this.evaluate(rider, plans[0], memory, profile, target, tick, ring)
+    let best = this.evaluate(rider, plans[0], memory, profile, target, tick, zone)
     for (let i = 1; i < plans.length; i++) {
-      const trial = this.evaluate(rider, plans[i], memory, profile, target, tick, ring)
+      const trial = this.evaluate(rider, plans[i], memory, profile, target, tick, zone)
       if (trial.score > best.score) best = trial
     }
     if (best.safeSteps < profile.steps && rider.grounded && rider.speed > this.minimumSpeed + 8) {
       for (const steer of [-1, 1]) {
-        const trial = this.evaluate(rider, { steer, pace, brake: 1 }, memory, profile, target, tick, ring)
+        const trial = this.evaluate(rider, { steer, pace, brake: 1 }, memory, profile, target, tick, zone)
         if (trial.score > best.score) best = trial
       }
     }
@@ -90,7 +89,7 @@ export class BotDrivers {
     if ((rider.skill?.held === 'jump' && rider.grounded && best.safeSteps < profile.steps)
         || (rider.skill?.held === 'boost' && (best.safeSteps < profile.steps || (target?.pressure ?? 0) > .2 || chaseBoost))) {
       for (const steer of new Set([best.input.steer, 0, -1, 1])) {
-        const trial = this.evaluate(rider, { steer, pace: 1, brake: 0, ability: 'activate:' + tick }, memory, profile, target, tick, ring)
+        const trial = this.evaluate(rider, { steer, pace: 1, brake: 0, ability: 'activate:' + tick }, memory, profile, target, tick, zone)
         if (trial.score > best.score + 2) best = trial
       }
     }
@@ -183,7 +182,7 @@ export class BotDrivers {
   }
 
   private evaluate(rider: Rider, plan: Plan, memory: Memory, profile: Profile, opponent: Target | undefined,
-    tick: number, ring: number | undefined): Evaluation {
+    tick: number, zone: SafeZone | undefined): Evaluation {
     const target = opponent?.rider
     const pressure = opponent?.pressure ?? 0
     const expert = profile.range === Infinity
@@ -226,12 +225,12 @@ export class BotDrivers {
       const impact = sample.speed > 8 && (travel < sample.speed * DT * .55 || sample.speed - next.speed > 2.75
         || sample.vx * next.vx + sample.vz * next.vz < 0)
       const stalled = !protectedNow && next.speed < this.minimumSpeed
-      if (ring !== undefined && ring > 0) {
+      if (zone) {
         const distance = Math.hypot(next.x - this.arena.center.x, next.z - this.arena.center.z)
-        outside = distance > ring ? outside + BOT_STEP_TICKS : 0
-        borderPenalty += Math.max(0, distance - ring + 3) * .08
+        outside = zone.ring <= 0 || distance > zone.ring ? outside + BOT_STEP_TICKS : 0
+        borderPenalty += Math.max(0, distance - zone.ring + 3) * .08
       }
-      const expiredOutside = ring !== undefined && ring > 0 && outside >= this.outsideTime * TICK_HZ
+      const expiredOutside = zone !== undefined && outside >= zone.outsideTicks
       path.push(next)
       if (path.length > WALL_PROBE_STEPS || step === profile.steps - 1 || impact || stalled || expiredOutside) {
         const checkSpace = (step + 1) % (WALL_PROBE_STEPS * 2) === 0 || step === profile.steps - 1

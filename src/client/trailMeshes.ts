@@ -1,5 +1,6 @@
-import { Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector'
+import { type Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector'
 import { BoundingInfo } from '@babylonjs/core/Culling/boundingInfo'
+import { VertexBuffer } from '@babylonjs/core/Buffers/buffer'
 import { Mesh } from '@babylonjs/core/Meshes/mesh'
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
 import '@babylonjs/core/Meshes/thinInstanceMesh'
@@ -13,28 +14,57 @@ const MATRIX_BYTES = 16 * Float32Array.BYTES_PER_ELEMENT
 type Tile = { mesh: Mesh; slots: number[]; transforms: Float32Array; allocated: number; firstChanged: number; lastChanged: number;
   min: Vector3; max: Vector3; boundsDirty: boolean }
 type Slot = { tile: Tile; index: number; owner: string }
+type WallRow = [height: number, tint: number]
+const edge = NEON_LIGHT.wallEdge
+const wallProfile: WallRow[] = [[0, edge], [.13, .38], [.34, 1], [.66, 1], [.87, .38], [1, edge]]
 const geometry = wallGeometry()
-function wallGeometry() {
+const tipGeometry = wallGeometry(wallProfile.flatMap<WallRow>((row, index) => {
+  const next = wallProfile[index + 1]
+  if (!next) return [row]
+  return Array.from({ length: 4 }, (_, part): WallRow => [
+    row[0] + (next[0] - row[0]) * part / 4,
+    row[1] + (next[1] - row[1]) * part / 4,
+  ])
+}), [0, .5, .625, .75, .875, 1])
+const tipLayout = tipGeometry.positions!
+const tireEdge = new Float32Array(tipLayout.length)
+// The Vector and Ion rear wheels share this axle position and outer diameter.
+for (let i = 0; i < tipLayout.length; i += 3) {
+  const height = (tipLayout[i + 1] / P.wallHeight - .5) * .84
+  tireEdge[i] = tipLayout[i]
+  tireEdge[i + 1] = -.083 + height
+  tireEdge[i + 2] = -.87 - Math.sqrt(.44 ** 2 - height ** 2)
+}
+
+function wallGeometry(profile = wallProfile, stations = [0, 1]) {
   const positions: number[] = [], colors: number[] = [], indices: number[] = []
-  const edge = NEON_LIGHT.wallEdge
-  const profile = [[0, edge], [.13, .38], [.34, 1], [.66, 1], [.87, .38], [1, edge]]
   for (const side of [-1, 1]) {
     const base = positions.length / 3
     for (const [t, tint] of profile) {
-      for (const z of [0, 1]) positions.push(side * P.wallThickness / 2, t * P.wallHeight, z)
-      colors.push(tint, tint, tint, 1, tint, tint, tint, 1)
+      for (const z of stations) {
+        positions.push(side * P.wallThickness / 2, t * P.wallHeight, z)
+        colors.push(tint, tint, tint, 1)
+      }
     }
     for (let j = 0; j < profile.length - 1; j++) {
-      const i = base + j * 2
-      indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3)
+      for (let k = 0; k < stations.length - 1; k++) {
+        const i = base + j * stations.length + k
+        const next = i + stations.length
+        indices.push(i, i + 1, next, next, i + 1, next + 1)
+      }
     }
   }
   for (const y of [0, P.wallHeight]) {
-    const i = positions.length / 3
+    const base = positions.length / 3
     const x = P.wallThickness / 2
-    positions.push(-x, y, 0, x, y, 0, -x, y, 1, x, y, 1)
-    for (let corner = 0; corner < 4; corner++) colors.push(edge, edge, edge, 1)
-    indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3)
+    for (const z of stations) {
+      positions.push(-x, y, z, x, y, z)
+      colors.push(edge, edge, edge, 1, edge, edge, edge, 1)
+    }
+    for (let k = 0; k < stations.length - 1; k++) {
+      const i = base + k * 2
+      indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3)
+    }
   }
   const result = new VertexData()
   result.positions = positions
@@ -51,7 +81,8 @@ export class TrailMeshes {
   private readonly owners = new Map<string, Set<number>>()
   private readonly removedOwners = new Map<string, number>()
   private readonly ends = new Map<string, Trail>()
-  private readonly tips = new Map<string, { mesh: Mesh; matrix: Matrix }>()
+  private readonly tips = new Map<string, { mesh: Mesh; positions: Float32Array }>()
+  private readonly tipVertex = new Vector3()
   private readonly dirty = new Set<Tile>()
   latest = 0
   private removed = 0
@@ -97,9 +128,10 @@ export class TrailMeshes {
     tile.lastChanged = Math.max(tile.lastChanged, index)
     this.dirty.add(tile)
   }
-  private mesh(name: string, color: number) {
+  private mesh(name: string, color: number, dynamic = false) {
     const mesh = new Mesh(name, this.scene)
-    geometry.applyToMesh(mesh)
+    const data = dynamic ? tipGeometry : geometry
+    data.applyToMesh(mesh, dynamic)
     mesh.material = this.material(color)
     mesh.isPickable = false
     return mesh
@@ -166,8 +198,9 @@ export class TrailMeshes {
       this.markChanged(tile, index)
     }
   }
-  // A separate dynamic tip follows the presented pose. Confirmed pieces never resize.
-  drawTips(riders: readonly Rider[], protectionTick: number, minimumSpeed: number) {
+  // Keep the wheel fitting on the presented pose while only the bridge follows new samples.
+  drawTips(riders: readonly Rider[], protectionTick: number, minimumSpeed: number, bodyMatrix: (id: string) => Matrix) {
+    let uploadedBytes = 0
     for (const r of riders) {
       const confirmed = this.ends.get(r.id)
       let tip = this.tips.get(r.id)
@@ -175,25 +208,50 @@ export class TrailMeshes {
         tip?.mesh.setEnabled(false)
         continue
       }
-      const { b } = confirmed
+      const { a, b } = confirmed
       const fx = Math.sin(r.yaw), fz = Math.cos(r.yaw)
-      const dx = r.x + fx * P.trailAnchor.z - b.x, dz = r.z + fz * P.trailAnchor.z - b.z
-      const length = Math.hypot(dx, dz)
-      if (length < .002 || length > P.trailSpacing * 2.5 || dx * fx + dz * fz < 0) {
-        tip?.mesh.setEnabled(false)
-        continue
-      }
+      const anchorX = r.x + fx * P.trailAnchor.z, anchorZ = r.z + fz * P.trailAnchor.z
+      const anchorY = Math.max(0, r.y + P.trailAnchor.y)
+      const dx = anchorX - b.x, dz = anchorZ - b.z
+      const bridge = Math.hypot(dx, dz) <= P.trailSpacing * 2.5 && dx * fx + dz * fz > .015
       if (!tip) {
-        const mesh = this.mesh('trail tip ' + r.id, confirmed.color ?? confirmed.team)
+        const mesh = this.mesh('trail tip ' + r.id, confirmed.color ?? confirmed.team, true)
         mesh.alwaysSelectAsActiveMesh = true
-        tip = { mesh, matrix: Matrix.Identity() }
+        tip = { mesh, positions: new Float32Array(tipLayout.length) }
         this.tips.set(r.id, tip)
       }
-      Matrix.FromValuesToRef(dz / length, 0, -dx / length, 0, 0, 1, 0, 0,
-        dx, Math.max(0, r.y + P.trailAnchor.y) - b.y, dz, 0, b.x, b.y, b.z, 1, tip.matrix)
-      tip.mesh.freezeWorldMatrix(tip.matrix)
+      const span = Math.hypot(b.x - a.x, b.z - a.z)
+      const sideX = (b.z - a.z) / span, sideZ = (a.x - b.x) / span
+      const matrix = bodyMatrix(r.id)
+      const vertex = this.tipVertex
+      const positions = tip.positions
+      for (let i = 0; i < positions.length; i += 3) {
+        const station = tipLayout[i + 2]
+        const side = tipLayout[i], height = tipLayout[i + 1]
+        if (station > .5) {
+          Vector3.TransformCoordinatesFromFloatsToRef(tireEdge[i], tireEdge[i + 1], tireEdge[i + 2], matrix, vertex)
+          const startX = anchorX + fz * side, startZ = anchorZ - fx * side
+          const startY = anchorY + height
+          const t = (station - .5) * 2
+          // Ease sideways and vertically along the bike's direction so the bridge has no hard shoulder.
+          const ease = t * t * (3 - 2 * t)
+          const offsetX = vertex.x - startX, offsetZ = vertex.z - startZ
+          const forward = (offsetX * fx + offsetZ * fz) * (t - ease)
+          vertex.set(startX + offsetX * ease + fx * forward,
+            startY + (Math.max(0, vertex.y) - startY) * ease,
+            startZ + offsetZ * ease + fz * forward)
+        } else if (station === 0 && bridge) {
+          vertex.set(b.x + sideX * side, b.y + height, b.z + sideZ * side)
+        } else {
+          vertex.set(anchorX + fz * side, anchorY + height, anchorZ - fx * side)
+        }
+        vertex.toArray(positions, i)
+      }
+      tip.mesh.geometry!.updateVerticesDataDirectly(VertexBuffer.PositionKind, positions, 0)
       tip.mesh.setEnabled(true)
+      uploadedBytes += positions.byteLength
     }
+    return uploadedBytes
   }
   flush() {
     let uploadedBytes = 0

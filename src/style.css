@@ -262,12 +262,14 @@ td button { width: 100%; text-align: left; padding: 7px }
   display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 2px }
 .team span { max-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .team b { font-family: var(--mono); color: var(--team) }
-#notices { position: absolute; top: 19%; width: 100%; display: grid; justify-items: center; gap: 8px }
-#race-status { max-width: 74vw; text-align: center; font: 750 clamp(19px, 2.7vw, 34px) var(--ui); color: #e7fbff; text-shadow: 0 3px 10px #000 }
-#race-status[data-phase="countdown"] { font: 800 clamp(44px, 7vw, 86px)/1 var(--mono); text-shadow: 0 0 24px #3addef71, 0 3px 10px #000 }
-#race-status[data-phase="break"] { padding: 8px 16px; border: 1px solid #4a7385; border-top-color: var(--cyan); background: #091521e8 }
-#race-status.speed-warning { font-size: 15px; padding: 7px 12px; color: #ffe0ac; background: #382819db; border: 1px solid #b27a4e }
-#out { padding: 7px 15px; border: 1px solid #f39b63; color: #ffd3b0; background: #391c13dc; font-size: 14px }
+#notices { position: absolute; top: 19%; width: 100%; display: grid; justify-items: center; gap: 8px;
+  color: #e7fbff; font-family: var(--ui); font-weight: 800; text-align: center;
+  text-shadow: 0 0 24px #3addef71, 0 3px 10px #000 }
+#notices > div { max-width: 74vw; overflow-wrap: anywhere }
+#race-status { font-size: clamp(19px, 2.7vw, 34px); line-height: 1.22 }
+#race-status[data-phase="countdown"] { font: 800 clamp(44px, 7vw, 86px)/1 var(--mono) }
+#race-status[data-phase="sudden-death"] { font-size: clamp(27px, 5vw, 62px) }
+#race-status.speed-warning, #out { font-size: clamp(15px, 1.7vw, 21px) }
 #feed { position: absolute; top: calc(max(var(--edge), env(safe-area-inset-top)) + 50px); right: max(var(--edge), env(safe-area-inset-right)); display: grid; justify-items: end; gap: 4px; max-width: 42vw }
 .feed-entry { display: flex; align-items: center; gap: 6px; padding: 4px 8px; max-width: 100%; min-width: 0;
   background: #08131de8; border: 1px solid #355265; border-radius: 3px; font-size: clamp(11px, 1.25vw, 14px) }

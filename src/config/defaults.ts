@@ -1,5 +1,6 @@
 export const TICK_HZ = 240
 export const SNAPSHOT_HZ = TICK_HZ
+export const SUDDEN_DEATH_OUTSIDE_TIME = .5
 export const DEFAULT_ROOM = { arena: 'meridian', grouped: false, bots: 0, difficulty: 2 }
 export const DEFAULT_SOLO = { arena: 'meridian', bots: 3, difficulty: 2 }
 const DEFAULT_MINIMUM_KMH = 25
@@ -53,6 +54,8 @@ export const POWERTRAIN = {
   upshiftTime: .19, upshiftRpmResponse: 28, downshiftTime: .13, backfireTime: .115,
 }
 export type Rules = typeof DEFAULT_RULES
+export function suddenDeathStart(rules: Rules) { return rules.shrinkStart + rules.shrinkDuration }
+
 export const RULE_LIMITS = {
   lives: [1, 999, 1], rounds: [1, 999, 1], trailTime: [0.5, 600, 0.5], minimumSpeed: [1, 150, 1],
   shrinkStart: [0, 86400, 0.1], shrinkDuration: [0, 86400, 0.1], shrinkHold: [0, 86400, 0.1],

@@ -1,4 +1,4 @@
-import { PHYSICS as P, SKILL_BALL, TICK_HZ, readRules } from '../config/defaults.ts'
+import { PHYSICS as P, SKILL_BALL, SUDDEN_DEATH_OUTSIDE_TIME, TICK_HZ, readRules, suddenDeathStart } from '../config/defaults.ts'
 import { startPowertrain } from './powertrain.ts'
 import { arenaById, rampSurface } from './maps.ts'
 import type { Arena, PickupSpawn, Point, Spawn } from './maps.ts'
@@ -20,7 +20,7 @@ export function circle(arena: Arena, rules: StartData['rules'], seconds: number)
   // Treat decimal settings that land within rounding error of a tick as that tick.
   const boundary = seconds + 1e-9
   if (!rules.shrinking || boundary < rules.shrinkStart) return { ring: arena.ring, stage: 0, suddenDeath: false }
-  const firstEnd = rules.shrinkStart + rules.shrinkDuration
+  const firstEnd = suddenDeathStart(rules)
   if (boundary < firstEnd) {
     const progress = clamp((seconds - rules.shrinkStart) / rules.shrinkDuration, 0, 1)
     return { ring: mix(arena.ring, arena.target, progress), stage: 1, suddenDeath: false }
@@ -110,7 +110,7 @@ export class Match {
     this.arena = arenaById(data.arena)
     this.rules = readRules(data.rules)
     this.minimumSpeed = this.rules.minimumSpeed / 3.6
-    this.botDrivers = new BotDrivers(this.arena, this.minimumSpeed, this.rules.outsideTime,
+    this.botDrivers = new BotDrivers(this.arena, this.minimumSpeed,
       (path, tick, checkSpace) => this.botWallProbe(path, tick, checkSpace))
     this.skillSpawns = (this.arena.pickupSpawns ?? []).filter(spawn => spawn.pool === 'skills').map(spawn => ({ spawn, refreshAt: 0 }))
     this.riders = data.drivers.map((driver, i) => this.spawn({
@@ -324,6 +324,8 @@ export class Match {
     const { ring, suddenDeath } = freeDrive ? { ring: this.arena.ring, suddenDeath: false } : circle(this.arena, this.rules, seconds)
     const enteringSuddenDeath = suddenDeath && !this.suddenDeath
     this.suddenDeath = suddenDeath
+    const outsideTicks = (suddenDeath ? SUDDEN_DEATH_OUTSIDE_TIME : this.rules.outsideTime) * TICK_HZ
+    const zone = this.rules.shrinking && !freeDrive ? { ring, outsideTicks } : undefined
     while (this.trails[this.oldest]?.until <= this.tick) {
       const trail = this.trails[this.oldest++]
       this.index.remove(trail)
@@ -339,7 +341,7 @@ export class Match {
       if (!r.alive) {
         return r
       }
-      const input = r.bot ? this.botDrivers.input(r, old, this.tick, this.rules.shrinking && !freeDrive ? ring : undefined)
+      const input = r.bot ? this.botDrivers.input(r, old, this.tick, zone)
         : this.inputs.get(r.id) ?? NEUTRAL
       return drive(r, input, this.arena, 1 / TICK_HZ, this.minimumSpeed)
     })
@@ -357,6 +359,7 @@ export class Match {
       for (const rider of moved) {
         rider.lives = 0
         rider.respawnAt = 0
+        rider.out = 0
       }
     }
     for (let i = 0; i < this.riders.length; i++) {
@@ -376,7 +379,7 @@ export class Match {
       }
       const isOutside = this.rules.shrinking && (ring <= 0 || Math.hypot(r.x - this.arena.center.x, r.z - this.arena.center.z) > ring)
       r.out = isOutside ? r.out + 1 : 0
-      if (r.out >= this.rules.outsideTime * TICK_HZ) { this.eliminate(r, 'outside'); continue }
+      if (r.out >= outsideTicks) { this.eliminate(r, 'outside'); continue }
       if (!protectedNow && r.speed < this.minimumSpeed) this.eliminate(r, 'stall')
     }
     this.clearEliminatedTrails()

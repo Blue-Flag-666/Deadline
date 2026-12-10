@@ -26,7 +26,7 @@ import { CreateTorus } from '@babylonjs/core/Meshes/Builders/torusBuilder'
 import { CreateCylinder } from '@babylonjs/core/Meshes/Builders/cylinderBuilder'
 import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder'
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder'
-import { CAMERA, COLORS, NEON_LIGHT, PHYSICS as P, POWERTRAIN, SKILL_BALL, TICK_HZ } from '../config/defaults.ts'
+import { CAMERA, COLORS, NEON_LIGHT, PHYSICS as P, SKILL_BALL, TICK_HZ } from '../config/defaults.ts'
 import type { Arena, Point, Ramp } from '../shared/maps.ts'
 import type { Elimination, Rider, Skill, SkillBall, Trail } from '../shared/protocol.ts'
 import { clamp } from '../shared/physics.ts'
@@ -42,7 +42,7 @@ type Grips = { left: Vector3; right: Vector3 }
 type Bike = { root: TransformNode; body: TransformNode; wheels: TransformNode[]; yaw: number; grounded: boolean; suspension: number;
   cockpit: Vector3; steering?: TransformNode;
   shadowCasters: Mesh[]; runningLights?: StandardMaterial; lightColor: Color3; brakeLight?: StandardMaterial; brakeGlow: number;
-  flames?: Mesh[]; driver?: BikeDriver }
+  driver?: BikeDriver }
 type BikeDriver = { root: TransformNode; detail: TransformNode; low?: TransformNode; distant: boolean; head: TransformNode[]; eye?: Vector3;
   arms: { pivot: TransformNode; grip: Vector3; direction: Vector3; hand?: TransformNode; wristYaw: number }[] }
 type FxParticles = { mesh: Mesh; transforms: Float32Array; velocities: Vector3[] }
@@ -70,6 +70,7 @@ export class View {
   private arena?: Arena
   private level: (Mesh | TransformNode)[] = []
   private bikes = new Map<string, Bike>()
+  private readonly trailBodyMatrix = (id: string) => this.bikes.get(id)!.body.computeWorldMatrix(true)
   private tails: TrailMeshes
   private materials = new Map<string, StandardMaterial>()
   private glow?: GlowLayer
@@ -907,26 +908,6 @@ export class View {
       this.engine.endFrame()
     }
   }
-  private exhaust(bike: Bike, backfire: number) {
-    if (!bike.flames && backfire > 0) {
-      bike.flames = [-1, 1].map(side => {
-        const flame = CreateSphere('exhaust flash', { diameter: 1, segments: 8 }, this.scene)
-        flame.parent = bike.body
-        flame.material = this.mat('hot exhaust', '#ff973d', 1.8)
-        flame.rotation.y = -side * .16
-        return flame
-      })
-    }
-    const heat = clamp(backfire / POWERTRAIN.backfireTime, 0, 1)
-    for (const flame of bike.flames ?? []) {
-      flame.setEnabled(heat > 0)
-      if (heat > 0) {
-        const side = flame.rotation.y < 0 ? 1 : -1
-        flame.position.set(side * (.099 + .023 * heat), -.073 - .013 * heat, -.576 - .15 * heat)
-        flame.scaling.set(.057 * heat, .048 * heat, .31 * heat)
-      }
-    }
-  }
   race(riders: Rider[], follow: string | undefined, first: boolean, rear: boolean, ring: number, dt: number,
     protectionTick: number, minimumSpeed: number, lookYaw: number, lookPitch: number, localId?: string, localSteer = 0) {
     const target = riders.find(r => r.id === follow)
@@ -937,7 +918,6 @@ export class View {
       bike.driver?.root.setEnabled(r.alive)
       bike.root.setEnabled(r.alive)
       if (!r.alive) continue
-      this.exhaust(bike, r.powertrain?.backfire ?? 0)
       const lightPulse = protectionLeft > 0 ? .69 + .31 * Math.cos(protectionLeft * 5 * Math.PI / TICK_HZ) : 1
       if (bike.runningLights) bike.lightColor.scaleToRef(lightPulse, bike.runningLights.emissiveColor)
       if (bike.brakeLight) {
@@ -981,8 +961,7 @@ export class View {
     }
     if (target) this.track(target, first, rear, dt, lookYaw, lookPitch)
     const trailStart = performance.now()
-    this.tails.drawTips(riders, protectionTick, minimumSpeed)
-    const trailUploadBytes = this.tails.flush()
+    const trailUploadBytes = this.tails.drawTips(riders, protectionTick, minimumSpeed, this.trailBodyMatrix) + this.tails.flush()
     const trailUploadMs = performance.now() - trailStart
     this.animateFx(dt)
     const sceneStart = performance.now()
@@ -1071,7 +1050,7 @@ export class View {
       this.showcaseSample = sample
       this.trailUpdate(segments, Math.max(0, id - SHOWCASE_TRAIL * riders.length), false)
     }
-    this.tails.drawTips(riders, 0, 0)
+    this.tails.drawTips(riders, 0, 0, this.trailBodyMatrix)
     this.tails.flush()
 
     if (jump) {
