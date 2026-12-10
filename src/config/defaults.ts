@@ -12,7 +12,8 @@ export const PHYSICS = {
   wallReboundBoost: .49, maxWallReboundBoost: 14.5,
   spawnSpeed: 16, radius: 0.58, halfHeight: 0.53, wallHeight: .88,
   wallThickness: 0.135, trailSpacing: 1.25, trailSpeed: DEFAULT_MINIMUM_KMH / 3.6, ownClearance: 3.1,
-  trailAnchor: { y: -0.50, z: -1.05 },
+  // Sit just behind the rear tire and its illuminated tread at z = -1.303.
+  trailAnchor: { y: -0.50, z: -1.31 },
   turnRate: 2.25, cellSize: 8, countdown: 3, launchProtection: 1, roundBreak: 4, reconnectMs: 30_000,
 }
 export const CAMERA = {

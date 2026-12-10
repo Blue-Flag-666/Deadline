@@ -1,8 +1,10 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { deflateSync } from 'node:zlib'
+import { PHYSICS } from '../src/config/defaults.ts'
 import { ARENAS } from '../src/shared/maps.ts'
 
 const directory = new URL('../public/art/', import.meta.url)
+const trailOrigin = [0, PHYSICS.trailAnchor.y, PHYSICS.trailAnchor.z]
 await mkdir(new URL('examples/', directory), { recursive: true })
 await mkdir(new URL('models/', directory), { recursive: true })
 
@@ -182,7 +184,7 @@ bike.shape('body glow', [0, 0, 0], [
     [.41, .025, .036, 0], [.64, 0, 0, .06]], 8), [side * .333, .1, -.17])),
 ], 'accent')
 bike.node('camera_first', [0, .8, .34])
-bike.node('trail_origin', [0, -.5, -1.05])
+bike.node('trail_origin', trailOrigin)
 for (const [name, z] of [['front_wheel', .86], ['rear_wheel', -.87]]) {
   bike.shape(name, [0, -.083, z], loft([[-.17, 0, 0, 0], [-.164, .36, .36, 0], [-.11, .43, .43, 0],
     [.11, .43, .43, 0], [.164, .36, .36, 0], [.17, 0, 0, 0]], 32, 'x'), 'dark')
@@ -397,7 +399,7 @@ vector.indexedShape('brake lens', [0, 0, 0], sides.map(side =>
 vector.indexedShape('dashboard glass', [0, 0, 0], [contour(dash, .531, .677, Math.PI, 1.14, .003, 12)], 'visor')
 
 vector.node('camera_first', [0, .8, .34])
-vector.node('trail_origin', [0, -.5, -1.05])
+vector.node('trail_origin', trailOrigin)
 for (const [index, name] of ['grip_left', 'grip_right'].entries()) {
   const midpoint = gripStarts[index].map((coord, axis) => (coord + gripEnds[index][axis]) / 2)
   midpoint[1] += .042
