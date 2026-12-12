@@ -1,3 +1,4 @@
+import { suitField, suitMesh } from './racing-suit.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { deflateSync } from 'node:zlib'
 import { PHYSICS } from '../src/config/defaults.ts'
@@ -20,6 +21,7 @@ function carbonTexture() {
   const size = 64
   const pixels = Buffer.alloc((size + 1) * size)
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+
     const strand = (Math.floor(x / 8) + Math.floor(y / 8)) % 4
     const across = (strand < 2 ? x : y) % 8
     const fibre = 19 * Math.sin(Math.PI * (across + .5) / 8)
@@ -81,7 +83,7 @@ function asset() {
     index = json.materials.push({ name, pbrMetallicRoughness: { baseColorFactor: [...color, 1],
       ...(name === 'carbon' ? { baseColorTexture: embedTexture(carbonTexture()) } : {}),
       metallicFactor: { dark: 0, rubber: 0, suit: 0, weave: 0, visor: .37, black: .13, gunmetal: .54 }[name] ?? .25,
-      roughnessFactor: { rubber: .86, suit: .72, weave: .83, visor: .18, carbon: .36, black: .61, gunmetal: .33, lens: .25 }[name] ?? .47 },
+      roughnessFactor: { rubber: .86, suit: .56, weave: .83, visor: .16, carbon: .29, black: .61, gunmetal: .33, lens: .25 }[name] ?? .47 },
       doubleSided: true, emissiveFactor: ['accent', 'violet', 'gold', 'lens'].includes(name) ? color : [0, 0, 0] }) - 1
     return index
   }
@@ -346,42 +348,34 @@ const frontZ = .99, rearZ = -.87
 const hull = sampleProfiles([
   [-.859, 0, .325, .325], [-.815, .093, .288, .36], [-.697, .157, .222, .391],
   [-.53, .163, .183, .365], [-.35, .158, .096, .353], [-.151, .178, .05, .387],
-  [.064, .214, .035, .45], [.256, .237, .046, .495], [.401, .232, .093, .504],
-  [.548, .204, .163, .49], [.668, .163, .246, .463], [.772, .107, .303, .42],
+  [.064, .214, .035, .45], [.256, .237, .046, .495], [.401, .222, .093, .471],
+  [.548, .187, .163, .438], [.668, .151, .246, .415], [.772, .107, .303, .397],
   [.82, .061, .34, .402], [.835, 0, .371, .371],
 ], 6)
 const keel = sampleProfiles([
-  [-.514, 0, .153, .153], [-.473, .075, .045, .21], [-.381, .122, -.097, .214],
-  [-.24, .139, -.193, .19], [-.05, .155, -.258, .163], [.164, .173, -.29, .191],
-  [.328, .177, -.281, .221], [.432, .159, -.231, .252], [.507, .125, -.111, .278],
-  [.57, .104, .058, .304], [.629, .077, .179, .325], [.69, 0, .318, .318],
+  [-.496, 0, .181, .181], [-.446, .063, .107, .24], [-.354, .093, .039, .236],
+  [-.229, .105, -.013, .213], [-.044, .119, -.055, .186], [.155, .131, -.068, .183],
+  [.306, .127, -.058, .208], [.425, .112, -.009, .232], [.507, .093, .071, .269],
+  [.592, .069, .174, .298], [.671, 0, .31, .31],
 ], 6)
-
 const saddle = sampleProfiles([[-.724, 0, .342, .342], [-.667, .097, .343, .402], [-.543, .151, .330, .418],
   [-.39, .158, .339, .411], [-.24, .131, .347, .413], [-.14, .090, .368, .416], [-.09, 0, .409, .409]], 5)
 
-const gripStarts = sides.map(side => [side * .222, .523, .701])
-const gripEnds = sides.map(side => [side * .402, .531, .649])
+const gripStarts = sides.map(side => [side * .222, .527, .701])
+const gripEnds = sides.map(side => [side * .402, .527, .649])
 const steeringCenter = [0, .453, .671]
 const steering = vector.node('steering_pivot', steeringCenter)
 const underSteering = point => point.map((value, axis) => value - steeringCenter[axis])
-const dash = sampleProfiles([[.472, 0, .521, .521], [.527, .090, .506, .552], [.584, .112, .478, .565],
-  [.647, .109, .472, .574], [.710, .078, .434, .551], [.750, 0, .470, .470]], 4)
 
 vector.indexedShape('woven carbon fairing', [0, 0, 0], [bodySurface(hull, 48), bodySurface(keel, 40)], 'carbon')
 vector.indexedShape('seat and recessed channels', [0, 0, 0], [
   bodySurface(saddle, 32),
-  ...sides.flatMap(side => [
-    contour(keel, -.39, .58, z => side * (1.36 + .39 * Math.sin(5 * z)), .43, .004, 8),
-    contour(hull, -.48, .736, z => side * (1.62 + .38 * Math.sin(5 * z)), .33, .004, 8),
-  ]),
+  ...sides.map(side => contour(hull, -.48, .736, z => side * (1.62 + .38 * Math.sin(5 * z)), .33, .004, 8)),
 ], 'black')
 vector.indexedShape('cockpit and foot pegs', [0, 0, 0], [
-  bodySurface(dash, 32),
   ...sides.flatMap(side => [
-    tube([side * .084, .024, -.335], [side * .222, -.067, -.306], .023),
+    tube([side * .066, .106, -.335], [side * .222, -.067, -.306], .023),
     tube([side * .185, -.067, -.306], [side * .277, -.067, -.306], .014),
-    contour(keel, -.34, .477, z => side * (1.13 + .39 * Math.sin(5 * z)), .061, .006),
     contour(saddle, -.65, -.17, side * 2.16, .057, .003),
   ]),
 ], 'gunmetal')
@@ -389,37 +383,39 @@ vector.indexedShape('clip-on grips', underSteering([0, 0, 0]), gripStarts.map((s
   tube(start, gripEnds[i], .023)), 'black', steering)
 const gripPoint = (i, t) => gripStarts[i].map((v, axis) => v + (gripEnds[i][axis] - v) * t)
 vector.indexedShape('clip-on supports and levers', underSteering([0, 0, 0]), sides.flatMap((side, i) => [
-  tube([side * .056, .451, .66], gripPoint(i, .125), .022),
+  tube([side * .056, .36, .66], gripPoint(i, .125), .019, 24),
+  tube([side * .062, .367, .66], [side * .105, .402, .67], .026, 24),
+  tube([side * .19, .482, .689], [side * .222, .509, .697], .022, 24),
   tube(gripPoint(i, .065), [side * .244, .505, .761], .011),
-  tube([side * .236, .506, .761], [side * .367, .513, .73], .008),
-  tube([side * .361, .513, .732], [side * .4, .517, .704], .008),
-  ...[.03, .164, .87, .935].map(t => tube(gripPoint(i, t), gripPoint(i, t + .05), .027, 20)),
+  limb([
+    [0, [side * .232, .505, .765], 0, 0], [.12, [side * .245, .505, .761], .012, .012],
+    [.43, [side * .302, .51, .744], .008, .008], [.76, [side * .368, .515, .73], .007, .007],
+    [.91, [side * .389, .516, .724], .008, .008], [.97, [side * .4, .516, .716], .01, .01],
+    [1, [side * .408, .516, .71], 0, 0],
+  ], 14, 3),
+  ...[.03, .164, .87].map(t => tube(gripPoint(i, t), gripPoint(i, t + .05), .027, 20)),
   ...[.22, .26, .74, .78, .82].map(t => tube(gripPoint(i, t), gripPoint(i, t + .018), .024, 16)),
 ]), 'gunmetal', steering)
 vector.indexedShape('switch housings', underSteering([0, 0, 0]), sides.flatMap((side, i) => [
   tube(gripPoint(i, -.08), gripPoint(i, .198), .038, 24),
   tube(gripPoint(i, .894), gripPoint(i, 1.03), .026, 24),
-  tube([side * .125, .478, .684], [side * .17, .496, .691], .029),
+  tube([side * .136, .432, .678], [side * .176, .468, .687], .026, 24),
 ]), 'black', steering)
 vector.indexedShape('switch accent', underSteering([0, 0, 0]), sides.flatMap((side, i) => [
-  tube(gripPoint(i, .13), gripPoint(i, .153), .0385, 24),
-  tube(gripPoint(i, .942), gripPoint(i, .969), .027, 24),
-  tube([side * .148, .513, .679], [side * .158, .516, .681], .003, 10),
-  tube([side * .22, .552, .681], [side * .232, .553, .678], .005, 12),
+  tube(gripPoint(i, .13), gripPoint(i, .153), .039, 32),
+  tube(gripPoint(i, .948), gripPoint(i, .967), .0275, 32),
+  tube([side * .141, .472, .678], [side * .15, .481, .68], .003, 10),
+  tube([side * .216, .552, .675], [side * .231, .553, .671], .003, 12),
 ]), 'accent', steering)
 vector.indexedShape('swept accent', [0, 0, 0], sides.flatMap(side => [
-  contour(hull, -.839, .82, z => side * (1.83 + .38 * Math.sin(5 * z)), .155, .008, 6),
-  contour(hull, -.11, .782, z => side * (2.41 + .23 * Math.sin(5 * z - .5)), .062, .006),
-  contour(keel, -.463, .56, z => side * (1.02 + .4 * Math.sin(5 * z - 1.54)), .033, .008),
-  contour(keel, -.468, .6, z => side * (.78 + .4 * Math.sin(5 * z - 1.54)), .087, .008),
-  contour(keel, -.14, .613, z => side * (1.57 + .39 * Math.sin(5 * z)), .051, .008),
-  contour(dash, .53, .747, side * 2.48, .19, .003, 6),
+  contour(hull, -.839, .788, z => side * (1.83 + .38 * Math.sin(5 * z)), .155, .008, 6),
+  contour(hull, -.11, .709, z => side * (2.41 + .23 * Math.sin(5 * z - .5)), .062, .006),
+  contour(keel, -.235, .6, z => side * (1.12 + .18 * Math.sin(5 * z)), .092, .006, 6),
 ]), 'accent')
 vector.indexedShape('paired headlamp lenses', [0, 0, 0], sides.map(side =>
-  contour(hull, .74, .85, side * 1.65, .34, .007, 6)), 'lens')
+  contour(hull, .74, .826, side * 1.52, .23, .007, 6)), 'lens')
 vector.indexedShape('brake lens', [0, 0, 0], sides.map(side =>
   contour(hull, -.829, -.729, side * 1.11, .70, .010, 8)), 'lens')
-vector.indexedShape('dashboard glass', [0, 0, 0], [contour(dash, .531, .677, Math.PI, 1.14, .003, 12)], 'visor')
 
 vector.node('camera_first', [0, .8, .34])
 vector.node('trail_origin', trailOrigin)
@@ -427,6 +423,7 @@ for (const [index, name] of ['grip_left', 'grip_right'].entries()) {
   const midpoint = gripStarts[index].map((coord, axis) => (coord + gripEnds[index][axis]) / 2)
   midpoint[1] += .030
   vector.node(name, underSteering(midpoint), undefined, steering)
+  vector.node(name + '_end', underSteering(gripEnds[index]), undefined, steering)
 }
 for (const [name, z, width] of [['front_wheel', frontZ, .174], ['rear_wheel', rearZ, .208]]) {
   const at = [0, -.083, z]
@@ -435,10 +432,17 @@ for (const [name, z, width] of [['front_wheel', frontZ, .174], ['rear_wheel', re
   const lip = [[width, .336], [width + .012, .325], [width + .014, .299], [width + .008, .279],
     [width - .010, .273], [width - .023, .273], [width - .034, .261]]
   const mirroredLip = lip.toReversed().map(([x, radius]) => [-x, radius])
-  vector.indexedShape(name + ' rim', at, [turnedSurface([[-width, .336], ...lip, ...mirroredLip], 56, 1)], 'gunmetal')
+  vector.indexedShape(name + ' rim', at, [
+    turnedSurface([[-width, .336], ...lip, ...mirroredLip], 80, 1),
+    ...sides.flatMap(side => [.035, .063].map(inset =>
+      placed(turnedSurface([[-.007, .271], [-.003, .258], [.003, .258], [.007, .271]], 80, 1),
+        [side * (width - inset), 0, 0]))),
+  ], 'gunmetal')
   vector.indexedShape(name + ' glow', at, sides.flatMap(side => [
-    placed(turnedSurface([[-.004, .269], [0, .270], [.004, .279], [.004, .319], [0, .327], [-.004, .328]], 56, 1),
+    placed(turnedSurface([[-.004, .275], [0, .276], [.004, .28], [.004, .303], [0, .307], [-.004, .308]], 80, 1),
       [side * (width + .017), 0, 0]),
+    placed(turnedSurface([[-.002, .318], [.002, .319], [.002, .325], [-.002, .326]], 80, 1),
+      [side * (width + .014), 0, 0]),
     turnedSurface([[-.082, .428], [-.075, .431], [-.047, .433], [-.040, .431]].map(([x, radius]) => [x * side, radius])
       .sort(([a], [b]) => a - b), 64, 1),
   ]), 'accent')
@@ -451,12 +455,7 @@ const distantRider = rider.node('driver_low', [0, 0, 0])
 const headOffset = [0, .79, .392]
 const head = rider.node('driver_head', headOffset, undefined, detailedRider)
 rider.node('driver_eye', [0, .072, -.137], undefined, head)
-const torso = sampleProfiles([
-  [-.522, 0, .493, .493], [-.519, .031, .468, .518], [-.508, .069, .443, .546], [-.483, .11, .413, .578],
-  [-.432, .145, .396, .608], [-.351, .16, .392, .62], [-.24, .148, .404, .612],
-  [-.128, .133, .436, .626], [.012, .162, .472, .695], [.134, .197, .495, .749],
-  [.215, .203, .5, .755], [.268, .174, .532, .734], [.329, .106, .567, .702], [.369, 0, .633, .633],
-], 5)
+
 // Horizontal sections let the chin project forward independently of the crown.
 const helmet = sampleProfiles([
   [-.166, 0, .119, .119], [-.162, .046, .078, .151], [-.144, .085, .003, .169],
@@ -477,13 +476,14 @@ function helmetSurface(rows, columns, arc, lift = 0) {
   }
   return surface
 }
-const neck = sections => tube([0, .642, .22], [0, .743, .332], .078, sections)
+
 const elbow = side => [side * .268, .483, .331]
 const leg = side => [
-  [0, [side * .072, .499, -.412], 0, 0], [.085, [side * .11, .471, -.341], .081, .094],
-  [.22, [side * .164, .395, -.180], .087, .094], [.36, [side * .214, .317, -.011], .075, .08],
-  [.49, [side * .25, .270, .145], .063, .065], [.56, [side * .255, .227, .167], .062, .058],
-  [.66, [side * .258, .186, .068], .062, .063], [.81, [side * .232, .103, -.127], .056, .055],
+  [0, [side * .072, .499, -.412], 0, 0], [.085, [side * .099, .464, -.34], .084, .095],
+  [.22, [side * .164, .395, -.180], .092, .099], [.36, [side * .214, .317, -.011], .075, .08],
+  [.43, [side * .241, .298, .077], .068, .068], [.49, [side * .253, .281, .131], .062, .059],
+  [.54, [side * .259, .235, .152], .062, .056], [.59, [side * .258, .191, .133], .06, .055],
+  [.66, [side * .251, .156, .065], .053, .05], [.75, [side * .24, .124, -.04], .06, .059], [.84, [side * .226, .075, -.166], .049, .048],
   [.94, [side * .217, .010, -.283], .044, .046],
   [1, [side * .218, -.042, -.338], 0, 0],
 ]
@@ -493,25 +493,12 @@ const upperArm = side => [
   [.78, [side * .257, .511, .289], .049, .054], [.92, elbow(side), .048, .049],
   [1, [side * .273, .478, .37], 0, 0],
 ]
-rider.indexedShape('tailored racing suit', [0, 0, 0], [bodySurface(torso, 36),
-  neck(16), ...sides.flatMap(side => [
-    limb(leg(side), 20, 4), limb(upperArm(side), 18, 3),
-  ]),
-], 'suit', detailedRider)
+const suit = suitField(leg(1), upperArm(1))
+rider.indexedShape('tailored racing suit', [0, 0, 0], [suitMesh(suit, .012)], 'suit', detailedRider)
 const boots = side => [[0, [side * .214, -.016, -.375], 0, 0], [.20, [side * .218, -.018, -.34], .052, .071],
   [.48, [side * .226, -.039, -.268], .055, .053], [.80, [side * .241, -.064, -.156], .052, .039],
   [.94, [side * .241, -.072, -.119], .037, .029], [1, [side * .241, -.072, -.108], 0, 0]]
-rider.indexedShape('riding boots and knee protectors', [0, 0, 0], sides.flatMap(side => [
-  limb(boots(side), 18),
-  limb([[0, [side * .29, .181, .069], 0, 0], [.28, [side * .307, .216, .122], .028, .043],
-    [.63, [side * .308, .245, .167], .031, .044], [1, [side * .28, .269, .207], 0, 0]], 16, 3),
-]), 'black', detailedRider)
-rider.indexedShape('suit stretch panels and shoulder panels', [0, 0, 0], sides.flatMap(side => [
-  contour(torso, -.41, .235, z => side * (1.29 + .15 * Math.sin(z * 7)), .78, .004, 8),
-  contour(torso, -.473, -.244, side * 2.04, .75, .003, 10),
-  contour(torso, -.06, .290, side * 2.08, .65, .004, 8),
-  limb(upperArm(side), 6, 3, { angle: side * 1.52, width: .96, lift: .003 }),
-]), 'weave', detailedRider)
+rider.indexedShape('riding boots', [0, 0, 0], sides.map(side => limb(boots(side), 20)), 'black', detailedRider)
 rider.indexedShape('full face helmet', [0, 0, 0], [helmetSurface(helmet, 48)], 'dark', head)
 const visorRows = helmet.filter(([y]) => y >= -.062 && y <= .071)
 const visorArc = y => 1.64 - 56 * (y - .008) ** 2
@@ -523,20 +510,48 @@ rider.indexedShape('chin vents and visor hinge trim', [0, 0, 0], [
   ...sides.map(side => placed(turnedSurface([[-.01, 0], [-.008, .024], [0, .029], [.008, .024], [.01, 0]], 24),
     [side * .143, .01, -.022])),
 ], 'black', head)
-const suitPiping = (profiles, detail) => [
-  ...sides.flatMap(side => [
-    contour(profiles, -.466, .283, z => side * (2.42 + .25 * Math.sin(z * 8)), .105, .008, detail ? 6 : 2),
-    contour(profiles, -.38, .254, z => side * (1.37 + .42 * Math.cos((z + .18) * 6)), .118, .008, detail ? 6 : 2),
-    limb(leg(side), detail ? 6 : 2, 4, { angle: side * 1.57, width: .21 }),
-  ]),
+// Trace a ribbon across the outside of the continuous suit. Cast inwards
+// from the visible side so a stripe cannot disappear into a blended joint.
+function suitStripe(rows, side, top = false) {
+  return skin(rows, 4, ([, a, b, width, tilt], phase) => {
+    const offset = (phase - .5) * width
+    const z = b + offset * Math.sin(tilt)
+    const across = a + offset * Math.cos(tilt)
+    let low = top ? .86 : .38
+    const distance = d => top ? suit(across, d, z) : suit(d, across, z)
+    while (low > 0 && distance(low) > 0) low -= .008
+    if (low <= 0) throw new Error('Stripe missed the suit')
+    let high = low + .008
+    for (let i = 0; i < 10; i++) {
+      const mid = (low + high) / 2
+      if (distance(mid) < 0) low = mid
+      else high = mid
+    }
+    return top ? [side * across, high + .002, z] : [side * (high + .002), across, z]
+  }, { closed: false })
+}
+const spineLight = [
+  [0, .058, -.36, .001, 0], [1, .075, -.28, .013, 0], [2, .079, -.16, .014, 0],
+  [3, .077, .008, .014, 0], [4, .107, .128, .014, 0], [5, .126, .19, .011, 0], [6, .127, .226, .001, 0],
 ]
+const legLight = [
+  [0, .508, -.374, .001, 0], [1, .489, -.333, .015, 0], [2, .411, -.182, .016, .32],
+  [3, .342, -.02, .014, .3], [4, .302, .08, .012, .4], [5, .28, .135, .011, .76],
+  [6, .235, .161, .011, 1.57], [7, .191, .135, .011, 2.4], [8, .16, .061, .012, 2.8],
+  [9, .12, -.052, .012, 2.8], [10, .058, -.202, .01, 2.7], [11, .018, -.273, .001, 2.7],
+]
+const armLight = [
+  [0, .713, .133, .001, 0], [1, .688, .171, .011, .68], [2, .643, .195, .012, 1],
+  [3, .579, .233, .011, 1.02], [4, .524, .276, .01, .85], [5, .501, .302, .001, .65],
+]
+const suitPiping = detail => sides.flatMap(side => [
+  suitStripe(sampleProfiles(spineLight, detail ? 7 : 2), side, true),
+  suitStripe(sampleProfiles(legLight, detail ? 7 : 2), side),
+  suitStripe(sampleProfiles(armLight, detail ? 7 : 2), side),
+])
 rider.indexedShape('suit accent', [0, 0, 0], [
-  ...suitPiping(torso, true),
-  ...sides.flatMap(side => [
-    limb(upperArm(side), 6, 3, { angle: side * 1.50, width: .20 }),
-    limb(boots(side), 6, 3, { angle: side * 1.24, width: .23 }),
-    limb(leg(side), 4, 3, { angle: side * 1.11, width: .074 }),
-  ]),
+  ...suitPiping(true),
+  ...sides.map(side => limb(boots(side), 6, 3, { angle: side * 1.24, width: .15 })),
 ], 'accent', detailedRider)
 function visorSeal(edge, adjacent) {
   const inset = edge.map((value, i) => value + (adjacent[i] - value) * .42)
@@ -557,65 +572,54 @@ for (const [name, side] of [['left', -1], ['right', 1]]) {
     [1.035, .034, -.036, .031], [1.06, 0, -.004, -.004],
   ], 3)
   rider.indexedShape('race sleeve ' + name, [0, 0, 0], [bodySurface(sleeve, 22)], 'suit', mount)
-  rider.indexedShape('elbow and cuff fabric ' + name, [0, 0, 0], [
-    contour(sleeve, .10, .53, Math.PI + side * 1.13, .76, .004),
-    contour(sleeve, .84, .98, side * .88, .87, .004),
-  ], 'weave', mount)
   rider.indexedShape('sleeve accent ' + name, [0, 0, 0], [
-    contour(sleeve, .08, .83, Math.PI + side * .46, .29, .006, 6),
-    contour(sleeve, .80, .90, Math.PI, 1.85, .004, 10),
-    contour(sleeve, .92, 1.027, Math.PI, 1.85, .004, 10),
+    contour(sleeve, .06, .94, z => side * (1.57 + .95 * z), .176, .003, 6),
   ], 'accent', mount)
-
   const hand = rider.node('rider_hand_' + name, [side * .312, .557, .675], undefined, detailedRider)
+  // Local X follows the grip shaft. Wrap the fingers around its 23 mm radius.
   const palm = sampleProfiles([
-    [-.086, 0, -.007, -.007], [-.070, .035, -.027, .031], [-.048, .042, -.031, .035],
-    [-.013, .050, -.029, .038], [.023, .049, -.030, .036], [.040, .042, -.039, .028], [.052, 0, -.025, -.025],
-  ], 3)
-  const fingers = Array.from({ length: 4 }, (_, index) => {
-    const x = side * (index - 1.5) * .022
-    const reach = [.035, .039, .037, .031][index]
-    return limb([
-      [0, [x, .012, .002], 0, 0], [.18, [x, .015, .019], .0115, .013],
-      [.36, [x, .001, reach], .0114, .012], [.58, [x, -.029, reach], .0108, .011],
-      [.78, [x, -.053, reach * .66], .0105, .01], [.93, [x, -.061, .003], .009, .009],
-      [1, [x, -.06, -.009], 0, 0],
-    ], 12, 3)
-  })
-  const thumb = limb([[0, [-side * .031, -.004, -.035], 0, 0], [.28, [-side * .046, -.010, -.018], .017, .014],
-    [.65, [-side * .052, -.027, .001], .014, .011], [1, [-side * .043, -.046, .017], 0, 0]], 12, 3)
-  rider.indexedShape('racing glove ' + name, [0, 0, 0], [bodySurface(palm, 32), thumb, ...fingers], 'black', hand)
-  rider.indexedShape('glove knuckle panels ' + name, [0, 0, 0], [
-    contour(palm, -.073, .007, Math.PI, 1.92, .003, 16),
-    ...Array.from({ length: 4 }, (_, i) => {
-      const x = side * (i - 1.5) * .022
-      return tube([x, .033 - Math.abs(x) * .17, -.012], [x, .031 - Math.abs(x) * .17, .027], .01, 12)
-    }),
-  ], 'weave', hand)
-  rider.indexedShape('articulated backhand ' + name, [0, 0, 0], [
-    ...[-.055, -.043, -.031].map(z => {
-      const strip = sampleProfiles(palm.filter(row => Math.abs(row[0] - z) < .013), 3)
-      return contour(strip, z - .005, z + .005, Math.PI, 1.56, .005, 12)
-    }),
-    contour(palm, -.063, -.009, Math.PI, .076, .006),
-  ], 'dark', hand)
+    [-.104, 0, -.008, -.008], [-.094, .032, -.033, .018], [-.082, .039, -.038, .026],
+    [-.067, .038, -.035, .024], [-.05, .042, -.031, .025], [-.036, .047, -.019, .027],
+    [-.022, .048, -.008, .028], [-.009, .046, -.005, .026], [.002, .035, .001, .02], [.009, 0, .013, .013],
+  ], 4)
+  const fingers = [], guards = []
+  for (let i = 0; i < 4; i++) {
+    const x = side * (i - 1.5) * .023
+    const knuckle = [.015, .018, .016, .01][i]
+    const finger = [
+      [0, [x, .01, -.041], 0, 0], [.16, [x, knuckle, -.023], .012, .013],
+      [.32, [x, knuckle - .002, .002], .012, .013], [.47, [x, .001, .024], .0116, .012],
+      [.61, [x, -.023, .035], .011, .0115], [.74, [x, -.045, .031], .011, .011],
+      [.9, [x, -.063, .009], .01, .01], [1, [x, -.062, -.012], 0, 0],
+    ]
+    fingers.push(limb(finger, 14, 3))
+    guards.push(tube([x, knuckle + .009, -.022], [x, knuckle + .008, .008], .009, 16))
+  }
+  const thumb = limb([
+    [0, [-side * .017, -.004, -.075], 0, 0], [.25, [-side * .033, -.012, -.055], .02, .019],
+    [.48, [-side * .046, -.027, -.035], .016, .016], [.72, [-side * .047, -.052, -.022], .014, .013],
+    [.91, [-side * .033, -.063, -.006], .012, .012], [1, [-side * .022, -.063, .003], 0, 0],
+  ], 16, 3)
+  rider.indexedShape('racing glove ' + name, [0, 0, 0], [bodySurface(palm, 36), thumb, ...fingers], 'black', hand)
+  rider.indexedShape('knuckle armor and wrist strap ' + name, [0, 0, 0], [
+    ...guards,
+    ...[-.056, -.048, -.04].map(z => contour(palm, z - .004, z + .004, Math.PI, 1.42, .002, 12)),
+  ], 'suit', hand)
+  const cuff = sampleProfiles([[-.105, .034, -.037, .027], [-.101, .041, -.044, .032],
+    [-.093, .043, -.045, .034], [-.078, .042, -.043, .032], [-.073, .037, -.036, .028]], 3)
+  rider.indexedShape('gauntlet cuff ' + name, [0, 0, 0], [bodySurface(cuff, 32)], 'dark', hand)
   rider.indexedShape('glove accent ' + name, [0, 0, 0], [
-    contour(palm, -.066, .024, Math.PI - side * .92, .157, .004),
-    contour(palm, -.066, .024, Math.PI + side * .92, .157, .004),
-    ...[-1.5, -.5, .5, 1.5].map(i => tube([i * .022, .042 - Math.abs(i) * .0035, .005],
-      [i * .022, .041 - Math.abs(i) * .0035, .016], .0018, 8)),
+    contour(palm, -.065, -.012, side * 2.47, .108, .003, 6),
   ], 'accent', hand)
 }
 const coarse = rows => rows.filter((_, i) => i % 3 === 0 || i === rows.length - 1)
 rider.indexedShape('distant riding silhouette', [0, 0, 0], [
-  bodySurface(coarse(torso), 12), placed(helmetSurface(coarse(helmet), 16), headOffset),
-  neck(8),
+  suitMesh(suit, .026), placed(helmetSurface(coarse(helmet), 16), headOffset),
   ...sides.flatMap(side => [
-    limb(leg(side), 10, 2), limb(upperArm(side), 8, 1), limb(boots(side), 8, 1),
-    tube(elbow(side), [side * .312, .557, .675], .047, 8),
+    limb(boots(side), 8, 1), tube(elbow(side), [side * .312, .557, .675], .047, 8),
   ]),
 ], 'suit', distantRider)
-rider.indexedShape('distant rider accent', [0, 0, 0], suitPiping(coarse(torso), false), 'accent', distantRider)
+rider.indexedShape('distant rider accent', [0, 0, 0], suitPiping(false), 'accent', distantRider)
 await rider.save('models/rider.glb')
 
 const arena = ARENAS[0]

@@ -38,7 +38,7 @@ export type Graphics = { scale: number; bloom: boolean; shadows: boolean; partic
   fps: number; shake: boolean; backend: 'auto' | 'webgl' | 'webgpu' }
 export type RenderTiming = { drawCalls: number; trailUploadMs: number; trailUploadBytes: number; sceneSubmitMs: number;
   gpuFrameMs?: number; gpuPassMs?: number }
-type Grips = { left: Vector3; right: Vector3 }
+type Grips = { left: Vector3; right: Vector3; leftYaw?: number; rightYaw?: number }
 type Bike = { root: TransformNode; body: TransformNode; wheels: TransformNode[]; yaw: number; grounded: boolean; suspension: number;
   cockpit: Vector3; steering?: TransformNode;
   shadowCasters: Mesh[]; runningLights?: StandardMaterial; lightColor: Color3; brakeLight?: StandardMaterial; brakeGlow: number;
@@ -658,6 +658,13 @@ export class View {
       const right = descendants.find(node => node.name === 'grip_right')
       if (left instanceof TransformNode && right instanceof TransformNode) {
         grips = { left: inBody(left), right: inBody(right) }
+        for (const side of ['left', 'right'] as const) {
+          const end = descendants.find(node => node.name === 'grip_' + side + '_end')
+          if (!(end instanceof TransformNode)) continue
+          const axis = inBody(end).subtractInPlace(grips[side])
+          if (axis.x < 0) axis.scaleInPlace(-1)
+          grips[side === 'left' ? 'leftYaw' : 'rightYaw'] = Math.atan2(-axis.z, axis.x)
+        }
       }
       if (mount instanceof TransformNode) {
         steering = steeringPivot(inBody(mount))
@@ -779,7 +786,8 @@ export class View {
         hand.position.copyFrom(glove.getAbsolutePosition())
         glove.setParent(hand)
       }
-      arms.push({ pivot, grip, direction: Vector3.Zero(), hand, wristYaw: side === 'left' ? .14 : -.14 })
+      const wristYaw = side === 'left' ? grips?.leftYaw ?? .14 : grips?.rightYaw ?? -.14
+      arms.push({ pivot, grip, direction: Vector3.Zero(), hand, wristYaw })
     }
     return { root, detail, low, distant: false, head, eye, arms }
   }
