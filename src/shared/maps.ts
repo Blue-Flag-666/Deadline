@@ -1,6 +1,7 @@
 import { PHYSICS } from '../config/defaults.ts'
 import meridian from './arenas/meridian.json' with { type: 'json' }
 import relay from './arenas/relay.json' with { type: 'json' }
+import bowl from './arenas/bowl.json' with { type: 'json' }
 
 export type Point = { x: number; y: number; z: number }
 export type Spawn = { x: number; z: number; yaw: number }
@@ -11,6 +12,8 @@ export type Arena = {
   version: 1; id: string; name: string; description: string; half: number; ring: number;
   target: number; center: { x: number; z: number }; spawns: Spawn[]; obstacles: Barrier[]; ramps: Ramp[];
   visual: string
+  bowlDepth?: number
+  bowlFlat?: number
   pickupSpawns?: PickupSpawn[]
 }
 export function validateArena(value: unknown): Arena {
@@ -25,6 +28,12 @@ export function validateArena(value: unknown): Arena {
     throw new Error('竞技场边界、缩圈或出生点配置无效')
   }
   const features = [...arena.obstacles, ...arena.ramps]
+  const flat = arena.bowlFlat ?? 0
+  if (arena.bowlFlat !== undefined && (!arena.bowlDepth || !Number.isFinite(flat) || flat < 0)) throw new Error('中央平地半径无效')
+  if (arena.bowlDepth !== undefined && (!Number.isFinite(arena.bowlDepth) || arena.bowlDepth <= 0 || arena.bowlDepth >= arena.half - flat
+      || arena.center.x !== 0 || arena.center.z !== 0 || arena.ring !== arena.half || features.length)) {
+    throw new Error('曲面深度、圆心或边界配置无效')
+  }
   for (const feature of features) {
     if (!feature || ![feature.x, feature.z, feature.w, feature.d, feature.h].every(Number.isFinite)
         || Math.min(feature.w, feature.d, feature.h) <= 0
@@ -56,13 +65,38 @@ export function validateArena(value: unknown): Arena {
   }
   return arena
 }
-export const ARENAS = [meridian, relay].map(validateArena)
+export const ARENAS = [meridian, relay, bowl].map(validateArena)
 export function arenaById(id: string): Arena {
   const arena = ARENAS.find(item => item.id === id)
   if (!arena) throw new Error('找不到竞技场')
   return arena
 }
+// Circular cross-section tangent to the flat infield. Its endpoint is
+// (half, depth), with depth < run so the lip retains a finite tangent.
+export function bowlArcRadius(arena: Arena) {
+  const run = arena.half - (arena.bowlFlat ?? 0)
+  const rise = arena.bowlDepth!
+  return (run * run + rise * rise) / (2 * rise)
+}
+export function bowlHeight(arena: Arena, radius: number) {
+  const run = radius - (arena.bowlFlat ?? 0)
+  if (!arena.bowlDepth || run <= 0) return 0
+  if (radius >= arena.half) return arena.bowlDepth
+  const arc = bowlArcRadius(arena)
+  return run * run / (arc + Math.sqrt(arc * arc - run * run))
+}
+export function bowlSlope(arena: Arena, x: number, z: number, dx: number, dz: number) {
+  const radius = Math.hypot(x, z)
+  const run = Math.min(radius, arena.half) - (arena.bowlFlat ?? 0)
+  if (!arena.bowlDepth || run <= 0) return 0
+  const arc = bowlArcRadius(arena)
+  return run * (x * dx + z * dz) / (radius * Math.sqrt(arc * arc - run * run))
+}
 export function rampSurface(arena: Arena, x: number, z: number) {
+  if (arena.bowlDepth) {
+    const radius = Math.hypot(x, z)
+    return { y: radius <= arena.half ? bowlHeight(arena, radius) : -Infinity, gradient: 0, ramp: undefined }
+  }
   for (const ramp of arena.ramps) {
     const progress = (z - ramp.z) * ramp.direction / ramp.d + .5
     if (Math.abs(x - ramp.x) <= ramp.w / 2 && progress >= 0 && progress <= 1) {

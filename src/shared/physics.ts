@@ -1,11 +1,20 @@
 import { PHYSICS as P, POWERTRAIN, SKILL_BALL, TICK_HZ } from '../config/defaults.ts'
-import { rampSurface } from './maps.ts'
+import { bowlSlope, rampSurface } from './maps.ts'
 import type { Arena, Point } from './maps.ts'
 import type { Input, Rider, Trail } from './protocol.ts'
 import { driveTorque, startPowertrain, stepPowertrain } from './powertrain.ts'
 const DT = 1 / TICK_HZ
 export function clamp(n: number, min: number, max: number) { return Math.max(min, Math.min(max, n)) }
 export function mix(a: number, b: number, t: number) { return a + (b - a) * t }
+export function trailPoint(arena: Arena | undefined, rider: Rider): Point {
+  const fx = Math.sin(rider.yaw), fz = Math.cos(rider.yaw)
+  const slope = arena?.bowlDepth && rider.grounded ? bowlSlope(arena, rider.x, rider.z, fx, fz) : 0
+  const run = P.trailAnchor.z / Math.hypot(1, slope)
+  const x = rider.x + fx * run, z = rider.z + fz * run
+  const floor = arena?.bowlDepth && rider.grounded ? rampSurface(arena, x, z).y : -Infinity
+  const y = Number.isFinite(floor) ? floor + P.halfHeight : rider.y + slope * run
+  return { x, y: Math.max(0, y + P.trailAnchor.y), z }
+}
 export function skillBallHit(start: Point, end: Point, center: Point) {
   const x = start.x - center.x, y = start.y - center.y, z = start.z - center.z
   const c = x * x + y * y + z * z - SKILL_BALL.collectRadius ** 2
@@ -96,7 +105,7 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
   const highSpeedSteer = Math.max(0, speed - P.highSpeedSteerStart) / P.highSpeedSteerRange
   const yawRate = grounded
     ? input.steer * P.turnRate * clamp(speed / 7, .16, 1) / ((1 + speed / 42) * (1 + highSpeedSteer ** 2))
-    : input.steer * .55
+    : input.steer * (arena.bowlDepth ? 2.6 : .55)
   const airResistance = P.airDrag * speed ** 2
   // Side load increases tire scrub. Tighter or faster turns dissipate more energy.
   const tireLoss = grounded ? P.corneringDrag * (speed * yawRate) ** 2 : 0
@@ -104,6 +113,7 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
   const powertrain = stepPowertrain(rider.powertrain ?? startPowertrain(speed), speed,
     Math.max(input.throttle, input.auto ? 1 : 0), input.brake, grounded, dt)
   const oldGround = groundUnder(arena, x, z, y - P.halfHeight)
+  let horizontal = 1
   if (grounded) {
     const thrust = input.brake > .03 ? -P.braking * input.brake : P.acceleration * driveTorque(powertrain, speed)
     const engineBrake = (1 - powertrain.load) * (powertrain.rpm / POWERTRAIN.redline) * Math.min(1, speed / 4) * 1.65
@@ -114,7 +124,13 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
     vz = mix(vz, Math.cos(yaw) * nextSpeed, grip)
     const current = Math.hypot(vx, vz)
     if (current > .0001) { vx *= nextSpeed / current; vz *= nextSpeed / current }
-    vy = vz * oldGround.gradient
+    if (arena.bowlDepth) {
+      // Grounded vx/vz encode heading and road speed. Project the step
+      // onto the tangent so a steep lip cannot multiply launch energy.
+      const rise = bowlSlope(arena, x, z, vx, vz)
+      horizontal = nextSpeed ? nextSpeed / Math.hypot(nextSpeed, rise) : 1
+      vy = rise * horizontal
+    } else vy = vz * oldGround.gradient
   } else {
     // With neither tire on the ground, aerodynamic drag still slows the bike.
     const coast = 1 / (1 + P.airDrag * speed * dt)
@@ -122,9 +138,14 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
     vz *= coast
     vy -= P.gravity * dt
     yaw += yawRate * dt
+    if (arena.bowlDepth && yawRate) {
+      const turn = yawRate * dt
+      const c = Math.cos(turn), s = Math.sin(turn)
+      ;[vx, vz] = [vx * c + vz * s, vz * c - vx * s]
+    }
   }
-  x += vx * dt
-  z += vz * dt
+  x += vx * dt * horizontal
+  z += vz * dt * horizontal
   let surface = groundUnder(arena, x, z, y - P.halfHeight)
   if (surface.ramp && surface.ramp !== oldGround.ramp && surface.y > y - P.halfHeight + .3) {
     const ramp = surface.ramp
@@ -138,7 +159,9 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
     surface = groundUnder(arena, x, z, y - P.halfHeight)
   }
   if (grounded) {
-    if (surface.y + .07 < oldGround.y + vy * dt) {
+    if (surface.y === -Infinity || (!arena.bowlDepth && surface.y + .07 < oldGround.y + vy * dt)) {
+      vx *= horizontal
+      vz *= horizontal
       grounded = false
       y += vy * dt
     } else {
@@ -146,7 +169,17 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
     }
   } else {
     y += vy * dt
-    if (y <= surface.y + P.halfHeight && vy <= vz * surface.gradient) {
+    const climb = arena.bowlDepth ? bowlSlope(arena, x, z, vx, vz) : vz * surface.gradient
+    const above = !arena.bowlDepth || rider.y >= (oldGround.y === -Infinity ? arena.bowlDepth : oldGround.y) + P.halfHeight - .001
+    if (above && y <= surface.y + P.halfHeight && vy <= climb) {
+      if (arena.bowlDepth) {
+        const run = Math.hypot(vx, vz)
+        if (run > .001) {
+          const scale = Math.hypot(run, vy) / run
+          vx *= scale
+          vz *= scale
+        }
+      }
       grounded = true
       wallLift = 0
       y = surface.y + P.halfHeight
@@ -154,11 +187,11 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
     }
   }
   const edge = arena.half - P.radius
-  if (Math.abs(x) > edge) {
+  if (!arena.bowlDepth && Math.abs(x) > edge) {
     x = clamp(x, -edge, edge)
     ;[vx, vz, yaw, wallLift] = slideAlongSurface(vx, vz, yaw, -Math.sign(x), 0, input.steer, wallLift, minimumSpeed)
   }
-  if (Math.abs(z) > edge) {
+  if (!arena.bowlDepth && Math.abs(z) > edge) {
     z = clamp(z, -edge, edge)
     ;[vx, vz, yaw, wallLift] = slideAlongSurface(vx, vz, yaw, 0, -Math.sign(z), input.steer, wallLift, minimumSpeed)
   }
@@ -178,10 +211,12 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
     }
   }
   if (wallLift || jump) {
+    if (grounded) { vx *= horizontal; vz *= horizontal }
     grounded = false
     vy = Math.max(0, vy) + Math.max(wallLift ?? 0, jump ? SKILL_BALL.jumpSpeed : 0)
   }
-  return { ...rider, x, y, z, vx, vz, vy, yaw, grounded, speed: Math.hypot(vx, vz), ack: input.seq, powertrain, ...(skill ? { skill } : {}) }
+  const roadSpeed = arena.bowlDepth && !grounded ? Math.hypot(vx, vy, vz) : Math.hypot(vx, vz)
+  return { ...rider, x, y, z, vx, vz, vy, yaw, grounded, speed: roadSpeed, ack: input.seq, powertrain, ...(skill ? { skill } : {}) }
 }
 export function collideVehicles(a: Rider, b: Rider) {
   if (!a.alive || !b.alive || Math.abs(a.y - b.y) > P.halfHeight * 2) return false

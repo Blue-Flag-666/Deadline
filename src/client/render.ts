@@ -1,4 +1,5 @@
 import { Engine } from '@babylonjs/core/Engines/engine'
+import { lightBikeFinishes } from './bikeReflections'
 import type { AbstractEngine } from '@babylonjs/core/Engines/abstractEngine'
 import type { WebGPUEngine } from '@babylonjs/core/Engines/webgpuEngine'
 import '@babylonjs/core/Engines/Extensions/engine.query'
@@ -28,6 +29,7 @@ import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder'
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder'
 import { CAMERA, COLORS, NEON_LIGHT, PHYSICS as P, SKILL_BALL, TICK_HZ } from '../config/defaults.ts'
 import type { Arena, Point, Ramp } from '../shared/maps.ts'
+import { bowlArcRadius, bowlHeight, bowlSlope } from '../shared/maps.ts'
 import type { Elimination, Rider, Skill, SkillBall, Trail } from '../shared/protocol.ts'
 import { clamp } from '../shared/physics.ts'
 import type { Art } from './art.ts'
@@ -43,8 +45,10 @@ type Bike = { root: TransformNode; body: TransformNode; wheels: TransformNode[];
   cockpit: Vector3; steering?: TransformNode;
   shadowCasters: Mesh[]; runningLights?: StandardMaterial; lightColor: Color3; brakeLight?: StandardMaterial; brakeGlow: number;
   driver?: BikeDriver }
+type ShoulderRig = { bone: TransformNode; rest: Vector3; axis: Vector3; target: Vector3; side: number; length: number }
 type BikeDriver = { root: TransformNode; detail: TransformNode; low?: TransformNode; distant: boolean; head: TransformNode[]; eye?: Vector3;
-  arms: { pivot: TransformNode; grip: Vector3; direction: Vector3; hand?: TransformNode; wristYaw: number }[] }
+  neck?: TransformNode; collar?: TransformNode;
+  arms: { pivot: TransformNode; grip: Vector3; direction: Vector3; hand?: TransformNode; wristYaw: number; shoulder?: ShoulderRig }[] }
 type FxParticles = { mesh: Mesh; transforms: Float32Array; velocities: Vector3[] }
 type Fx = { age: number; bits?: FxParticles; smoke?: FxParticles; ring: Mesh; lamp: Mesh }
 type BallVisual = { root: TransformNode; shell: Mesh; core: Mesh; ring: Mesh; mark: TransformNode; bars: Mesh[]; y: number; skill?: Skill }
@@ -202,6 +206,7 @@ export class View {
       } catch (error) { view.bikeModel?.dispose(); view.bikeModel = undefined; console.warn(error) }
     }
     view.driverModel = await driverModel
+    lightBikeFinishes(view.scene, [view.bikeModel, view.driverModel])
     return view
   }
   adapterInfo() {
@@ -346,6 +351,10 @@ export class View {
     const count = positions.length / 6 - 1
     const inner = Math.max(0, radius - .11)
     const outer = radius + .11
+    if (this.arena?.bowlDepth) {
+      mesh.position.y = bowlHeight(this.arena, radius) + .1
+      if (this.boundaryWall) this.boundaryWall.position.y = mesh.position.y + 17.85
+    }
     for (let i = 0; i <= count; i++) {
       const angle = i / count * 2 * Math.PI
       const x = Math.cos(angle), z = Math.sin(angle)
@@ -413,10 +422,92 @@ export class View {
     paint.isPickable = false
     return paint
   }
+  private bowlDeck(arena: Arena) {
+    const flat = arena.bowlFlat ?? 0, arc = bowlArcRadius(arena)
+    const sweep = Math.asin((arena.half - flat) / arc)
+    const length = flat + arc * sweep
+    const material = this.mat('bowl deck ' + arena.id, '#ffffff')
+    if (!material.diffuseTexture) {
+      const texture = new DynamicTexture('vector inlays', 2048, this.scene, true)
+      const ctx = texture.getContext()
+      ctx.fillStyle = '#07090c'
+      ctx.fillRect(0, 0, 2048, 2048)
+      ctx.translate(1024, 1024)
+      const infield = flat * 1024 / length
+      for (let i = 0; i < 64; i++) {
+        ctx.rotate(Math.PI / 32)
+        ctx.fillStyle = i % 8 ? '#1c2830' : '#326076'
+        const start = i % 8 ? infield : 68
+        ctx.fillRect(-.75, start, 1.5, 997 - start)
+        ctx.fillStyle = '#48e7fa'
+        ctx.fillRect(-3, 986, 6, i % 8 ? 10 : 29)
+        for (const y of [infield, 683, 970]) ctx.fillRect(-14, y, 28, 2)
+        if (i % 4 === 0) {
+          for (const y of [infield + 9, 678, 922]) {
+            ctx.beginPath()
+            ctx.moveTo(-9, y + 8)
+            ctx.lineTo(0, y)
+            ctx.lineTo(9, y + 8)
+            ctx.strokeStyle = '#39879b'
+            ctx.lineWidth = 3
+            ctx.stroke()
+          }
+        }
+      }
+      for (let i = 1; i <= 32; i++) {
+        ctx.beginPath()
+        ctx.arc(0, 0, i === 8 ? infield : i * 32 - 2, 0, Math.PI * 2)
+        ctx.strokeStyle = i === 32 ? '#54edfc' : i === 8 ? '#48b7c8' : i % 4 ? '#1a242c' : '#39667a'
+        ctx.lineWidth = i === 32 ? 6 : i === 8 ? 2.5 : 1.6
+        ctx.stroke()
+      }
+      texture.anisotropicFilteringLevel = 8
+      texture.update()
+      material.diffuseTexture = texture
+      material.specularColor.set(.045, .059, .075)
+      material.emissiveTexture = texture
+      material.emissiveColor.set(.23, .27, .3)
+    }
+    const positions = [0, 0, 0], normals = [0, 1, 0], uvs = [.5, .5], indices: number[] = []
+    // Equal arc steps concentrate geometry at the lip and keep the inlays
+    // evenly spaced along the riding surface, even on the steepest section.
+    const segments = 384, rings = 128
+    const flatRows = Math.min(rings - 1, Math.round(rings * flat / length))
+    for (let row = 1; row <= rings; row++) {
+      const angleOnSlope = sweep * Math.max(0, row - flatRows) / (rings - flatRows)
+      const radius = row <= flatRows ? flat * row / flatRows : flat + arc * Math.sin(angleOnSlope)
+      const uvRadius = (row <= flatRows ? radius : flat + arc * angleOnSlope) / (2 * length)
+      const y = bowlHeight(arena, radius)
+      const slope = bowlSlope(arena, radius, 0, 1, 0)
+      const up = 1 / Math.hypot(1, slope)
+      const start = 1 + (row - 1) * segments
+      for (let i = 0; i < segments; i++) {
+        const angle = i * Math.PI * 2 / segments
+        const x = Math.cos(angle), z = Math.sin(angle)
+        positions.push(x * radius, y, z * radius)
+        normals.push(-x * slope * up, up, -z * slope * up)
+        uvs.push(.5 + x * uvRadius, .5 + z * uvRadius)
+        const a = start + i, b = start + (i + 1) % segments
+        if (row === 1) indices.push(0, a, b)
+        else indices.push(a - segments, a, b, a - segments, b, b - segments)
+      }
+    }
+    const data = new VertexData()
+    data.positions = positions
+    data.normals = normals
+    data.uvs = uvs
+    data.indices = indices
+    const deck = new Mesh('bowl deck', this.scene)
+    data.applyToMesh(deck)
+    deck.material = material
+    deck.receiveShadows = true
+    return deck
+  }
   arenaScene(arena: Arena) {
     this.resolutionTarget = 0
     const revision = ++this.levelRevision
     this.arena = arena
+    this.scene.fogDensity = arena.bowlDepth ? .00155 : .0037
     this.arenaModelSource = 'builtin'
     this.arenaModel?.dispose()
     this.arenaModel = undefined
@@ -424,6 +515,14 @@ export class View {
     for (const mesh of this.level) mesh.dispose()
     this.level = []
     this.clearRace()
+    this.boundary = this.zoneLine(arena)
+    this.boundaryRadius = -1
+    this.boundaryWall = this.zoneWall(arena)
+    this.level.push(this.boundary.mesh, this.boundaryWall)
+    if (arena.bowlDepth) {
+      this.level.push(this.bowlDeck(arena))
+      return
+    }
     const isPort = arena.id === 'relay'
     const mat = this.mat('deck ' + arena.id, this.art.theme.floor)
     if (!mat.diffuseTexture) {
@@ -532,10 +631,6 @@ export class View {
     }
     const collisionBatches = this.batchScenery(collisionScenery)
     this.level.push(...collisionBatches, ...this.batchScenery(scenery))
-    this.boundary = this.zoneLine(arena)
-    this.boundaryRadius = -1
-    this.boundaryWall = this.zoneWall(arena)
-    this.level.push(this.boundary.mesh, this.boundaryWall)
     const url = this.art.arenas[arena.visual]
     if (url) void this.loadModel(url).then(container => {
       if (this.levelRevision !== revision) { container.dispose(); return }
@@ -738,6 +833,9 @@ export class View {
     const root = new TransformNode('mounted driver', this.scene)
     root.parent = body
     const driver = this.driverModel.instantiateModelsToScene(name => name, false, { doNotInstantiate: true })
+    root.onDisposeObservable.addOnce(() => {
+      for (const skeleton of driver.skeletons) skeleton.dispose()
+    })
     for (const node of driver.rootNodes) node.parent = root
     for (const mesh of root.getChildMeshes()) {
       if (!(mesh instanceof Mesh)) continue
@@ -787,9 +885,23 @@ export class View {
         glove.setParent(hand)
       }
       const wristYaw = side === 'left' ? grips?.leftYaw ?? .14 : grips?.rightYaw ?? -.14
-      arms.push({ pivot, grip, direction: Vector3.Zero(), hand, wristYaw })
+      const bone = descendants.find(node => node.name === 'rider_shoulder_' + side)
+      let shoulder: ShoulderRig | undefined
+      if (bone instanceof TransformNode && hand) {
+        const sign = Math.sign(pivot.position.x)
+        const rest = pivot.position.clone()
+        const wrist = grip.subtract(new Vector3(Math.sin(wristYaw) * .071, .006, Math.cos(wristYaw) * .071))
+        const axis = rest.subtract(new Vector3(sign * .186, .656, .174)).normalize()
+        axis.x *= -1
+        shoulder = { bone, rest, axis, target: Vector3.Zero(), side: sign, length: Vector3.Distance(rest, wrist) }
+      }
+      arms.push({ pivot, grip, direction: Vector3.Zero(), hand, wristYaw, shoulder })
     }
-    return { root, detail, low, distant: false, head, eye, arms }
+    const neck = descendants.find(node => node.name === 'driver_neck')
+    const collar = descendants.find(node => node.name === 'rider_collar')
+    return { root, detail, low, distant: false, head, eye, arms,
+      collar: collar instanceof TransformNode ? collar : undefined,
+      neck: neck instanceof TransformNode ? neck : undefined }
   }
   private selectDriverDetail(driver: BikeDriver, x: number, y: number, z: number, cockpit: boolean) {
     if (!driver.low) return
@@ -804,9 +916,18 @@ export class View {
   private poseDriver(bike: Bike) {
     if (!bike.driver) return
     const yaw = bike.steering?.rotation.y ?? 0
+    // Aim into the bend while counter-rolling the helmet slightly. The cockpit
+    // retains the fixed eye marker so the player's camera stays stable.
+    const neck = bike.driver.neck
+    if (neck) {
+      neck.rotationQuaternion ??= Quaternion.Identity()
+      // The imported GLB root mirrors local X relative to the bike.
+      Quaternion.RotationYawPitchRollToRef(-yaw * .83, .12 * Math.abs(yaw),
+        clamp(bike.body.rotation.z * .31, -.16, .16), neck.rotationQuaternion)
+    }
     const s = Math.sin(yaw), c = Math.cos(yaw)
     const x0 = bike.steering?.position.x ?? 0, z0 = bike.steering?.position.z ?? 0
-    for (const { pivot, grip, direction, hand, wristYaw } of bike.driver.arms) {
+    for (const { pivot, grip, direction, hand, wristYaw, shoulder } of bike.driver.arms) {
       const x = grip.x - x0, z = grip.z - z0
       direction.set(x0 + x * c + z * s, grip.y, z0 - x * s + z * c)
       if (hand) {
@@ -816,6 +937,21 @@ export class View {
         direction.x -= Math.sin(hand.rotation.y) * .071
         direction.y -= .006
         direction.z -= Math.cos(hand.rotation.y) * .071
+      }
+      if (shoulder) {
+        // Solve the elbow's fore/aft position on the sphere centred on the wrist.
+        const { bone, rest, axis, target, side, length } = shoulder
+        const bend = side * yaw
+        const elbow = pivot.position
+        elbow.x = rest.x + .07 * yaw
+        elbow.y = rest.y - .2 * bend + .23 * bend * bend
+        const reach = length * length - (direction.x - elbow.x) ** 2 - (direction.y - elbow.y) ** 2
+        elbow.z = direction.z - Math.sqrt(Math.max(0, reach))
+        target.set(side * .186 - elbow.x, elbow.y - .656, elbow.z - .174).normalize()
+        bone.rotationQuaternion ??= Quaternion.Identity()
+        Quaternion.FromUnitVectorsToRef(axis, target, bone.rotationQuaternion)
+        target.set(-rest.x, rest.y, rest.z).applyRotationQuaternionToRef(bone.rotationQuaternion, bone.position)
+        bone.position.set(-elbow.x - bone.position.x, elbow.y - bone.position.y, elbow.z - bone.position.z)
       }
       direction.subtractInPlace(pivot.position)
       const length = direction.length()
@@ -941,6 +1077,8 @@ export class View {
         bike.steering.rotation.y += (angle - bike.steering.rotation.y) * (1 - Math.exp(-19 * dt))
       }
       if (bike.driver) {
+        // Pull the collar behind the eye without clipping nearby gloves or arms.
+        if (bike.driver.collar) bike.driver.collar.position.z = cockpit ? -.145 : 0
         for (const part of bike.driver.head) if (part.isEnabled(false) === cockpit) part.setEnabled(!cockpit)
         this.selectDriverDetail(bike.driver, r.x, r.y, r.z, cockpit)
         if (!bike.driver.distant) this.poseDriver(bike)
@@ -951,9 +1089,19 @@ export class View {
       bike.root.position.set(r.x, r.y, r.z)
       bike.root.rotation.y = r.yaw
       bike.body.position.y = bike.suspension
-      bike.body.rotation.z += (clamp(-delta * .14 / Math.max(dt, .008), -.55, .55) - bike.body.rotation.z) * (1 - Math.exp(-8 * dt))
-      const pitch = clamp(-Math.atan2(r.vy, r.speed || 1), -.45, .42)
+      const bowl = this.arena?.bowlDepth && r.grounded ? this.arena : undefined
+      const lean = clamp(-delta * .14 / Math.max(dt, .008), -.55, .55)
+      const pitch = bowl ? -Math.atan(bowlSlope(bowl, r.x, r.z, Math.sin(r.yaw), Math.cos(r.yaw)))
+        : clamp(-Math.atan2(r.vy, r.speed || 1), -.45, .42)
+      const bank = bowl ? Math.atan(bowlSlope(bowl, r.x, r.z, Math.cos(r.yaw), -Math.sin(r.yaw)) * Math.cos(pitch)) : 0
+      bike.body.rotation.z += (bank + lean - bike.body.rotation.z) * (1 - Math.exp(-(bowl ? 32 : 8) * dt))
       bike.body.rotation.x += (pitch - bike.body.rotation.x) * (1 - Math.exp(-30 * dt))
+      if (bowl) {
+        // The contact patch stays on the deck. Lift along its normal, not world Y.
+        const up = new Vector3(-bowlSlope(bowl, r.x, r.z, 1, 0), 1, -bowlSlope(bowl, r.x, r.z, 0, 1)).normalize()
+        bike.root.position.y -= P.halfHeight
+        bike.root.position.addInPlace(up.scale(P.halfHeight))
+      }
       const wheelSpin = Quaternion.RotationAxis(Vector3.Right(), r.speed * dt / .43)
       for (const wheel of bike.wheels) wheel.rotationQuaternion?.multiplyInPlace(wheelSpin)
       bike.yaw = r.yaw
@@ -970,7 +1118,7 @@ export class View {
     }
     if (target) this.track(target, first, rear, dt, lookYaw, lookPitch)
     const trailStart = performance.now()
-    const trailUploadBytes = this.tails.drawTips(riders, protectionTick, minimumSpeed, this.trailBodyMatrix) + this.tails.flush()
+    const trailUploadBytes = this.tails.drawTips(riders, protectionTick, minimumSpeed, this.trailBodyMatrix, this.arena) + this.tails.flush()
     const trailUploadMs = performance.now() - trailStart
     this.animateFx(dt)
     const sceneStart = performance.now()
@@ -994,14 +1142,43 @@ export class View {
       shake = Math.sin(performance.now() * .13) * this.shake
       this.shake *= Math.exp(-8 * dt)
     }
+    const baseFov = CAMERA.fovDegrees * Math.PI / 180
+    this.camera.fov = baseFov
+    this.camera.minZ = first ? .145 : .09
+    this.camera.rotation.z = 0
+    const bowl = this.arena?.bowlDepth && r.grounded ? this.arena : undefined
+    const grade = bowl ? Math.atan(bowlSlope(bowl, r.x, r.z, Math.sin(r.yaw), Math.cos(r.yaw))) : 0
+    const bank = bowl ? Math.atan(bowlSlope(bowl, r.x, r.z, Math.cos(r.yaw), -Math.sin(r.yaw)) * Math.cos(grade)) : 0
+    const surface = bowl && (grade || bank) ? Quaternion.RotationYawPitchRoll(r.yaw, -grade, bank) : undefined
     if (first) {
       const bike = this.bikes.get(r.id)!
       const eye = bike.driver?.eye ?? bike.cockpit.add(new Vector3(0, .025, -.24))
       Vector3.TransformCoordinatesToRef(eye, bike.body.computeWorldMatrix(true), this.camera.position)
-      this.camera.position.y += shake
-      const pitch = lookPitch - (bike.driver?.eye ? .35 : .15)
+      // Keep the bars in frame on wide screens and look above the shoulder
+      // when checking the sides or the road behind the rider.
+      const sideLook = Math.sin(lookYaw) ** 2
+      const lean = clamp(bike.body.rotation.z - bank, -.55, .55)
+      const motion = this.reducedMotion.matches ? 0 : 1
+      const speed = clamp(r.speed / CAMERA.speedReference, 0, 1)
+      const forward = rear ? 0 : 1 - sideLook
+      const aspect = this.engine.getAspectRatio(this.camera)
+      const minVertical = 2 * Math.atan(Math.min(aspect, 2.6) * .55)
+      this.camera.fov = Math.max(baseFov + .055, minVertical) + motion * .065 * speed * forward
+      const lateral = Math.sin(lean) * .18 * forward + Math.sin(lookYaw) * .115 * sideLook
+      const pullback = .15 * lean * lean * forward
+      this.camera.position.x += Math.cos(r.yaw) * lateral - Math.sin(r.yaw) * pullback
+      this.camera.position.z -= Math.sin(r.yaw) * lateral + Math.cos(r.yaw) * pullback
+      this.camera.position.y += shake + (rear ? .19 : .146 * sideLook + .073 * lean * lean * forward)
+      const depression = rear ? .09 : bike.driver?.eye ? .135 + (.158 + .19 * lean * lean * motion) * forward : .15
+      const pitch = lookPitch - depression
+      const roll = motion * forward * clamp(lean * .23, -.115, .115)
+      if (surface) {
+        surface.multiply(Quaternion.RotationYawPitchRoll(yaw - r.yaw, -pitch, roll)).toEulerAnglesToRef(this.camera.rotation)
+        return
+      }
       const horizontal = Math.cos(pitch)
       this.camera.setTarget(this.camera.position.add(new Vector3(Math.sin(yaw) * horizontal, Math.sin(pitch), Math.cos(yaw) * horizontal)))
+      this.camera.rotation.z = roll
     } else {
       const center = new Vector3(r.x, r.y + CAMERA.chaseFocusHeight, r.z)
       // A small azimuth offset keeps the camera beside the trail without changing the orbit radius.
@@ -1009,12 +1186,28 @@ export class View {
       const minimumPitch = Math.asin(clamp((.8 - center.y) / CAMERA.chaseDistance, -1, 1))
       const elevation = Math.max(minimumPitch, CAMERA.chasePitch - lookPitch + shake / CAMERA.chaseDistance)
       const horizontal = CAMERA.chaseDistance * Math.cos(elevation)
+      if (surface) {
+        const heading = azimuth - r.yaw
+        const offset = new Vector3(-Math.sin(heading) * horizontal,
+          Math.sin(elevation) * CAMERA.chaseDistance + CAMERA.chaseFocusHeight + P.halfHeight, -Math.cos(heading) * horizontal)
+        offset.applyRotationQuaternionToRef(surface, this.camera.position)
+        this.camera.position.addInPlaceFromFloats(r.x, r.y - P.halfHeight, r.z)
+        surface.multiply(Quaternion.RotationYawPitchRoll(heading, elevation, 0)).toEulerAnglesToRef(this.camera.rotation)
+        return
+      }
       this.camera.position.set(center.x - Math.sin(azimuth) * horizontal,
         center.y + Math.sin(elevation) * CAMERA.chaseDistance, center.z - Math.cos(azimuth) * horizontal)
+      if (this.arena?.bowlDepth) {
+        const distance = Math.hypot(this.camera.position.x, this.camera.position.z)
+        if (distance <= this.arena.half) this.camera.position.y = Math.max(this.camera.position.y, bowlHeight(this.arena, distance) + .8)
+      }
       this.camera.setTarget(center)
     }
   }
   menu(dt: number) {
+    this.camera.fov = CAMERA.fovDegrees * Math.PI / 180
+    this.camera.minZ = .09
+    this.camera.rotation.z = 0
     const motion = this.reducedMotion.matches ? 0 : Math.min(dt, .05)
     const t = this.showcaseTime += motion
     if (t >= this.showcaseNextAttempt) {

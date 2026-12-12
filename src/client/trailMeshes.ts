@@ -8,6 +8,8 @@ import type { Scene } from '@babylonjs/core/scene'
 import type { Material } from '@babylonjs/core/Materials/material'
 import { NEON_LIGHT, PHYSICS as P } from '../config/defaults.ts'
 import type { Rider, Trail } from '../shared/protocol.ts'
+import type { Arena } from '../shared/maps.ts'
+import { trailPoint } from '../shared/physics.ts'
 
 const CELL = 45
 const MATRIX_BYTES = 16 * Float32Array.BYTES_PER_ELEMENT
@@ -199,7 +201,7 @@ export class TrailMeshes {
     }
   }
   // Keep the wheel fitting on the presented pose while only the bridge follows new samples.
-  drawTips(riders: readonly Rider[], protectionTick: number, minimumSpeed: number, bodyMatrix: (id: string) => Matrix) {
+  drawTips(riders: readonly Rider[], protectionTick: number, minimumSpeed: number, bodyMatrix: (id: string) => Matrix, arena?: Arena) {
     let uploadedBytes = 0
     for (const r of riders) {
       const confirmed = this.ends.get(r.id)
@@ -210,8 +212,7 @@ export class TrailMeshes {
       }
       const { a, b } = confirmed
       const fx = Math.sin(r.yaw), fz = Math.cos(r.yaw)
-      const anchorX = r.x + fx * P.trailAnchor.z, anchorZ = r.z + fz * P.trailAnchor.z
-      const anchorY = Math.max(0, r.y + P.trailAnchor.y)
+      const { x: anchorX, y: anchorY, z: anchorZ } = trailPoint(arena, r)
       const dx = anchorX - b.x, dz = anchorZ - b.z
       const bridge = Math.hypot(dx, dz) <= P.trailSpacing * 2.5 && dx * fx + dz * fz > .015
       if (!tip) {

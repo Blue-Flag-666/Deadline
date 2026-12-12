@@ -49,8 +49,20 @@ export function suitField(leg, arm) {
   }
 }
 
-function normalAt(field, [x, y, z]) {
-  const h = .009
+// Blend broadly at the roots but keep a crease between the curled fingers.
+export function gloveField(fingers, thumb) {
+  const palm = chain([[0, -.012, -.123, .038], [0, .001, -.081, .043], [0, .003, -.054, .046]])
+  const digits = fingers.map(chain), thenar = chain(thumb)
+  return (x, y, z) => {
+    let hand = palm(x, y * 1.65, z * 1.65)
+    hand = blend(hand, thenar(x, y, z), .016)
+    let tips = Infinity
+    for (const finger of digits) tips = blend(tips, finger(x, y, z), .001)
+    return blend(hand, tips, .018)
+  }
+}
+
+function normalAt(field, [x, y, z], h) {
   const a = field(x + h, y, z) - field(x - h, y, z)
   const b = field(x, y + h, z) - field(x, y - h, z)
   const c = field(x, y, z + h) - field(x, y, z - h)
@@ -60,8 +72,8 @@ function normalAt(field, [x, y, z]) {
 
 // Surface nets place one vertex in each cell cut by the suit, then join the four
 // adjacent cells around every edge where the signed distance changes sign.
-export function suitMesh(field, step) {
-  const nx = Math.ceil(.8 / step), ny = Math.ceil(1.1 / step), nz = Math.ceil(1.12 / step)
+export function suitMesh(field, step, size = [.8, 1.1, 1.12], minY = -.15, minZ = -.6) {
+  const [nx, ny, nz] = size.map(length => Math.ceil(length / step))
   const strides = [1, nx, nx * ny]
   const samples = new Float32Array(nx * ny * nz)
   const cells = new Int32Array(samples.length).fill(-1)
@@ -73,7 +85,7 @@ export function suitMesh(field, step) {
   }
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const id = i + nx * (j + ny * k)
-    samples[id] = field((i - nx / 2) * step, j * step - .15, k * step - .6)
+    samples[id] = field((i - nx / 2) * step, j * step + minY, k * step + minZ)
   }
   for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
     const id = i + nx * (j + ny * k)
@@ -91,7 +103,7 @@ export function suitMesh(field, step) {
     }
     if (!count) continue
     const p = cells[id] = positions.length
-    positions.push([(i - nx / 2 + sum[0] / count) * step, (j + sum[1] / count) * step - .15, (k + sum[2] / count) * step - .6])
+    positions.push([(i - nx / 2 + sum[0] / count) * step, (j + sum[1] / count) * step + minY, (k + sum[2] / count) * step + minZ])
     for (let axis = 0; axis < 3; axis++) {
       if ((samples[id] < 0) === (samples[id + strides[axis]] < 0)) continue
       const u = strides[(axis + 1) % 3], v = strides[(axis + 2) % 3]
@@ -115,7 +127,7 @@ export function suitMesh(field, step) {
       return value * .5 + .5 * sum / neighbors[i].size
     }))
   }
-  let normals = points.map(point => normalAt(field, point))
+  let normals = points.map(point => normalAt(field, point, Math.min(.009, step * .75)))
   for (let pass = 0; pass < 3; pass++) {
     normals = normals.map((normal, i) => {
       const sum = normal.slice()

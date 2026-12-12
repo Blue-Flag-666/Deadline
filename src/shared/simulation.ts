@@ -2,7 +2,7 @@ import { PHYSICS as P, SKILL_BALL, SUDDEN_DEATH_OUTSIDE_TIME, TICK_HZ, readRules
 import { startPowertrain } from './powertrain.ts'
 import { arenaById, rampSurface } from './maps.ts'
 import type { Arena, PickupSpawn, Point, Spawn } from './maps.ts'
-import { clamp, collideVehicles, drive, mix, skillBallHit, wallHit, wallIsAirborneAtHit } from './physics.ts'
+import { clamp, collideVehicles, drive, mix, skillBallHit, trailPoint, wallHit, wallIsAirborneAtHit } from './physics.ts'
 import { NEUTRAL } from './protocol.ts'
 import type { Elimination, Frame, Input, Rider, Skill, SkillBall, StartData, Trail } from './protocol.ts'
 import { BOT_STEP_TICKS, BotDrivers } from './bots.ts'
@@ -194,17 +194,14 @@ export class Match {
     }
     this.eliminatedOwners.clear()
   }
-  private trailPoint(rider: Rider): Point {
-    const x = rider.x + Math.sin(rider.yaw) * P.trailAnchor.z
-    const z = rider.z + Math.cos(rider.yaw) * P.trailAnchor.z
-    return { x, y: Math.max(0, rider.y + P.trailAnchor.y), z }
-  }
   private addTrail(rider: Rider, previous: Rider) {
-    const b = this.trailPoint(rider)
+    const b = trailPoint(this.arena, rider)
     const anchor = this.anchors.get(rider.id)
-    const a = anchor ?? (previous.alive ? this.trailPoint(previous) : undefined)
+    const a = anchor ?? (previous.alive ? trailPoint(this.arena, previous) : undefined)
     if (!a) { this.anchors.set(rider.id, b); return }
-    if (Math.hypot(b.x - a.x, b.z - a.z) < (anchor ? P.trailSpacing : .00001)) return
+    const rise = this.arena.bowlDepth ? b.y - a.y : 0
+    const run = Math.hypot(b.x - a.x, b.z - a.z)
+    if (run < .00001 || (anchor && Math.hypot(run, rise) < P.trailSpacing)) return
     const trail = { id: ++this.trailId, owner: rider.id, team: rider.team, color: rider.color, a, b, until: this.tick + this.rules.trailTime * TICK_HZ }
     this.trails.push(trail)
     this.index.add(trail)
@@ -325,7 +322,7 @@ export class Match {
     const enteringSuddenDeath = suddenDeath && !this.suddenDeath
     this.suddenDeath = suddenDeath
     const outsideTicks = (suddenDeath ? SUDDEN_DEATH_OUTSIDE_TIME : this.rules.outsideTime) * TICK_HZ
-    const zone = this.rules.shrinking && !freeDrive ? { ring, outsideTicks } : undefined
+    const zone = (this.rules.shrinking || this.arena.bowlDepth) && !freeDrive ? { ring, outsideTicks } : undefined
     while (this.trails[this.oldest]?.until <= this.tick) {
       const trail = this.trails[this.oldest++]
       this.index.remove(trail)
@@ -377,10 +374,11 @@ export class Match {
         const trail = this.lightWall(r, previous)
         if (trail) { this.eliminate(r, 'trail', trail, previous); continue }
       }
-      const isOutside = this.rules.shrinking && (ring <= 0 || Math.hypot(r.x - this.arena.center.x, r.z - this.arena.center.z) > ring)
+      const belowDeck = this.arena.bowlDepth && !r.grounded && r.y < rampSurface(this.arena, r.x, r.z).y + P.halfHeight - .001
+      const isOutside = zone && (belowDeck || ring <= 0 || Math.hypot(r.x - this.arena.center.x, r.z - this.arena.center.z) > ring)
       r.out = isOutside ? r.out + 1 : 0
       if (r.out >= outsideTicks) { this.eliminate(r, 'outside'); continue }
-      if (!protectedNow && r.speed < this.minimumSpeed) this.eliminate(r, 'stall')
+      if (!protectedNow && (!this.arena.bowlDepth || r.grounded) && r.speed < this.minimumSpeed) this.eliminate(r, 'stall')
     }
     this.clearEliminatedTrails()
     this.updateSkillBalls(old)

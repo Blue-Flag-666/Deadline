@@ -220,13 +220,20 @@ function connectArenaPreview(initial: string) {
   const select = dialog.querySelector<HTMLSelectElement>('select[name=arena]')
   const update = () => {
     const map = arenaById(select?.value ?? initial)
-    $('arena-description').textContent = `${map.description} · ${map.half * 2} × ${map.half * 2} 米`
-    diagram.setAttribute('aria-label', `${map.name}俯视图，${map.obstacles.length} 处障碍、${map.ramps.length} 条坡道`)
+    const dimensions = map.bowlDepth ? `直径 ${map.half * 2} 米` : `${map.half * 2} × ${map.half * 2} 米`
+    $('arena-description').textContent = `${map.description} · ${dimensions}`
+    dialog.querySelector<HTMLElement>('.arena-legend')!.hidden = !!map.bowlDepth
+    diagram.setAttribute('aria-label', map.bowlDepth ? map.name + '圆形俯视图，' + dimensions
+      : `${map.name}俯视图，${map.obstacles.length} 处障碍、${map.ramps.length} 条坡道`)
     const ctx = diagram.getContext('2d')
     if (!ctx) return
     const size = diagram.width, inset = 10, span = size - inset * 2
     ctx.fillStyle = '#0a1826'
     ctx.fillRect(0, 0, size, size)
+    if (map.bowlDepth) {
+      drawArenaFeatures(ctx, map, size / 2, span / (map.half * 2))
+      return
+    }
     ctx.strokeStyle = '#1e374a'
     ctx.beginPath()
     for (let i = 1; i < 8; i++) {
@@ -867,6 +874,24 @@ function samplePrediction(pose: Rider, ahead: Rider | undefined, now: number) {
   return ahead && !dialog.open ? blended(pose, ahead, clamp((now - predictionAt) / inputPeriod, 0, 1)) : pose
 }
 function drawArenaFeatures(ctx: CanvasRenderingContext2D, map: Arena, center: number, scale: number) {
+  if (map.bowlDepth) {
+    const radius = map.half * scale
+    const shade = ctx.createRadialGradient(center, center, 0, center, center, radius)
+    shade.addColorStop(0, '#030508')
+    const flat = (map.bowlFlat ?? 0) / map.half
+    shade.addColorStop(flat, '#030508')
+    shade.addColorStop(flat + (1 - flat) * .72, '#0b1620')
+    shade.addColorStop(1, '#173443')
+    ctx.fillStyle = shade
+    for (let i = 6; i >= 0; i--) {
+      ctx.beginPath()
+      ctx.arc(center, center, radius * (flat + (1 - flat) * Math.sin(i * Math.PI / 12)), 0, Math.PI * 2)
+      if (i === 6) ctx.fill()
+      ctx.strokeStyle = i === 6 ? '#55e1ef' : i === 0 ? '#397e92' : '#204354'
+      ctx.stroke()
+    }
+    return
+  }
   ctx.fillStyle = '#4d6475'
   for (const o of map.obstacles) ctx.fillRect(center + (o.x - o.w / 2) * scale, center - (o.z + o.d / 2) * scale, o.w * scale, o.d * scale)
   ctx.fillStyle = '#386c74'
@@ -890,9 +915,12 @@ function radar(riders: Rider[], target: Rider | undefined) {
   ctx.fillStyle = 'rgba(6,15,27,.82)'
   ctx.fillRect(0, 0, size, size)
   ctx.strokeStyle = '#396477'
-  ctx.strokeRect(8, 8, 152, 152)
   ctx.save()
-  ctx.beginPath(); ctx.rect(8, 8, 152, 152); ctx.clip()
+  ctx.beginPath()
+  if (arena.bowlDepth) ctx.arc(center, center, 76, 0, Math.PI * 2)
+  else ctx.rect(8, 8, 152, 152)
+  ctx.stroke()
+  ctx.clip()
   drawArenaFeatures(ctx, arena, center, scale)
   if (frame.ring < arena.ring) {
     const x = center + arena.center.x * scale, y = center - arena.center.z * scale
@@ -982,8 +1010,9 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   const outsideWarning = $('out')
   outsideWarning.hidden = !own?.alive || !own.out
   if (own?.alive && own.out) {
-    outsideWarning.textContent = suddenDeath ? '离开安全区'
-      : '离开安全区 · ' + Math.max(0, rules.outsideTime - own.out / TICK_HZ).toFixed(1) + ' 秒'
+    const warning = arena.bowlDepth && Math.hypot(own.x, own.z) > arena.half ? '飞出场地 · 转向返回' : '离开安全区'
+    outsideWarning.textContent = suddenDeath ? warning
+      : warning + ' · ' + Math.max(0, rules.outsideTime - own.out / TICK_HZ).toFixed(1) + ' 秒'
   }
   let notice = ''
   if (frame.phase === 'countdown') notice = String(Math.max(1, Math.ceil(frame.phaseLeft)))
@@ -994,7 +1023,7 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   }
   else if (showSuddenDeathNotice) notice = '进入突然死亡'
   else if (own && !own.alive && own.lives) notice = '等待复活'
-  else if (own?.alive && own.speed < minimumSpeed + 2) {
+  else if (own?.alive && (!arena.bowlDepth || own.grounded) && own.speed < minimumSpeed + 2) {
     notice = '低速淘汰线 ' + rules.minimumSpeed + ' km/h · 请加速'
   }
   $('race-status').hidden = !notice

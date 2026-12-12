@@ -145,7 +145,7 @@ export class BotDrivers {
 
   private clearance(rider: Rider, seconds = 0) {
     const x = rider.x + rider.vx * seconds, z = rider.z + rider.vz * seconds
-    let gap = this.arena.half - Math.max(Math.abs(x), Math.abs(z))
+    let gap = this.arena.half - (this.arena.bowlDepth ? Math.hypot(x, z) : Math.max(Math.abs(x), Math.abs(z)))
     for (const block of this.arena.obstacles) {
       if (rider.y - P.halfHeight >= block.h) continue
       const dx = Math.abs(x - block.x) - block.w / 2

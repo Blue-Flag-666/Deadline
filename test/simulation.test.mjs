@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Match, circle } from '../src/shared/simulation.ts'
-import { drive, wallHit } from '../src/shared/physics.ts'
-import { arenaById, validateArena } from '../src/shared/maps.ts'
+import { drive, trailPoint, wallHit } from '../src/shared/physics.ts'
+import { arenaById, bowlHeight, bowlSlope, validateArena } from '../src/shared/maps.ts'
 import { DEFAULT_RULES, PHYSICS, POWERTRAIN, SKILL_BALL, TICK_HZ, readRules } from '../src/config/defaults.ts'
 import { driveTorque } from '../src/shared/powertrain.ts'
 import { NEUTRAL } from '../src/shared/protocol.ts'
@@ -28,6 +28,82 @@ function addTrail(match, trail) {
 }
 function advance(match, ticks) { for (let i = 0; i < ticks; i++) match.step() }
 const ticks = seconds => Math.round(seconds * TICK_HZ)
+
+test('bowl has a level infield, tangent transition and nearly vertical open lip', () => {
+  const map = arenaById('bowl')
+  assert.equal(map.bowlFlat, 50)
+  for (const r of [0, 25, 50]) {
+    assert.equal(bowlHeight(map, r), 0)
+    assert.equal(bowlSlope(map, r, 0, 1, 0), 0)
+  }
+  let last = 0
+  for (const r of [50.01, 75, 100, 125, 145, 149.99]) {
+    const slope = bowlSlope(map, r, 0, 1, 0)
+    assert.ok(slope > last)
+    assert.ok(Math.abs(slope - (bowlHeight(map, r + .0001) - bowlHeight(map, r - .0001)) / .0002) < .00001)
+    assert.equal(bowlSlope(map, r, 0, 0, 1), 0)
+    last = slope
+  }
+  const angle = Math.atan(bowlSlope(map, map.half, 0, 1, 0)) * 180 / Math.PI
+  assert.ok(angle > 84 && angle < 90)
+  assert.throws(() => validateArena({ ...map, bowlDepth: map.half - map.bowlFlat }))
+})
+
+test('a continuous climb preserves road speed and the rear anchor up to takeoff', () => {
+  const map = arenaById('bowl')
+  let rider = { alive: true, grounded: true, x: 0, y: PHYSICS.halfHeight, z: 0, yaw: 0, vx: 0, vy: 0, vz: 32, speed: 32 }
+  const input = { ...NEUTRAL, throttle: 1 }
+  for (let i = 0; rider.grounded && i < ticks(12); i++) {
+    const next = drive(rider, input, map)
+    const distance = Math.hypot(next.z - rider.z, next.y - rider.y)
+    assert.ok(Math.abs(distance * TICK_HZ - next.speed) < 1)
+    if (next.grounded) {
+      const tail = trailPoint(map, next)
+      assert.ok(Math.abs(Math.hypot(next.z - tail.z, next.y + PHYSICS.trailAnchor.y - tail.y) - 1.31) < .12)
+    }
+    rider = next
+  }
+  assert.ok(!rider.grounded && rider.z > map.half)
+  assert.ok(rider.vy > .99 * rider.speed)
+})
+
+function launchFromBowl(outsideTime, angle) {
+  const match = new Match({ arena: 'bowl', drivers, rules: rules({ shrinking: false, outsideTime }) })
+  advance(match, ticks(PHYSICS.countdown))
+  const { half, bowlDepth } = match.arena
+  assert.equal(half, 150)
+  assert.equal(bowlHeight(match.arena, half), bowlDepth)
+  const x = Math.sin(angle), z = Math.cos(angle)
+  position(match.riders[0], half * x, half * z, 32 * x, 32 * z, bowlDepth + PHYSICS.halfHeight)
+  match.step()
+  const rider = match.riders[0]
+  assert.equal(rider.grounded, false)
+  assert.ok(rider.vy > 20 && Math.hypot(rider.x, rider.z) > half)
+  assert.equal(rider.out, 1)
+  return match
+}
+
+test('open bowl has no square wall and eliminates at the timeout with shrinking disabled', () => {
+  const match = launchFromBowl(.5, Math.PI / 2)
+  advance(match, ticks(.5) - 2)
+  assert.equal(match.riders[0].alive, true)
+  match.step()
+  assert.equal(match.riders[0].alive, false)
+  assert.equal(match.snapshot().events.at(-1).reason, 'outside')
+})
+
+test('steering over the round lip returns to the sloped deck and clears the timer', () => {
+  const match = launchFromBowl(2, Math.PI / 4)
+  match.input('a', { ...NEUTRAL, seq: 1, steer: 1 })
+  advance(match, ticks(1.4))
+  assert.equal(match.riders[0].out, 0)
+  match.input('a', { ...NEUTRAL, seq: 2, throttle: 1 })
+  advance(match, ticks(3))
+  const rider = match.riders[0]
+  assert.ok(rider.alive && rider.grounded)
+  assert.equal(rider.out, 0)
+  assert.ok(Math.abs(rider.y - PHYSICS.halfHeight - bowlHeight(match.arena, Math.hypot(rider.x, rider.z))) < .001)
+})
 
 test('jump routes collect skill balls, replicate held skills, and refresh after the cooldown', () => {
   for (const id of ['meridian', 'relay']) {
