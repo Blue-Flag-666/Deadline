@@ -14,8 +14,7 @@
     }
   },
   "routes": [
-    { "pattern": "sites.b-f.fun/deadline", "zone_name": "b-f.fun" },
-    { "pattern": "sites.b-f.fun/deadline/*", "zone_name": "b-f.fun" }
+    { "pattern": "sites.b-f.fun/deadline*", "zone_name": "b-f.fun" }
   ],
   "assets": {
     "directory": "./dist",
