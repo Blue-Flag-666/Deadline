@@ -27,15 +27,14 @@ const tipGeometry = wallGeometry(wallProfile.flatMap<WallRow>((row, index) => {
     row[0] + (next[0] - row[0]) * part / 4,
     row[1] + (next[1] - row[1]) * part / 4,
   ])
-}), [0, .5, .625, .75, .875, 1])
+}), [0, .5, 1])
 const tipLayout = tipGeometry.positions!
-const tireEdge = new Float32Array(tipLayout.length)
-// The Vector and Ion rear wheels share this axle position and outer diameter.
+const rearRadius = .44
+const tireInset = new Float32Array(tipLayout.length / 3)
+// Only trim the leading edge around the tire, never rotate the wall profile.
 for (let i = 0; i < tipLayout.length; i += 3) {
   const height = (tipLayout[i + 1] / P.wallHeight - .5) * .84
-  tireEdge[i] = tipLayout[i]
-  tireEdge[i + 1] = -.083 + height
-  tireEdge[i + 2] = -.87 - Math.sqrt(.44 ** 2 - height ** 2)
+  tireInset[i / 3] = rearRadius - Math.sqrt(rearRadius ** 2 - height ** 2)
 }
 
 function wallGeometry(profile = wallProfile, stations = [0, 1]) {
@@ -214,7 +213,7 @@ export class TrailMeshes {
       const fx = Math.sin(r.yaw), fz = Math.cos(r.yaw)
       const { x: anchorX, y: anchorY, z: anchorZ } = trailPoint(arena, r)
       const dx = anchorX - b.x, dz = anchorZ - b.z
-      const bridge = Math.hypot(dx, dz) <= P.trailSpacing * 2.5 && dx * fx + dz * fz > .015
+      const bridge = Math.hypot(dx, anchorY - b.y, dz) <= P.trailSpacing * 3
       if (!tip) {
         const mesh = this.mesh('trail tip ' + r.id, confirmed.color ?? confirmed.team, true)
         mesh.alwaysSelectAsActiveMesh = true
@@ -223,28 +222,21 @@ export class TrailMeshes {
       }
       const span = Math.hypot(b.x - a.x, b.z - a.z)
       const sideX = (b.z - a.z) / span, sideZ = (a.x - b.x) / span
-      const matrix = bodyMatrix(r.id)
       const vertex = this.tipVertex
+      // Pitch, suspension and bank move the axle. The wall still grows along world Y.
+      Vector3.TransformCoordinatesFromFloatsToRef(0, -.083, -.87, bodyMatrix(r.id), vertex)
+      const rearX = vertex.x - fx * rearRadius, rearZ = vertex.z - fz * rearRadius
+      const bottom = Math.max(0, vertex.y - P.wallHeight / 2)
       const positions = tip.positions
       for (let i = 0; i < positions.length; i += 3) {
         const station = tipLayout[i + 2]
         const side = tipLayout[i], height = tipLayout[i + 1]
-        if (station > .5) {
-          Vector3.TransformCoordinatesFromFloatsToRef(tireEdge[i], tireEdge[i + 1], tireEdge[i + 2], matrix, vertex)
-          const startX = anchorX + fz * side, startZ = anchorZ - fx * side
-          const startY = anchorY + height
-          const t = (station - .5) * 2
-          // Ease sideways and vertically along the bike's direction so the bridge has no hard shoulder.
-          const ease = t * t * (3 - 2 * t)
-          const offsetX = vertex.x - startX, offsetZ = vertex.z - startZ
-          const forward = (offsetX * fx + offsetZ * fz) * (t - ease)
-          vertex.set(startX + offsetX * ease + fx * forward,
-            startY + (Math.max(0, vertex.y) - startY) * ease,
-            startZ + offsetZ * ease + fz * forward)
-        } else if (station === 0 && bridge) {
-          vertex.set(b.x + sideX * side, b.y + height, b.z + sideZ * side)
+        if (station === 0) {
+          if (bridge) vertex.set(b.x + sideX * side, b.y + height, b.z + sideZ * side)
+          else vertex.set(anchorX + fz * side, anchorY + height, anchorZ - fx * side)
         } else {
-          vertex.set(anchorX + fz * side, anchorY + height, anchorZ - fx * side)
+          const inset = station === 1 ? tireInset[i / 3] : 0
+          vertex.set(rearX + fz * side + fx * inset, bottom + height, rearZ - fx * side + fz * inset)
         }
         vertex.toArray(positions, i)
       }

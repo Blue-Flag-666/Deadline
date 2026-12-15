@@ -87,7 +87,7 @@ export class BotDrivers {
     }
     const chaseBoost = expert && !!target && target.distance > 18 && target.distance < 85
     if ((rider.skill?.held === 'jump' && rider.grounded && best.safeSteps < profile.steps)
-        || (rider.skill?.held === 'boost' && (best.safeSteps < profile.steps || (target?.pressure ?? 0) > .2 || chaseBoost))) {
+        || (rider.skill?.held === 'boost' && rider.grounded && (best.safeSteps < profile.steps || (target?.pressure ?? 0) > .2 || chaseBoost))) {
       for (const steer of new Set([best.input.steer, 0, -1, 1])) {
         const trial = this.evaluate(rider, { steer, pace: 1, brake: 0, ability: 'activate:' + tick }, memory, profile, target, tick, zone)
         if (trial.score > best.score + 2) best = trial

@@ -1344,7 +1344,9 @@ function moveMouseLook(dx: number, dy: number) {
   const radiansPerCount = CAMERA.mouseRadiansPerCount * preferences.mouseSensitivity
   const yaw = lookYaw + dx * radiansPerCount
   lookYaw = controls.first ? clamp(yaw, -1.65, 1.65) : Math.atan2(Math.sin(yaw), Math.cos(yaw))
-  lookPitch = clamp(lookPitch - dy * radiansPerCount, -.57, .53)
+  const pitch = lookPitch - dy * radiansPerCount
+  lookPitch = controls.first ? clamp(pitch, -.57, .53)
+    : clamp(pitch, CAMERA.chasePitch - CAMERA.chaseMaxElevation, CAMERA.chasePitch + CAMERA.chaseMaxLookUp)
   canvas.dataset.lookYaw = String(lookYaw)
 }
 window.addEventListener('pointerdown', async event => {

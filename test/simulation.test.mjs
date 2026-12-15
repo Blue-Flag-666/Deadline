@@ -49,6 +49,18 @@ test('bowl has a level infield, tangent transition and nearly vertical open lip'
   assert.throws(() => validateArena({ ...map, bowlDepth: map.half - map.bowlFlat }))
 })
 
+test('unsteered traverses descend the bowl wall, with more inertia at higher speed', () => {
+  const map = arenaById('bowl')
+  const y = bowlHeight(map, 130) + PHYSICS.halfHeight
+  const heights = [10, 25].map(speed => {
+    let rider = { alive: true, grounded: true, x: 130, y, z: 0, yaw: 0, vx: 0, vy: 0, vz: speed, speed }
+    for (let i = 0; i < TICK_HZ; i++) rider = drive(rider, NEUTRAL, map)
+    assert.ok(rider.grounded && rider.vy < 0 && rider.y < y)
+    return rider.y
+  })
+  assert.ok(heights[0] < heights[1])
+})
+
 test('a continuous climb preserves road speed and the rear anchor up to takeoff', () => {
   const map = arenaById('bowl')
   let rider = { alive: true, grounded: true, x: 0, y: PHYSICS.halfHeight, z: 0, yaw: 0, vx: 0, vy: 0, vz: 32, speed: 32 }
@@ -92,17 +104,15 @@ test('open bowl has no square wall and eliminates at the timeout with shrinking 
   assert.equal(match.snapshot().events.at(-1).reason, 'outside')
 })
 
-test('steering over the round lip returns to the sloped deck and clears the timer', () => {
+test('air steering rotates the bike without curving its flight over the bowl lip', () => {
   const match = launchFromBowl(2, Math.PI / 4)
-  match.input('a', { ...NEUTRAL, seq: 1, steer: 1 })
+  const { vx, vz, yaw } = match.riders[0]
+  match.input('a', { ...NEUTRAL, seq: 1, steer: 1, throttle: 1 })
   advance(match, ticks(1.4))
-  assert.equal(match.riders[0].out, 0)
-  match.input('a', { ...NEUTRAL, seq: 2, throttle: 1 })
-  advance(match, ticks(3))
   const rider = match.riders[0]
-  assert.ok(rider.alive && rider.grounded)
-  assert.equal(rider.out, 0)
-  assert.ok(Math.abs(rider.y - PHYSICS.halfHeight - bowlHeight(match.arena, Math.hypot(rider.x, rider.z))) < .001)
+  assert.ok(rider.alive && !rider.grounded && rider.out > 0)
+  assert.notEqual(rider.yaw, yaw)
+  assert.deepEqual([rider.vx, rider.vz], [vx, vz])
 })
 
 test('jump routes collect skill balls, replicate held skills, and refresh after the cooldown', () => {
@@ -146,8 +156,13 @@ test('jump routes collect skill balls, replicate held skills, and refresh after 
   assert(apex.y - rider.y > 4, 'the skill reaches at least four metres above the launch point')
   const failedAirJump = drive({ ...airborne, skill: { held: 'jump' } }, action, flatArena)
   assert.equal(failedAirJump.skill.held, 'jump')
-  for (const state of [rider, airborne]) {
-    const motor = { ...state, skill: { held: 'boost' } }
+  const airBoost = drive({ ...airborne, skill: { held: 'boost', usedSeq: 9 } },
+    { ...NEUTRAL, seq: 10, ability: 'activate:10', steer: -1, brake: 1 }, flatArena)
+  assert.equal(airBoost.skill.held, 'boost')
+  assert.notEqual(airBoost.yaw, airborne.yaw)
+  assert.deepEqual([airBoost.vx, airBoost.vz], [airborne.vx, airborne.vz])
+  {
+    const motor = { ...rider, skill: { held: 'boost' } }
     const boosted = drive(motor, action, flatArena)
     const gainKmh = (boosted.speed - drive(motor, NEUTRAL, flatArena).speed) * 3.6
     assert(Math.abs(gainKmh - SKILL_BALL.boostKmh) < .3, 'one tick applies the full speed impulse')
@@ -261,6 +276,10 @@ test('a ramp launches the vehicle and gravity returns it to the surface', () => 
   const match = get({})
   const ramp = arena.ramps[0]
   let rider = match.riders[0]
+  position(rider, ramp.x, ramp.z, 0, 24, ramp.h / 2 + PHYSICS.halfHeight)
+  const rear = trailPoint(arena, rider)
+  const floor = ramp.h * (.5 + (rear.z - ramp.z) * ramp.direction / ramp.d)
+  assert.ok(Math.abs(rear.y - floor - PHYSICS.halfHeight - PHYSICS.trailAnchor.y) < 1e-6)
   position(rider, ramp.x, ramp.z + ramp.d / 2 - .05, 0, 24, ramp.h + .45)
   rider = drive(rider, { ...NEUTRAL, auto: true }, arena)
   assert.equal(rider.grounded, false)

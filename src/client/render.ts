@@ -31,8 +31,9 @@ import { CAMERA, COLORS, NEON_LIGHT, PHYSICS as P, SKILL_BALL, TICK_HZ } from '.
 import type { Arena, Point, Ramp } from '../shared/maps.ts'
 import { bowlArcRadius, bowlHeight, bowlSlope } from '../shared/maps.ts'
 import type { Elimination, Rider, Skill, SkillBall, Trail } from '../shared/protocol.ts'
-import { clamp } from '../shared/physics.ts'
+import { clamp, flightPitch } from '../shared/physics.ts'
 import type { Art } from './art.ts'
+import { cameraFraction } from './cameraCollision.ts'
 import { TrailMeshes } from './trailMeshes.ts'
 import { SHOWCASE, showcasePose, type ShowcaseJump } from './showcase.ts'
 
@@ -71,6 +72,7 @@ export class View {
   private readonly instrumentation: SceneInstrumentation
   private readonly gpuCounter?: PerfCounter
   private gpuTimingCount = 0
+  private chaseFraction = 1
   private arena?: Arena
   private level: (Mesh | TransformNode)[] = []
   private bikes = new Map<string, Bike>()
@@ -506,6 +508,7 @@ export class View {
   arenaScene(arena: Arena) {
     this.resolutionTarget = 0
     const revision = ++this.levelRevision
+    this.chaseFraction = 1
     this.arena = arena
     this.scene.fogDensity = arena.bowlDepth ? .00155 : .0037
     this.arenaModelSource = 'builtin'
@@ -1092,7 +1095,7 @@ export class View {
       const bowl = this.arena?.bowlDepth && r.grounded ? this.arena : undefined
       const lean = clamp(-delta * .14 / Math.max(dt, .008), -.55, .55)
       const pitch = bowl ? -Math.atan(bowlSlope(bowl, r.x, r.z, Math.sin(r.yaw), Math.cos(r.yaw)))
-        : clamp(-Math.atan2(r.vy, r.speed || 1), -.45, .42)
+        : flightPitch(r)
       const bank = bowl ? Math.atan(bowlSlope(bowl, r.x, r.z, Math.cos(r.yaw), -Math.sin(r.yaw)) * Math.cos(pitch)) : 0
       bike.body.rotation.z += (bank + lean - bike.body.rotation.z) * (1 - Math.exp(-(bowl ? 32 : 8) * dt))
       bike.body.rotation.x += (pitch - bike.body.rotation.x) * (1 - Math.exp(-30 * dt))
@@ -1151,6 +1154,7 @@ export class View {
     const bank = bowl ? Math.atan(bowlSlope(bowl, r.x, r.z, Math.cos(r.yaw), -Math.sin(r.yaw)) * Math.cos(grade)) : 0
     const surface = bowl && (grade || bank) ? Quaternion.RotationYawPitchRoll(r.yaw, -grade, bank) : undefined
     if (first) {
+      this.chaseFraction = 1
       const bike = this.bikes.get(r.id)!
       const eye = bike.driver?.eye ?? bike.cockpit.add(new Vector3(0, .025, -.24))
       Vector3.TransformCoordinatesToRef(eye, bike.body.computeWorldMatrix(true), this.camera.position)
@@ -1170,7 +1174,7 @@ export class View {
       this.camera.position.z -= Math.sin(r.yaw) * lateral + Math.cos(r.yaw) * pullback
       this.camera.position.y += shake + (rear ? .19 : .146 * sideLook + .073 * lean * lean * forward)
       const depression = rear ? .09 : bike.driver?.eye ? .135 + (.158 + .19 * lean * lean * motion) * forward : .15
-      const pitch = lookPitch - depression
+      const pitch = clamp(lookPitch, -.57, .53) - depression
       const roll = motion * forward * clamp(lean * .23, -.115, .115)
       if (surface) {
         surface.multiply(Quaternion.RotationYawPitchRoll(yaw - r.yaw, -pitch, roll)).toEulerAnglesToRef(this.camera.rotation)
@@ -1181,25 +1185,48 @@ export class View {
       this.camera.rotation.z = roll
     } else {
       const center = new Vector3(r.x, r.y + CAMERA.chaseFocusHeight, r.z)
-      // A small azimuth offset keeps the camera beside the trail without changing the orbit radius.
+      // A small azimuth offset keeps the camera beside the trail.
       const azimuth = yaw - CAMERA.chaseYawOffset
-      const minimumPitch = Math.asin(clamp((.8 - center.y) / CAMERA.chaseDistance, -1, 1))
-      const elevation = Math.max(minimumPitch, CAMERA.chasePitch - lookPitch + shake / CAMERA.chaseDistance)
-      const horizontal = CAMERA.chaseDistance * Math.cos(elevation)
+      const focusHeight = P.halfHeight + CAMERA.chaseFocusHeight
+      const floorOffset = CAMERA.chaseFloor - (surface ? focusHeight : center.y)
+      const floorAngle = Math.asin(clamp(floorOffset / CAMERA.chaseDistance, -1, 1))
+      const requested = CAMERA.chasePitch - lookPitch
+      // Once the orbit touches the deck, slide toward the focus along the deck.
+      // Derive travel from the input angle so reversing the drag retraces the same path.
+      // Use a fixed angular range so takeoff cannot collapse the slide into one frame.
+      const groundAngle = Math.asin((CAMERA.chaseFloor - focusHeight) / CAMERA.chaseDistance)
+      const travel = clamp((floorAngle - requested) / (groundAngle + CAMERA.chaseMaxLookUp), 0, 1)
+      const minDistance = Math.max(CAMERA.chaseMinDistance, -floorOffset / Math.sin(CAMERA.chaseMaxLookUp))
+      const distance = Math.max(Math.min(minDistance, CAMERA.chaseDistance),
+        CAMERA.chaseDistance - travel * (CAMERA.chaseDistance - CAMERA.chaseMinDistance))
+      const elevation = travel > 0 ? Math.asin(clamp(floorOffset / distance, -1, 1))
+        : Math.max(floorAngle, requested + shake / CAMERA.chaseDistance)
+      const horizontal = distance * Math.cos(elevation)
       if (surface) {
         const heading = azimuth - r.yaw
         const offset = new Vector3(-Math.sin(heading) * horizontal,
-          Math.sin(elevation) * CAMERA.chaseDistance + CAMERA.chaseFocusHeight + P.halfHeight, -Math.cos(heading) * horizontal)
+          Math.sin(elevation) * distance + focusHeight, -Math.cos(heading) * horizontal)
+        center.set(0, focusHeight, 0).applyRotationQuaternionInPlace(surface)
+        center.addInPlaceFromFloats(r.x, r.y - P.halfHeight, r.z)
         offset.applyRotationQuaternionToRef(surface, this.camera.position)
         this.camera.position.addInPlaceFromFloats(r.x, r.y - P.halfHeight, r.z)
         surface.multiply(Quaternion.RotationYawPitchRoll(heading, elevation, 0)).toEulerAnglesToRef(this.camera.rotation)
-        return
+      } else {
+        this.camera.position.set(center.x - Math.sin(azimuth) * horizontal,
+          center.y + Math.sin(elevation) * distance, center.z - Math.cos(azimuth) * horizontal)
       }
-      this.camera.position.set(center.x - Math.sin(azimuth) * horizontal,
-        center.y + Math.sin(elevation) * CAMERA.chaseDistance, center.z - Math.cos(azimuth) * horizontal)
-      if (this.arena?.bowlDepth) {
-        const distance = Math.hypot(this.camera.position.x, this.camera.position.z)
-        if (distance <= this.arena.half) this.camera.position.y = Math.max(this.camera.position.y, bowlHeight(this.arena, distance) + .8)
+      const eye = this.camera.position
+      const margin = this.camera.minZ * Math.hypot(1, this.engine.getAspectRatio(this.camera)) + .04
+      const limit = this.arena ? cameraFraction(this.arena, center, eye, margin) : 1
+      // Retract immediately, then ease out without ever exceeding the clear distance.
+      this.chaseFraction = Math.min(limit, 1 - (1 - this.chaseFraction) * Math.exp(-9 * dt))
+      // Keep a horizontal bearing even at the rail. At this distance the
+      // overhead correction below places the near plane above the rail.
+      Vector3.LerpToRef(center, eye, Math.max(.02, this.chaseFraction), eye)
+      if (surface) return
+      if (this.arena && !this.arena.bowlDepth) {
+        // At a tight corner look down over the helmet instead of entering the rider.
+        eye.y = Math.max(eye.y, center.y + 2.2 - CAMERA.chaseDistance * this.chaseFraction)
       }
       this.camera.setTarget(center)
     }

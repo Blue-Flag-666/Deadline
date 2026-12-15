@@ -6,12 +6,17 @@ import { driveTorque, startPowertrain, stepPowertrain } from './powertrain.ts'
 const DT = 1 / TICK_HZ
 export function clamp(n: number, min: number, max: number) { return Math.max(min, Math.min(max, n)) }
 export function mix(a: number, b: number, t: number) { return a + (b - a) * t }
+export function flightPitch(rider: Rider) {
+  return clamp(-Math.atan2(rider.vy, rider.speed || 1), -.45, .42)
+}
 export function trailPoint(arena: Arena | undefined, rider: Rider): Point {
   const fx = Math.sin(rider.yaw), fz = Math.cos(rider.yaw)
-  const slope = arena?.bowlDepth && rider.grounded ? bowlSlope(arena, rider.x, rider.z, fx, fz) : 0
+  const ground = rider.grounded ? arena : undefined
+  const slope = !rider.grounded ? -Math.tan(flightPitch(rider)) : !ground ? 0 : ground.bowlDepth ? bowlSlope(ground, rider.x, rider.z, fx, fz)
+    : rampSurface(ground, rider.x, rider.z).gradient * fz
   const run = P.trailAnchor.z / Math.hypot(1, slope)
   const x = rider.x + fx * run, z = rider.z + fz * run
-  const floor = arena?.bowlDepth && rider.grounded ? rampSurface(arena, x, z).y : -Infinity
+  const floor = ground && (ground.bowlDepth || slope) ? rampSurface(ground, x, z).y : -Infinity
   const y = Number.isFinite(floor) ? floor + P.halfHeight : rider.y + slope * run
   return { x, y: Math.max(0, y + P.trailAnchor.y), z }
 }
@@ -84,7 +89,8 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
     if (Number.isSafeInteger(usedSeq) && usedSeq <= input.seq && usedSeq > (skill?.usedSeq ?? 0)) {
       const held = skill?.held
       jump = held === 'jump' && grounded
-      if (held === 'boost') {
+      const boostReady = held === 'boost' && grounded
+      if (boostReady) {
         const speed = Math.hypot(vx, vz)
         const boost = SKILL_BALL.boostKmh / 3.6
         if (speed > .001) {
@@ -96,7 +102,7 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
           vz = Math.cos(yaw) * boost
         }
       }
-      skill = { usedSeq, held: jump || held === 'boost' ? undefined : held }
+      skill = { usedSeq, held: jump || boostReady ? undefined : held }
     }
   }
   let wallLift = grounded ? 0 : undefined
@@ -113,6 +119,7 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
   const powertrain = stepPowertrain(rider.powertrain ?? startPowertrain(speed), speed,
     Math.max(input.throttle, input.auto ? 1 : 0), input.brake, grounded, dt)
   const oldGround = groundUnder(arena, x, z, y - P.halfHeight)
+  let roadHeading = yaw
   let horizontal = 1
   if (grounded) {
     const thrust = input.brake > .03 ? -P.braking * input.brake : P.acceleration * driveTorque(powertrain, speed)
@@ -125,27 +132,24 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
     const current = Math.hypot(vx, vz)
     if (current > .0001) { vx *= nextSpeed / current; vz *= nextSpeed / current }
     if (arena.bowlDepth) {
-      // Grounded vx/vz encode heading and road speed. Project the step
-      // onto the tangent so a steep lip cannot multiply launch energy.
-      const rise = bowlSlope(arena, x, z, vx, vz)
-      horizontal = nextSpeed ? nextSpeed / Math.hypot(nextSpeed, rise) : 1
-      vy = rise * horizontal
+      // Resolve road speed into a world velocity, then apply gravity along
+      // the tangent. The surface reaction cancels only the normal component.
+      roadHeading = Math.atan2(vx, vz)
+      const gx = bowlSlope(arena, x, z, 1, 0), gz = bowlSlope(arena, x, z, 0, 1)
+      const rise = gx * vx + gz * vz
+      const scale = nextSpeed ? nextSpeed / Math.hypot(nextSpeed, rise) : 1
+      const impulse = P.gravity * dt / (1 + gx * gx + gz * gz)
+      vx = vx * scale - gx * impulse
+      vz = vz * scale - gz * impulse
+      vy = gx * vx + gz * vz
     } else vy = vz * oldGround.gradient
   } else {
-    // With neither tire on the ground, aerodynamic drag still slows the bike.
-    const coast = 1 / (1 + P.airDrag * speed * dt)
-    vx *= coast
-    vz *= coast
+    // Steering rotates the chassis only. Horizontal momentum persists until contact.
     vy -= P.gravity * dt
     yaw += yawRate * dt
-    if (arena.bowlDepth && yawRate) {
-      const turn = yawRate * dt
-      const c = Math.cos(turn), s = Math.sin(turn)
-      ;[vx, vz] = [vx * c + vz * s, vz * c - vx * s]
-    }
   }
-  x += vx * dt * horizontal
-  z += vz * dt * horizontal
+  x += vx * dt
+  z += vz * dt
   let surface = groundUnder(arena, x, z, y - P.halfHeight)
   if (surface.ramp && surface.ramp !== oldGround.ramp && surface.y > y - P.halfHeight + .3) {
     const ramp = surface.ramp
@@ -160,12 +164,30 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
   }
   if (grounded) {
     if (surface.y === -Infinity || (!arena.bowlDepth && surface.y + .07 < oldGround.y + vy * dt)) {
-      vx *= horizontal
-      vz *= horizontal
       grounded = false
       y += vy * dt
     } else {
       y = surface.y + P.halfHeight
+      if (arena.bowlDepth) {
+        // Transport momentum onto the new tangent instead of steering back
+        // to the old compass heading on every tick of a curved traverse.
+        const gx = bowlSlope(arena, x, z, 1, 0), gz = bowlSlope(arena, x, z, 0, 1)
+        const speed3D = Math.hypot(vx, vy, vz)
+        const normal = (vy - gx * vx - gz * vz) / (1 + gx * gx + gz * gz)
+        vx += gx * normal
+        vz += gz * normal
+        vy -= normal
+        const run = Math.hypot(vx, vz)
+        if (run > 1e-8) {
+          const turn = Math.atan2(vx, vz) - roadHeading
+          if (speed > .001) yaw += Math.atan2(Math.sin(turn), Math.cos(turn))
+          // Store road speed for the gearbox, but launch with world velocity.
+          horizontal = run / Math.hypot(run, vy)
+          vy *= speed3D * horizontal / run
+          vx /= horizontal
+          vz /= horizontal
+        }
+      }
     }
   } else {
     y += vy * dt

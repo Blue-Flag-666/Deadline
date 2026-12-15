@@ -20,6 +20,8 @@ export const PHYSICS = {
 export const CAMERA = {
   fovDegrees: 90, speedReference: 150 / 3.6, mouseRadiansPerCount: .003,
   chaseDistance: 6, chaseYawOffset: .24, chasePitch: 0.7397, chaseFocusHeight: .54,
+  chaseFloor: .8, chaseMinDistance: 1.9,
+  chaseMaxElevation: 85 * Math.PI / 180, chaseMaxLookUp: 30 * Math.PI / 180,
 }
 export const NEON_LIGHT = {
   wallEmission: .92, wallEdge: .16,
