@@ -272,6 +272,13 @@ test('swept collision hits a sloped wall and clears above or below it', () => {
   assert.equal(wallHit(from(9), to(9), w), undefined)
   assert.equal(wallHit(from(3), to(3), w), undefined)
 })
+test('a banked trail hits on the lean side and clears the old vertical footprint', () => {
+  const up = { x: 0, y: .6, z: .8 }
+  const banked = { ...wall, a: { ...wall.a, up }, b: { ...wall.b, up } }
+  const at = (x, z) => ({ x, y: .95, z })
+  assert.ok(wallHit(at(-25, 41), at(25, 41), banked) > 0)
+  assert.equal(wallHit(at(-25, 39.45), at(25, 39.45), banked), undefined)
+})
 test('a ramp launches the vehicle and gravity returns it to the surface', () => {
   const match = get({})
   const ramp = arena.ramps[0]
@@ -279,7 +286,8 @@ test('a ramp launches the vehicle and gravity returns it to the surface', () => 
   position(rider, ramp.x, ramp.z, 0, 24, ramp.h / 2 + PHYSICS.halfHeight)
   const rear = trailPoint(arena, rider)
   const floor = ramp.h * (.5 + (rear.z - ramp.z) * ramp.direction / ramp.d)
-  assert.ok(Math.abs(rear.y - floor - PHYSICS.halfHeight - PHYSICS.trailAnchor.y) < 1e-6)
+  // The model root on a ramp is lifted vertically, the attachment rotates with the bike.
+  assert.ok(Math.abs(rear.y - floor - PHYSICS.halfHeight - PHYSICS.trailAnchor.y / rear.up.y) < 1e-6)
   position(rider, ramp.x, ramp.z + ramp.d / 2 - .05, 0, 24, ramp.h + .45)
   rider = drive(rider, { ...NEUTRAL, auto: true }, arena)
   assert.equal(rider.grounded, false)

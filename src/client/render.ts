@@ -31,7 +31,7 @@ import { CAMERA, COLORS, NEON_LIGHT, PHYSICS as P, SKILL_BALL, TICK_HZ } from '.
 import type { Arena, Point, Ramp } from '../shared/maps.ts'
 import { bowlArcRadius, bowlHeight, bowlSlope } from '../shared/maps.ts'
 import type { Elimination, Rider, Skill, SkillBall, Trail } from '../shared/protocol.ts'
-import { clamp, flightPitch } from '../shared/physics.ts'
+import { bodyAngles, clamp, trailPoint } from '../shared/physics.ts'
 import type { Art } from './art.ts'
 import { cameraFraction } from './cameraCollision.ts'
 import { TrailMeshes } from './trailMeshes.ts'
@@ -61,8 +61,9 @@ const SHOWCASE_COLORS = [0, 1]
 
 function showcaseTrailEnd(time: number, side: number, jump?: ShowcaseJump): Point {
   const pose = showcasePose(time, side, jump)
-  return { x: pose.x + Math.sin(pose.yaw) * P.trailAnchor.z, y: pose.y + P.trailAnchor.y,
-    z: pose.z + Math.cos(pose.yaw) * P.trailAnchor.z }
+  const delta = showcasePose(time + .06, side, jump).yaw - pose.yaw
+  return trailPoint(undefined, pose, -Math.atan2(pose.vy, pose.speed),
+    clamp(-Math.atan2(Math.sin(delta), Math.cos(delta)) * 7.8, -.41, .41))
 }
 
 export class View {
@@ -1093,12 +1094,10 @@ export class View {
       bike.root.rotation.y = r.yaw
       bike.body.position.y = bike.suspension
       const bowl = this.arena?.bowlDepth && r.grounded ? this.arena : undefined
-      const lean = clamp(-delta * .14 / Math.max(dt, .008), -.55, .55)
-      const pitch = bowl ? -Math.atan(bowlSlope(bowl, r.x, r.z, Math.sin(r.yaw), Math.cos(r.yaw)))
-        : flightPitch(r)
-      const bank = bowl ? Math.atan(bowlSlope(bowl, r.x, r.z, Math.cos(r.yaw), -Math.sin(r.yaw)) * Math.cos(pitch)) : 0
-      bike.body.rotation.z += (bank + lean - bike.body.rotation.z) * (1 - Math.exp(-(bowl ? 32 : 8) * dt))
-      bike.body.rotation.x += (pitch - bike.body.rotation.x) * (1 - Math.exp(-30 * dt))
+      const rotation = bike.body.rotation
+      const angles = bodyAngles(this.arena, r, delta, Math.max(dt, .001), rotation.x, rotation.z)
+      rotation.x = angles.pitch
+      rotation.z = angles.roll
       if (bowl) {
         // The contact patch stays on the deck. Lift along its normal, not world Y.
         const up = new Vector3(-bowlSlope(bowl, r.x, r.z, 1, 0), 1, -bowlSlope(bowl, r.x, r.z, 0, 1)).normalize()
@@ -1121,7 +1120,7 @@ export class View {
     }
     if (target) this.track(target, first, rear, dt, lookYaw, lookPitch)
     const trailStart = performance.now()
-    const trailUploadBytes = this.tails.drawTips(riders, protectionTick, minimumSpeed, this.trailBodyMatrix, this.arena) + this.tails.flush()
+    const trailUploadBytes = this.tails.drawTips(riders, protectionTick, minimumSpeed, this.trailBodyMatrix) + this.tails.flush()
     const trailUploadMs = performance.now() - trailStart
     this.animateFx(dt)
     const sceneStart = performance.now()

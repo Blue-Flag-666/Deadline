@@ -2,7 +2,7 @@ import { PHYSICS as P, SKILL_BALL, SUDDEN_DEATH_OUTSIDE_TIME, TICK_HZ, readRules
 import { startPowertrain } from './powertrain.ts'
 import { arenaById, rampSurface } from './maps.ts'
 import type { Arena, PickupSpawn, Point, Spawn } from './maps.ts'
-import { clamp, collideVehicles, drive, mix, skillBallHit, trailPoint, wallHit, wallIsAirborneAtHit } from './physics.ts'
+import { bodyAngles, clamp, collideVehicles, drive, mix, skillBallHit, trailPoint, wallHit, wallIsAirborneAtHit } from './physics.ts'
 import { NEUTRAL } from './protocol.ts'
 import type { Elimination, Frame, Input, Rider, Skill, SkillBall, StartData, Trail } from './protocol.ts'
 import { BOT_STEP_TICKS, BotDrivers } from './bots.ts'
@@ -48,7 +48,7 @@ class TrailIndex {
     if (!owned) this.owners.set(trail.owner, owned = new Set())
     owned.add(trail)
     this.count++
-    for (const key of this.keys(trail.a, trail.b, P.wallThickness)) {
+    for (const key of this.keys(trail.a, trail.b, P.wallThickness + P.wallHeight)) {
       const cell = this.cells.get(key) ?? new Set()
       cell.add(trail)
       this.cells.set(key, cell)
@@ -59,7 +59,7 @@ class TrailIndex {
     if (!owned?.delete(trail)) return
     if (!owned.size) this.owners.delete(trail.owner)
     this.count--
-    for (const key of this.keys(trail.a, trail.b, P.wallThickness)) {
+    for (const key of this.keys(trail.a, trail.b, P.wallThickness + P.wallHeight)) {
       const cell = this.cells.get(key)
       cell?.delete(trail)
       if (!cell?.size) this.cells.delete(key)
@@ -97,6 +97,7 @@ export class Match {
   private index = new TrailIndex()
   private removedOwners = new Map<string, number>()
   private eliminatedOwners = new Set<string>()
+  private poses = new Map<string, { pitch: number; roll: number }>()
   private anchors = new Map<string, Point>()
   private recent = new Map<string, Trail[]>()
   private events: Elimination[] = []
@@ -146,6 +147,7 @@ export class Match {
     rider.lives = 0
   }
   private spawn(rider: Rider, point: Spawn, startsAt: number): Rider {
+    this.poses.delete(rider.id)
     this.botDrivers.reset(rider.id)
     const stationaryStart = startsAt > this.tick
     const speed = stationaryStart ? 0 : P.spawnSpeed
@@ -195,11 +197,12 @@ export class Match {
     this.eliminatedOwners.clear()
   }
   private addTrail(rider: Rider, previous: Rider) {
-    const b = trailPoint(this.arena, rider)
+    const pose = this.poses.get(rider.id) ?? { pitch: 0, roll: 0 }
+    const b = trailPoint(this.arena, rider, pose.pitch, pose.roll)
     const anchor = this.anchors.get(rider.id)
-    const a = anchor ?? (previous.alive ? trailPoint(this.arena, previous) : undefined)
+    const a = anchor ?? (previous.alive ? trailPoint(this.arena, previous, pose.pitch, pose.roll) : undefined)
     if (!a) { this.anchors.set(rider.id, b); return }
-    const rise = this.arena.bowlDepth ? b.y - a.y : 0
+    const rise = b.y - a.y
     const run = Math.hypot(b.x - a.x, b.z - a.z)
     if (run < .00001 || (anchor && Math.hypot(run, rise) < P.trailSpacing)) return
     const trail = { id: ++this.trailId, owner: rider.id, team: rider.team, color: rider.color, a, b, until: this.tick + this.rules.trailTime * TICK_HZ }
@@ -340,7 +343,12 @@ export class Match {
       }
       const input = r.bot ? this.botDrivers.input(r, old, this.tick, zone)
         : this.inputs.get(r.id) ?? NEUTRAL
-      return drive(r, input, this.arena, 1 / TICK_HZ, this.minimumSpeed)
+      const next = drive(r, input, this.arena, 1 / TICK_HZ, this.minimumSpeed)
+      const pose = this.poses.get(r.id)
+      const turn = next.yaw - r.yaw
+      this.poses.set(r.id, bodyAngles(this.arena, next, Math.atan2(Math.sin(turn), Math.cos(turn)),
+        1 / TICK_HZ, pose?.pitch ?? 0, pose?.roll ?? 0))
+      return next
     })
     this.riders = moved
     if (!freeDrive && (!suddenDeath || enteringSuddenDeath)) {

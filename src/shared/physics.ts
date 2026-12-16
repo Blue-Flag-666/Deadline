@@ -1,24 +1,48 @@
 import { PHYSICS as P, POWERTRAIN, SKILL_BALL, TICK_HZ } from '../config/defaults.ts'
 import { bowlSlope, rampSurface } from './maps.ts'
 import type { Arena, Point } from './maps.ts'
-import type { Input, Rider, Trail } from './protocol.ts'
+import type { Input, Rider, Trail, TrailPoint } from './protocol.ts'
 import { driveTorque, startPowertrain, stepPowertrain } from './powertrain.ts'
 const DT = 1 / TICK_HZ
 export function clamp(n: number, min: number, max: number) { return Math.max(min, Math.min(max, n)) }
 export function mix(a: number, b: number, t: number) { return a + (b - a) * t }
-export function flightPitch(rider: Rider) {
+export function flightPitch(rider: Pick<Rider, 'vy'|'speed'>) {
   return clamp(-Math.atan2(rider.vy, rider.speed || 1), -.45, .42)
 }
-export function trailPoint(arena: Arena | undefined, rider: Rider): Point {
-  const fx = Math.sin(rider.yaw), fz = Math.cos(rider.yaw)
-  const ground = rider.grounded ? arena : undefined
-  const slope = !rider.grounded ? -Math.tan(flightPitch(rider)) : !ground ? 0 : ground.bowlDepth ? bowlSlope(ground, rider.x, rider.z, fx, fz)
-    : rampSurface(ground, rider.x, rider.z).gradient * fz
-  const run = P.trailAnchor.z / Math.hypot(1, slope)
-  const x = rider.x + fx * run, z = rider.z + fz * run
-  const floor = ground && (ground.bowlDepth || slope) ? rampSurface(ground, x, z).y : -Infinity
-  const y = Number.isFinite(floor) ? floor + P.halfHeight : rider.y + slope * run
-  return { x, y: Math.max(0, y + P.trailAnchor.y), z }
+export function bodyAngles(arena: Arena | undefined, r: Rider, delta: number, dt: number, pitch: number, roll: number) {
+  const bowl = arena?.bowlDepth && r.grounded ? arena : undefined
+  const fx = Math.sin(r.yaw), fz = Math.cos(r.yaw)
+  const tilt = bowl ? -Math.atan(bowlSlope(bowl, r.x, r.z, fx, fz)) : flightPitch(r)
+  const bank = bowl ? Math.atan(bowlSlope(bowl, r.x, r.z, fz, -fx) * Math.cos(tilt)) : 0
+  const lean = clamp(-delta * .14 / dt, -.55, .55)
+  return { pitch: mix(pitch, tilt, 1 - Math.exp(-30 * dt)),
+    roll: mix(roll, bank + lean, 1 - Math.exp(-(bowl ? 32 : 8) * dt)) }
+}
+
+// Same yaw/pitch/roll order as the bike transform. Capture fresh axes per
+// sample so an old segment never reads the current rider's orientation.
+export function trailPoint(arena: Arena | undefined, r: Pick<Rider, 'x'|'y'|'z'|'yaw'|'grounded'|'vy'|'speed'>,
+  pitch?: number, roll = 0): TrailPoint {
+  const s = Math.sin(r.yaw), c = Math.cos(r.yaw)
+  if (pitch === undefined) {
+    const slope = arena && r.grounded ? (arena.bowlDepth ? bowlSlope(arena, r.x, r.z, s, c)
+      : rampSurface(arena, r.x, r.z).gradient * c) : 0
+    pitch = r.grounded ? -Math.atan(slope) : flightPitch(r)
+  }
+  const sp = Math.sin(pitch), cp = Math.cos(pitch), sr = Math.sin(roll), cr = Math.cos(roll)
+  const up = { x: -c * sr + s * sp * cr, y: cp * cr, z: s * sr + c * sp * cr }
+  const right = { x: c * cr + s * sp * sr, y: cp * sr, z: -s * cr + c * sp * sr }
+  const { y, z } = P.trailAnchor
+  const p = { x: r.x + s * cp * z + up.x * y, y: r.y - sp * z + up.y * y,
+    z: r.z + c * cp * z + up.z * y, up, right }
+  if (arena?.bowlDepth && r.grounded) {
+    const gx = bowlSlope(arena, r.x, r.z, 1, 0), gz = bowlSlope(arena, r.x, r.z, 0, 1)
+    const lift = P.halfHeight / Math.hypot(gx, 1, gz)
+    p.x -= gx * lift
+    p.y += lift - P.halfHeight
+    p.z -= gz * lift
+  }
+  return p
 }
 export function skillBallHit(start: Point, end: Point, center: Point) {
   const x = start.x - center.x, y = start.y - center.y, z = start.z - center.z
@@ -269,16 +293,54 @@ export function collideVehicles(a: Rider, b: Rider) {
   }
   return true
 }
+// Sweep the rider box against a triangle of the tilted ribbon. Intersect
+// the time intervals on the box axes, triangle normal and edge cross axes.
+function sweepTriangle(start: Point, end: Point, a: Point, b: Point, c: Point, radius: number) {
+  let enter = 0, exit = 1
+  const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z
+  function axis(x: number, y: number, z: number) {
+    const pad = (radius + P.wallThickness / 2) * (Math.abs(x) + Math.abs(z))
+      + (P.halfHeight + P.wallThickness / 2) * Math.abs(y)
+    const u = x * a.x + y * a.y + z * a.z, v = x * b.x + y * b.y + z * b.z, w = x * c.x + y * c.y + z * c.z
+    const origin = x * start.x + y * start.y + z * start.z
+    const low = Math.min(u, v, w) - origin - pad, high = Math.max(u, v, w) - origin + pad
+    const rate = dx * x + dy * y + dz * z
+    if (Math.abs(rate) < 1e-10) return low <= 0 && high >= 0
+    enter = Math.max(enter, (rate > 0 ? low : high) / rate)
+    exit = Math.min(exit, (rate > 0 ? high : low) / rate)
+    return enter <= exit
+  }
+  function edge(x: number, y: number, z: number) {
+    return axis(0, z, -y) && axis(-z, 0, x) && axis(y, -x, 0)
+  }
+  const x = b.x - a.x, y = b.y - a.y, z = b.z - a.z
+  const i = c.x - a.x, j = c.y - a.y, k = c.z - a.z
+  if (axis(1, 0, 0) && axis(0, 1, 0) && axis(0, 0, 1)
+    && axis(y * k - z * j, z * i - x * k, x * j - y * i)
+    && edge(x, y, z) && edge(i, j, k) && edge(i - x, j - y, k - z)) return enter
+  return Infinity
+}
+function wallTop(p: TrailPoint) {
+  const up = p.up ?? { x: 0, y: 1, z: 0 }
+  return { x: p.x + up.x * P.wallHeight, y: p.y + up.y * P.wallHeight, z: p.z + up.z * P.wallHeight }
+}
 // Parametric segment clipping against a convex volume. The wall has sloped
 // top/bottom planes and a bounded horizontal footprint, shared with rendering.
 export function wallHit(start: Point, end: Point, trail: Trail, margin = 0): number | undefined {
   const radius = P.radius + margin
   // Reject segments outside the expanded horizontal bounds before clipping against the sloped planes.
-  const pad = radius * Math.SQRT2 + P.wallThickness / 2
+  const tilted = (trail.a.up?.y ?? 1) < .999999 || (trail.b.up?.y ?? 1) < .999999
+  const pad = radius * Math.SQRT2 + P.wallThickness / 2 + (tilted ? P.wallHeight : 0)
   if (Math.max(start.x, end.x) < Math.min(trail.a.x, trail.b.x) - pad
       || Math.min(start.x, end.x) > Math.max(trail.a.x, trail.b.x) + pad
       || Math.max(start.z, end.z) < Math.min(trail.a.z, trail.b.z) - pad
       || Math.min(start.z, end.z) > Math.max(trail.a.z, trail.b.z) + pad) return
+  if (tilted) {
+    const topA = wallTop(trail.a), topB = wallTop(trail.b)
+    const hit = Math.min(sweepTriangle(start, end, trail.a, trail.b, topA, radius),
+      sweepTriangle(start, end, topA, trail.b, topB, radius))
+    return Number.isFinite(hit) ? hit : undefined
+  }
   const dx = trail.b.x - trail.a.x
   const dz = trail.b.z - trail.a.z
   const length = Math.hypot(dx, dz)

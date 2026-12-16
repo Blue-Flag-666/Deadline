@@ -10,7 +10,8 @@ type SkillState = { held?: Skill; usedSeq?: number }
 export type Rider = Driver & Point & { yaw: number; vx: number; vz: number; vy: number; speed: number;
   grounded: boolean; lives: number; alive: boolean; out: number; protectedUntil: number;
   respawnAt: number; ack: number; kills: number; powertrain?: Powertrain; skill?: SkillState }
-export type Trail = { id: number; owner: string; team: number; color?: number; a: Point; b: Point; until: number }
+export type TrailPoint = Point & { up?: Point; right?: Point }
+export type Trail = { id: number; owner: string; team: number; color?: number; a: TrailPoint; b: TrailPoint; until: number }
 export type Elimination = { id: number; tick: number; victim: string; killer?: string;
   reason: 'trail' | 'outside' | 'stall' | 'disconnect'; team: number; color?: number; position: Point; airborne?: boolean }
 export type Frame = { tick: number; time: number; round: number; phase: 'countdown' | 'playing' | 'break' | 'finished';
