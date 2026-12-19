@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { DEVICE_BENCHMARK_RULES } from '../src/config/defaults.ts'
 
 const chrome = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 const entry = new URL(process.env.DEADLINE_STATIC_TEST_URL ?? 'https://sites.b-f.fun/deadline/')
@@ -58,9 +59,14 @@ async function benchmark(send, evaluate) {
       input.value=String(cap); input.dispatchEvent(new Event('input',{bubbles:true}));
     }
     document.querySelector('#close-panel').click();
-    document.querySelector('#solo').click(); Object.entries({'bots':7,'rule-lives':999,'rule-rounds':1,'rule-trailTime':600,
-    'rule-shrinkStart':${Math.max(30, Math.floor(duration * .68))},'rule-shrinkDuration':20,'rule-shrinkHold':10,
-    'rule-shrinkSpeed':.22,'rule-respawnTime':.3}).forEach(([name,value])=>document.querySelector('[name='+name+']').value=value);
+    document.querySelector('#solo').click();
+    document.querySelector('[name=bots]').value=7;
+    const rules=${JSON.stringify({ ...DEVICE_BENCHMARK_RULES, shrinkStart: duration < 120 ? Math.max(30, Math.floor(duration * .68))
+      : duration - (900 - DEVICE_BENCHMARK_RULES.shrinkStart) })};
+    for (const [name,value] of Object.entries(rules)) {
+      const field=document.querySelector('[name=rule-'+name+']');
+      if (typeof value==='boolean') field.checked=value; else field.value=value;
+    }
     document.querySelector('#match-form').requestSubmit(); true`)
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87 })
   await eventually(() => evaluate("!document.querySelector('#hud')?.hidden && Number(document.querySelector('#speed').textContent)>0"), 'benchmark start')

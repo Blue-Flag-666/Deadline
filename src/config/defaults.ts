@@ -43,7 +43,8 @@ export const DEFAULT_RULES = {
 }
 export const DEVICE_BENCHMARK_RULES = {
   lives: 999, rounds: 1, trailTime: 600, shrinking: true, friendlyFire: false,
-  shrinkStart: 612, shrinkDuration: 20, shrinkHold: 10, shrinkSpeed: .22, respawnTime: .3,
+  // Keep all seats respawning until the final seconds of the 15-minute run.
+  shrinkStart: 866, shrinkDuration: 20, shrinkHold: 2, shrinkSpeed: .22, respawnTime: .3,
 } satisfies Partial<typeof DEFAULT_RULES>
 export const POWERTRAIN = {
   idle: 1500, redline: 10800, fullLoadUpshift: 10350, lightLoadUpshift: 6500,

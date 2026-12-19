@@ -30,7 +30,8 @@ function section(out: Float32Array, i: number, p: TrailPoint, side: number, heig
 function allocateTile(mesh: Mesh, positions: Float32Array) {
   const count = positions.length / stride
   const colors = new Float32Array(count * geometry.colors!.length)
-  const indices = new Uint32Array(count * geometry.indices!.length)
+  const Index = positions.length / 3 > 65535 ? Uint32Array : Uint16Array
+  const indices = new Index(count * geometry.indices!.length)
   for (let k = 0; k < count; k++) {
     colors.set(geometry.colors!, k * geometry.colors!.length)
     for (let i = 0; i < geometry.indices!.length; i++) {
@@ -44,9 +45,11 @@ function allocateTile(mesh: Mesh, positions: Float32Array) {
 const tipGeometry = wallGeometry(wallProfile.flatMap<WallRow>((row, index) => {
   const next = wallProfile[index + 1]
   if (!next) return [row]
-  return Array.from({ length: 4 }, (_, part): WallRow => [
-    row[0] + (next[0] - row[0]) * part / 4,
-    row[1] + (next[1] - row[1]) * part / 4,
+  // Only the tire's shoulders need closely spaced samples.
+  const steps = index === 0 || index === wallProfile.length - 2 ? 4 : 2
+  return Array.from({ length: steps }, (_, part): WallRow => [
+    row[0] + (next[0] - row[0]) * part / steps,
+    row[1] + (next[1] - row[1]) * part / steps,
   ])
 }), [0, .5, 1])
 const tipLayout = tipGeometry.positions!
@@ -76,16 +79,12 @@ function wallGeometry(profile = wallProfile, stations = [0, 1]) {
       }
     }
   }
-  for (const y of [0, P.wallHeight]) {
-    const base = positions.length / 3
-    const x = P.wallThickness / 2
-    for (const z of stations) {
-      positions.push(-x, y, z, x, y, z)
-      colors.push(edge, edge, edge, 1, edge, edge, edge, 1)
-    }
+  // The unlit caps share both position and tint with the outer rows.
+  const opposite = profile.length * stations.length
+  for (const base of [0, opposite - stations.length]) {
     for (let k = 0; k < stations.length - 1; k++) {
-      const i = base + k * 2
-      indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3)
+      const i = base + k, j = i + opposite
+      indices.push(i, j, i + 1, i + 1, j, j + 1)
     }
   }
   const result = new VertexData()
@@ -205,11 +204,15 @@ export class TrailMeshes {
           layout[i], layout[i + 1], dz / length, -dx / length)
       }
       const pad = P.wallHeight + P.wallThickness
-      for (const p of [a, b]) {
-        tile.min.minimizeInPlaceFromFloats(p.x - pad, p.y - pad, p.z - pad)
-        tile.max.maximizeInPlaceFromFloats(p.x + pad, p.y + pad, p.z + pad)
+      const { min, max } = tile
+      const x0 = Math.min(a.x, b.x) - pad, x1 = Math.max(a.x, b.x) + pad
+      const y0 = Math.min(a.y, b.y) - pad, y1 = Math.max(a.y, b.y) + pad
+      const z0 = Math.min(a.z, b.z) - pad, z1 = Math.max(a.z, b.z) + pad
+      if (x0 < min.x || y0 < min.y || z0 < min.z || x1 > max.x || y1 > max.y || z1 > max.z) {
+        min.minimizeInPlaceFromFloats(x0, y0, z0)
+        max.maximizeInPlaceFromFloats(x1, y1, z1)
+        tile.boundsDirty = true
       }
-      tile.boundsDirty = true
       tile.slots.push(trail.id)
       this.segments.set(trail.id, { tile, index, owner: trail.owner })
       this.ends.set(trail.owner, trail)
