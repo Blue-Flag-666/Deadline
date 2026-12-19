@@ -45,11 +45,12 @@ export type RenderTiming = { drawCalls: number; trailUploadMs: number; trailUplo
   gpuFrameMs?: number; gpuPassMs?: number }
 type Grips = { left: Vector3; right: Vector3; leftYaw?: number; rightYaw?: number }
 type Bike = { root: TransformNode; body: TransformNode; wheels: TransformNode[]; yaw: number; grounded: boolean; suspension: number;
+  detail?: TransformNode; low?: TransformNode; distant: boolean;
   cockpit: Vector3; steering?: TransformNode;
   shadowCasters: Mesh[]; runningLights?: StandardMaterial; lightColor: Color3; brakeLight?: StandardMaterial; brakeGlow: number;
   driver?: BikeDriver }
 type ShoulderRig = { bone: TransformNode; rest: Vector3; axis: Vector3; target: Vector3; side: number; length: number }
-type BikeDriver = { root: TransformNode; detail: TransformNode; low?: TransformNode; distant: boolean; head: TransformNode[]; eye?: Vector3;
+type BikeDriver = { root: TransformNode; detail: TransformNode; low?: TransformNode; head: TransformNode[]; eye?: Vector3;
   neck?: TransformNode; collar?: TransformNode;
   arms: { pivot: TransformNode; grip: Vector3; direction: Vector3; hand?: TransformNode; wristYaw: number; shoulder?: ShoulderRig }[] }
 type FxParticles = { mesh: Mesh; transforms: Float32Array; velocities: Vector3[] }
@@ -823,6 +824,7 @@ export class View {
       return node
     }
     let steering: TransformNode | undefined
+    let detail: TransformNode | undefined, low: TransformNode | undefined
     if (this.bikeModel) {
       const model = this.bikeModel.instantiateModelsToScene(name => name, false, { doNotInstantiate: true })
       for (const node of model.rootNodes) node.parent = body
@@ -832,6 +834,15 @@ export class View {
         else if (/headlamp lens/i.test(mesh.name)) mesh.material = white
       }
       const descendants = body.getDescendants()
+      const distant = descendants.find(node => node.name === 'bike_low')
+      if (distant instanceof TransformNode) {
+        detail = new TransformNode('detailed chassis', this.scene)
+        detail.parent = body
+        for (const node of model.rootNodes) node.parent = detail
+        low = distant
+        low.setParent(body)
+        low.setEnabled(false)
+      }
       const marker = descendants.find(node => node.name === 'camera_first')
       if (marker instanceof TransformNode) { marker.computeWorldMatrix(true); cockpit = marker.getAbsolutePosition().clone() }
       const mount = descendants.find(node => node.name === 'steering_pivot')
@@ -854,6 +865,7 @@ export class View {
       }
       if (mount instanceof TransformNode) {
         steering = steeringPivot(inBody(mount))
+        if (detail) steering.parent = detail
         mount.setParent(steering)
       }
       for (const node of descendants) {
@@ -910,12 +922,12 @@ export class View {
     const brakeLight = rearLenses.length ? this.mat('brake lens', NEON_LIGHT.tailColor, 1).clone(id + '-brake light') : undefined
     for (const lens of rearLenses) lens.material = brakeLight!
     const lights = meshes.filter(mesh => mesh.material === neon)
-    const shadowCasters = meshes.filter(mesh => mesh.material !== neon && mesh.material !== brakeLight)
+    const shadowCasters = meshes.filter(mesh => mesh.material !== neon && mesh.material !== brakeLight && mesh.material !== white)
     for (const mesh of shadowCasters) this.shadow?.addShadowCaster(mesh, false)
     const runningLights = lights.length ? neon.clone(id + '-running lights') : undefined
     for (const light of lights) light.material = runningLights!
     const bike: Bike = { root, body, wheels, yaw: 0, grounded: true, suspension: 0, cockpit, steering, shadowCasters, driver,
-      runningLights, lightColor: neon.emissiveColor, brakeLight, brakeGlow: 0 }
+      detail, low, distant: false, runningLights, lightColor: neon.emissiveColor, brakeLight, brakeGlow: 0 }
     this.bikes.set(id, bike)
     return bike
   }
@@ -990,19 +1002,25 @@ export class View {
     }
     const neck = descendants.find(node => node.name === 'driver_neck')
     const collar = descendants.find(node => node.name === 'rider_collar')
-    return { root, detail, low, distant: false, head, eye, arms,
+    return { root, detail, low, head, eye, arms,
       collar: collar instanceof TransformNode ? collar : undefined,
       neck: neck instanceof TransformNode ? neck : undefined }
   }
-  private selectDriverDetail(driver: BikeDriver, x: number, y: number, z: number, cockpit: boolean) {
-    if (!driver.low) return
+  private selectDetail(bike: Bike, { x, y, z }: Rider, focused: boolean) {
+    if (!bike.low && !bike.driver?.low) return
     const eye = this.camera.position
     const distanceSquared = (x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2
-    const distant = !cockpit && distanceSquared > (driver.distant ? 36 : 44) ** 2
-    if (distant === driver.distant) return
-    driver.distant = distant
-    driver.detail.setEnabled(!distant)
-    driver.low.setEnabled(distant)
+    // At 90° horizontal FOV the side profile covers about 60 pixels here.
+    const range = clamp(this.engine.getRenderWidth() * .022, 21, 48)
+    const distant = !focused && distanceSquared > (bike.distant ? range * .82 : range) ** 2
+    if (distant === bike.distant) return
+    bike.distant = distant
+    bike.detail?.setEnabled(!distant)
+    bike.low?.setEnabled(distant)
+    if (bike.driver?.low) {
+      bike.driver.detail.setEnabled(!distant)
+      bike.driver.low.setEnabled(distant)
+    }
   }
   private poseDriver(bike: Bike) {
     if (!bike.driver) return
@@ -1158,6 +1176,7 @@ export class View {
       bike.driver?.root.setEnabled(r.alive)
       bike.root.setEnabled(r.alive)
       if (!r.alive) continue
+      this.selectDetail(bike, r, r.id === follow)
       const lightPulse = protectionLeft > 0 ? .69 + .31 * Math.cos(protectionLeft * 5 * Math.PI / TICK_HZ) : 1
       if (bike.runningLights) bike.lightColor.scaleToRef(lightPulse, bike.runningLights.emissiveColor)
       if (bike.brakeLight) {
@@ -1175,8 +1194,7 @@ export class View {
         // Pull the collar behind the eye without clipping nearby gloves or arms.
         if (bike.driver.collar) bike.driver.collar.position.z = cockpit ? -.145 : 0
         for (const part of bike.driver.head) if (part.isEnabled(false) === cockpit) part.setEnabled(!cockpit)
-        this.selectDriverDetail(bike.driver, r.x, r.y, r.z, cockpit)
-        if (!bike.driver.distant) this.poseDriver(bike)
+        if (!bike.distant || !bike.driver.low) this.poseDriver(bike)
       }
       if (!bike.grounded && r.grounded) bike.suspension = -.21
       bike.grounded = r.grounded
@@ -1195,8 +1213,10 @@ export class View {
         bike.root.position.y -= P.halfHeight
         bike.root.position.addInPlace(up.scale(P.halfHeight))
       }
-      const wheelSpin = Quaternion.RotationAxis(Vector3.Right(), r.speed * dt / .43)
-      for (const wheel of bike.wheels) wheel.rotationQuaternion?.multiplyInPlace(wheelSpin)
+      if (!bike.distant || !bike.low) {
+        const wheelSpin = Quaternion.RotationAxis(Vector3.Right(), r.speed * dt / .43)
+        for (const wheel of bike.wheels) wheel.rotationQuaternion?.multiplyInPlace(wheelSpin)
+      }
       bike.yaw = r.yaw
     }
     if (this.arena) {

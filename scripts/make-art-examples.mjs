@@ -572,6 +572,34 @@ for (const [name, z, width] of [['front_wheel', frontZ, .174], ['rear_wheel', re
       .sort(([a], [b]) => a - b), 80, 1),
   ]), 'accent')
 }
+// A distant bike occupies about 60 pixels. Reuse the exact shell and wheel
+// profiles but omit switchgear and bake the rotationally symmetric wheels.
+const distantBike = vector.node('bike_low', [0, 0, 0])
+const simpleHull = hull.filter((_, i) => !(i % 3))
+const simpleKeel = keel.filter((_, i) => !(i % 3))
+const wheelProfiles = [[frontZ, .174], [rearZ, .208]]
+const axleY = .433 - PHYSICS.halfHeight
+vector.indexedShape('distant chassis', [0, 0, 0], [
+  bodySurface(simpleHull, 16), bodySurface(simpleKeel, 12),
+  bodySurface(saddle.filter((_, i) => !(i % 5)), 10),
+  ...sides.map((side, i) => tube(stem(side, 0), gripEnds[i], .026, 6)),
+  ...wheelProfiles.map(([z, w]) => placed(turnedSurface([
+    [-w, .333], [-w + .035, .407], [-.06, .43], [.06, .43], [w - .035, .407],
+    [w, .333], [w + .008, .28], [w - .03, .262], [-w + .03, .262], [-w - .008, .28], [-w, .333],
+  ], 24, 1), [0, axleY, z])),
+], 'black', distantBike)
+vector.indexedShape('distant accent', [0, 0, 0], sides.flatMap(side => [
+  contour(simpleHull, -.89, .79, z => side * (1.83 + .38 * Math.sin(5 * z)), .22, .012, 2),
+  contour(simpleKeel, -.25, .61, z => side * (1.12 + .18 * Math.sin(5 * z)), .14, .011, 2),
+  ...wheelProfiles.flatMap(([z, w]) => [
+    placed(turnedSurface([[-.005, .279], [.005, .307], [-.005, .328]], 24, 1), [side * (w + .016), axleY, z]),
+    placed(turnedSurface([[-.024, .432], [.024, .432]], 24, 1), [side * .062, axleY, z]),
+  ]),
+]), 'accent', distantBike)
+vector.indexedShape('distant headlamp lenses', [0, 0, 0], sides.map(side =>
+  contour(hull, .74, .826, side * 1.52, .26, .009, 2)), 'lens', distantBike)
+vector.indexedShape('distant brake lens', [0, 0, 0], sides.map(side =>
+  contour(hull, -.94, -.819, side * 1.09, .68, .011, 2)), 'lens', distantBike)
 await vector.save('models/vector.glb')
 
 const rider = asset()

@@ -49,7 +49,7 @@
 
 资源入口为 `public/art/manifest.json`，相对 URL 从网站根目录解析。模型以 GLB 保存，原点和碰撞尺寸以米为单位。清单的 `theme` 更换场地色彩，`engineAudio` 与 `explosion.sound` 可引用放在 `public/art/` 下的本地音频。未指定音频时使用内置合成音。
 
-- **车模**含 `front_wheel`、`rear_wheel`、`camera_first`、`trail_origin` 四个节点。按游戏坐标，车头朝 +Z，Y 向上，车体原点距平地 0.53 米。GLB 导入器会执行左右手坐标转换，可参考 `scripts/make-art-examples.mjs` 的导出。尾流挂点与共享物理的 `PHYSICS.trailAnchor` 一致。名称包含 `glow` 或 `accent` 的网格使用队伍发光色。
+- **车模**含 `front_wheel`、`rear_wheel`、`camera_first`、`trail_origin` 四个节点。按游戏坐标，车头朝 +Z，Y 向上，车体原点距平地 0.53 米。GLB 导入器会执行左右手坐标转换，可参考 `scripts/make-art-examples.mjs` 的导出。尾流挂点与共享物理的 `PHYSICS.trailAnchor` 一致。名称包含 `glow` 或 `accent` 的网格使用队伍发光色。可选的 `bike_low` 节点容纳整车的远景简化模型，省略时全程使用原模型。
 - **驾驶员**由清单的 `driver` 指定。第一、第三人称共用驾驶员模型。可将头盔和面罩放在 `driver_head` 节点下，游戏会在第一人称隐藏它。可用 `driver_eye` 指定眼位。前臂放在 `rider_forearm_left`、`rider_forearm_right`，节点原点为肘部，前臂沿 +Z 延伸至长度 1。将手套放在 `rider_hand_left`、`rider_hand_right`，原点为手掌握点，转向时游戏会把手套和前臂一起对齐到握把。将 `driver` 设为 `null` 可隐藏驾驶员，省略时沿用内置模型。
 - 同一个驾驶员 GLB 可选用 `driver_full` 和 `driver_low` 两个分组提供近、远模型。远处模型保持同一姿势和队伍光带，可用较少的材质网格；两组都存在时才会切换。
 - 名称含 `brake lens` 的车模网格用作红色尾灯，亮度随刹车输入变化。
