@@ -10,8 +10,7 @@ import type { Driver, Elimination, Frame, Input, Lobby, Rider, StartData, Trail 
 import { Controls, autoGraphics, defaults, getPad, listPads, padDeviceKey, padLabel, pressedPadCodes, readPreferences, savePreferences, touchDevice } from './client/input.ts'
 import type { Action, MenuAction, Preferences, TouchAction } from './client/input.ts'
 import { MenuPad, navigateMenuByKey } from './client/menuPad.ts'
-import { View } from './client/render.ts'
-import type { RenderTiming } from './client/render.ts'
+import type { RenderTiming, View } from './client/render.ts'
 import { loadArt } from './client/art.ts'
 import { Audio } from './client/audio.ts'
 import { Connection } from './client/network.ts'
@@ -25,6 +24,7 @@ const wordmarkLetters = [...'DEADLINE'].map(letter =>
 $('app').innerHTML = `
   <canvas id="world" aria-label="3D 竞技场"></canvas>
   <main id="home">
+    <div id="loading" role="progressbar" aria-label="正在加载竞技场"></div>
     <section class="hero">
       <div class="hero-copy">
         <h1 class="wordmark" aria-label="DEADLINE">
@@ -358,8 +358,14 @@ function setupSolo() {
   }
 }
 async function solo(start: StartData) {
+  const submit = dialog.querySelector<HTMLButtonElement>('#match-form [type=submit], #rematch')
   try {
+    if (!canvas.classList.contains('render-ready') && submit) {
+      submit.disabled = true
+      status('正在加载竞技场…')
+    }
     await renderReady
+    if (submit && (!dialog.open || !submit.isConnected)) return
     void audio?.unlock().catch(console.warn)
     connection.close()
     lobby = undefined
@@ -373,6 +379,7 @@ async function solo(start: StartData) {
     worker.postMessage({ kind: 'start', start })
     syncRacingActivity()
   } catch (error) { status((error as Error).message) }
+  finally { if (submit) submit.disabled = false }
 }
 function openLanes() {
   if (!roomAvailable) {
@@ -1625,8 +1632,21 @@ void refreshRoomServer().then(() => {
   if (invite) openLanes()
   connection.restore(invite)
 })
-renderReady = loadArt().then(async art => {
+const artReady = loadArt().then(art => {
   audio = new Audio(art)
+  // Let the browser transfer the two GLBs while it parses the engine.
+  for (const path of [art.bike, art.driver]) {
+    if (!path) continue
+    const link = document.createElement('link')
+    link.rel = 'preload'
+    link.as = 'fetch'
+    link.crossOrigin = 'anonymous'
+    link.href = path
+    document.head.append(link)
+  }
+  return art
+})
+renderReady = Promise.all([artReady, import('./client/render.ts')]).then(async ([art, { View }]) => {
   const renderer = await View.create(canvas, art, preferences.graphics, new URLSearchParams(location.search).get('gpuTiming') === '1')
   canvas = renderer.engine.getRenderingCanvas() ?? canvas
   renderer.engine.onContextLostObservable.add(() => toast('图形上下文已丢失，等待浏览器恢复'))
@@ -1636,20 +1656,21 @@ renderReady = loadArt().then(async art => {
   renderer.menu(0)
   await renderer.scene.whenReadyAsync()
   canvas.classList.add('render-ready')
+  $('loading').hidden = true
   const webGpu = renderer.engine.isWebGPU
   const fallback = !webGpu && preferences.graphics.backend === 'webgpu'
   canvas.dataset.runtime = (webGpu ? 'WEBGPU' : 'WEBGL 2') + ' · 准备就绪' + (fallback ? '（WebGPU 不可用）' : '')
   canvas.dataset.gpu = JSON.stringify(renderer.adapterInfo())
   return renderer
 }).catch(error => {
-  toast((error as Error).message)
+  $('loading').hidden = true
+  status('无法加载竞技场，请检查网络和浏览器的硬件加速设置。' + (error as Error).message)
   throw error
 })
 void renderReady.catch(() => {})
 requestAnimationFrame(animation)
 if (import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    void navigator.serviceWorker.register(new URL('sw.js', siteRoot)).catch(console.warn)
-  })
+  // Don't compete with the current frame's models and shaders on a cold connection.
+  void renderReady.then(() => navigator.serviceWorker.register(new URL('sw.js', siteRoot))).catch(console.warn)
 }
 

@@ -229,11 +229,8 @@ export class View {
     return engine.isWebGPU ? engine.getInfo?.() : (engine as Engine).getGlInfo()
   }
   async loadModel(url: string) {
-    const [{ LoadAssetContainerAsync }] = await Promise.all([
-      import('@babylonjs/core/Loading/sceneLoader'),
-      import('@babylonjs/loaders/glTF/2.0'),
-    ])
-    return LoadAssetContainerAsync(url, this.scene, { pluginExtension: '.glb' })
+    const { loadGlb } = await import('./models.ts')
+    return loadGlb(url, this.scene)
   }
   private mat(name: string, color: string, emission = 0, alpha = 1) {
     const key = [name, color, emission, alpha].join(':')

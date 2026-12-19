@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { brotliCompressSync, constants } from 'node:zlib'
 
 function buildHash() {
   const sha = process.env.WORKERS_CI_COMMIT_SHA?.trim()
@@ -14,12 +15,50 @@ function buildHash() {
   }
 }
 
+const chunks = new Map<string, string>()
+
 export default defineConfig({
     base: './',
     define: { 'import.meta.env.VITE_BUILD_HASH': JSON.stringify(buildHash()) },
-    build: { chunkSizeWarningLimit: 1200, target: 'es2022' },
+    build: {
+      target: 'es2022',
+      chunkSizeWarningLimit: 1200,
+      rollupOptions: {
+        output: {
+          onlyExplicitManualChunks: true,
+          manualChunks(id, { getModuleIds, getModuleInfo }) {
+            // Otherwise Vite imports the preload helper from the build-specific app entry,
+            // changing the engine's content hash on every unrelated UI update.
+            if (id.includes('vite/preload-helper')) return 'preload'
+            if (id.endsWith('/src/client/models.ts')) return 'glb'
+            if (!id.includes('/@babylonjs/')) return
+            // Keep static dependencies (including shader registration) with the first pack that needs them.
+            // Dynamic imports below each root can then load together without introducing cycles.
+            if (!chunks.size) {
+              const ids = [...getModuleIds()]
+              const pack = (name: string, roots: RegExp) => {
+                const queue = new Set(ids.filter(key => roots.test(key)))
+                for (const key of queue) {
+                  if (chunks.has(key)) continue
+                  chunks.set(key, name)
+                  for (const dep of getModuleInfo(key)?.importedIds ?? []) queue.add(dep)
+                }
+              }
+              pack('babylon', /\/src\/client\/render\.ts$/)
+              pack('glb', /\/(src\/client\/models\.ts|pbrMaterial\.js|pbrMaterialLoadingAdapter\.js|ExtrasAsMetadata\.js)$/)
+              pack('webgpu', /\/Engines\/(webgpuEngine|WebGPU\/Extensions\/index)\.js$/)
+            }
+            if (chunks.has(id)) return chunks.get(id)
+            if (id.includes('/@babylonjs/core/Shaders/')) return 'glsl'
+            if (id.includes('/@babylonjs/core/ShadersWGSL/')) return 'wgsl'
+            return 'babylon-optional'
+          },
+        },
+      },
+    },
     plugins: [{
       name: 'deadline-offline',
+      buildStart() { chunks.clear() },
       generateBundle(_, bundle) {
         const publicDir = resolve('public')
         const publicFiles = existsSync(publicDir) ? readdirSync(publicDir, { recursive: true, withFileTypes: true })
@@ -64,7 +103,13 @@ self.addEventListener('fetch', event => {
 })
 `
         const version = createHash('sha256').update(worker)
-        for (const file of publicFiles) version.update(readFileSync(resolve(publicDir, file)))
+        for (const file of publicFiles) {
+          const data = readFileSync(resolve(publicDir, file))
+          version.update(data)
+          // The Worker negotiates these variants. Cache Storage needs only the original URLs.
+          if (file.endsWith('.glb')) this.emitFile({ type: 'asset', fileName: file + '.br',
+            source: brotliCompressSync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 8 } }) })
+        }
         this.emitFile({ type: 'asset', fileName: 'sw.js', source: `const VERSION = ${JSON.stringify(version.digest('hex').slice(0, 12))}\n${worker}` })
       },
     }],

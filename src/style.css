@@ -55,6 +55,11 @@ button:disabled { cursor: default; opacity: .47 }
 .color-picker input:enabled:hover { background-color: #d7effc14 }
 #world { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; opacity: 0 }
 #world.render-ready { opacity: 1 }
+#loading { position: absolute; inset: auto 0 0; height: 3px; background: #69edfb18; overflow: hidden }
+#loading::after { content: ''; display: block; height: 100%; width: 40%; background: linear-gradient(90deg,transparent,#70edff,#ab84ff,transparent);
+  animation: load-arena 1.3s ease-in-out infinite alternate }
+@keyframes load-arena { to { transform: translateX(150%) } }
+@media (prefers-reduced-motion: reduce) { #loading::after { width: 100%; animation: none } }
 #home { position: fixed; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr); isolation: isolate }
 #home::before {
   content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;

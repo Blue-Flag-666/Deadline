@@ -40,7 +40,7 @@ export class RoomSignal {
 }
 
 export default {
-  fetch(request, env) {
+  async fetch(request, env) {
     const url = new URL(request.url)
     if (url.pathname === '/' || url.pathname === base) {
       url.pathname = base + '/'
@@ -58,6 +58,28 @@ export default {
     }
     url.pathname = url.pathname.slice(base.length)
     if (url.pathname === '/') url.pathname = '/index.html'
-    return env.ASSETS.fetch(new Request(url, request))
+    if (url.pathname.endsWith('.glb') && !request.headers.has('Range') && ['GET', 'HEAD'].includes(request.method)) {
+      const encodings = request.cf?.clientAcceptEncoding ?? request.headers.get('Accept-Encoding') ?? ''
+      if (encodings.split(',').some(token => token.trim().toLowerCase() === 'br')) {
+        const variant = new URL(url)
+        variant.pathname += '.br'
+        const encoded = await env.ASSETS.fetch(new Request(variant, request))
+        if (encoded.status === 200 || encoded.status === 304) {
+          const headers = new Headers(encoded.headers)
+          headers.set('Content-Type', 'model/gltf-binary')
+          headers.set('Content-Encoding', 'br')
+          headers.set('Vary', 'Accept-Encoding')
+          return new Response(encoded.body, { status: encoded.status, headers, encodeBody: 'manual' })
+        }
+      }
+    }
+    const asset = await env.ASSETS.fetch(new Request(url, request))
+    if (asset.ok && (url.pathname.startsWith('/assets/') || url.pathname.endsWith('.glb'))) {
+      const headers = new Headers(asset.headers)
+      if (url.pathname.endsWith('.glb')) headers.set('Vary', 'Accept-Encoding')
+      else headers.set('Cache-Control', 'public, max-age=31536000, immutable')
+      return new Response(asset.body, { status: asset.status, headers })
+    }
+    return asset
   },
 }
