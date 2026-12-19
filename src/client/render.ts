@@ -119,6 +119,7 @@ export class View {
   private bikeModel?: Awaited<ReturnType<typeof import('@babylonjs/core/Loading/sceneLoader').LoadAssetContainerAsync>>
   private driverModel?: View['bikeModel']
   modelSource = 'builtin'
+  driverSource = 'none'
   arenaModelSource = 'builtin'
   private arenaModel?: View['bikeModel']
   private levelRevision = 0
@@ -219,6 +220,7 @@ export class View {
       } catch (error) { view.bikeModel?.dispose(); view.bikeModel = undefined; console.warn(error) }
     }
     view.driverModel = await driverModel
+    if (view.driverModel && art.driver) view.driverSource = art.driver
     lightBikeFinishes(view.scene, [view.bikeModel, view.driverModel])
     return view
   }

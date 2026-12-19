@@ -65,9 +65,21 @@ export default defineConfig({
           .filter(item => item.isFile()).map(item => resolve(item.parentPath, item.name).slice(publicDir.length + 1).replaceAll('\\', '/')) : []
         const assets = [...Object.keys(bundle), ...publicFiles]
         if (!assets.includes('index.html')) assets.push('index.html')
+        const version = createHash('sha256')
+        const integrity: Record<string, string> = {}
+        for (const file of publicFiles) {
+          const data = readFileSync(resolve(publicDir, file))
+          version.update(data)
+          if (!file.endsWith('.glb')) continue
+          // Verify decoded bytes before replacing a working offline installation.
+          integrity[file] = 'sha256-' + createHash('sha256').update(data).digest('base64')
+          this.emitFile({ type: 'asset', fileName: file + '.br',
+            source: brotliCompressSync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 8 } }) })
+        }
         const worker = `
 const BASE = new URL(self.registration.scope).pathname
 const FILES = new Set(${JSON.stringify(assets)}.map(path => BASE + path))
+const MODELS = ${JSON.stringify(integrity)}
 const CACHE_PREFIX = BASE === '/' ? 'deadline-' : 'deadline@' + BASE + ':'
 const CACHE = CACHE_PREFIX + VERSION
 async function previousCaches() {
@@ -87,8 +99,22 @@ async function findResource(request, path) {
   }
   return fetch(request)
 }
-self.addEventListener('install', event => event.waitUntil(caches.open(CACHE)
-  .then(cache => cache.addAll([...FILES])).then(() => self.skipWaiting())))
+async function install() {
+  const cache = await caches.open(CACHE)
+  const requests = Array.from(FILES, path => {
+    const integrity = MODELS[path.slice(BASE.length)]
+    return integrity ? new Request(path, { integrity }) : path
+  })
+  try {
+    await cache.addAll(requests)
+  } catch (error) {
+    // An empty cache must not displace the last playable build on the next update.
+    if (!(await cache.match(BASE + 'index.html'))) await caches.delete(CACHE)
+    throw error
+  }
+  await self.skipWaiting()
+}
+self.addEventListener('install', event => event.waitUntil(install()))
 self.addEventListener('activate', event => event.waitUntil(previousCaches()
   .then(keys => Promise.all(keys.slice(0, -1).map(key => caches.delete(key))))
   .then(() => self.clients.claim())))
@@ -102,14 +128,7 @@ self.addEventListener('fetch', event => {
   }
 })
 `
-        const version = createHash('sha256').update(worker)
-        for (const file of publicFiles) {
-          const data = readFileSync(resolve(publicDir, file))
-          version.update(data)
-          // The Worker negotiates these variants. Cache Storage needs only the original URLs.
-          if (file.endsWith('.glb')) this.emitFile({ type: 'asset', fileName: file + '.br',
-            source: brotliCompressSync(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 8 } }) })
-        }
+        version.update(worker)
         this.emitFile({ type: 'asset', fileName: 'sw.js', source: `const VERSION = ${JSON.stringify(version.digest('hex').slice(0, 12))}\n${worker}` })
       },
     }],

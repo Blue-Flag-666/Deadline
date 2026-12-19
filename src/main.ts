@@ -1580,7 +1580,6 @@ function animation(now: number) {
       () => { if (dialog.open) closePanel(); else if (controls.editing) $('layout-done').click() }, togglePause)
   }
   if (!view || !canPresent()) { previousRender = 0; return }
-  if (canvas.dataset.bikeModel !== view.modelSource) canvas.dataset.bikeModel = view.modelSource
   if (canvas.dataset.arenaModel !== view.arenaModelSource) {
     canvas.dataset.arenaModel = view.arenaModelSource
     heldFrame = false
@@ -1837,6 +1836,8 @@ const artReady = loadArt().then(art => {
 renderReady = Promise.all([artReady, import('./client/render.ts')]).then(async ([art, { View }]) => {
   const renderer = await View.create(canvas, art, preferences.graphics, new URLSearchParams(location.search).get('gpuTiming') === '1')
   canvas = renderer.engine.getRenderingCanvas() ?? canvas
+  canvas.dataset.bikeModel = renderer.modelSource
+  canvas.dataset.driverModel = renderer.driverSource
   renderer.engine.onContextLostObservable.add(() => setGraphicsLost(true))
   renderer.engine.onContextRestoredObservable.add(() => setGraphicsLost(false))
   view = renderer

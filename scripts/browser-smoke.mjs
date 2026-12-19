@@ -214,8 +214,11 @@ try {
     console.error('Renderer', await evaluate("({url:location.href,title:document.title,state:document.readyState,text:document.body?.innerText?.slice(0,400)})"), errors)
     throw error
   }
-  const bikePath = new URL('art/models/vector.glb', entryUrl.endsWith('/') ? entryUrl : entryUrl + '/').pathname
-  await eventually(() => evaluate(`document.querySelector('#world')?.dataset.bikeModel===${JSON.stringify(bikePath)}`), 'packaged bike')
+  const checkModels = async () => {
+    const actual = await evaluate("Array.from(['bikeModel','driverModel'], key => document.querySelector('#world').dataset[key])")
+    assert.deepEqual(actual, ['vector', 'rider'].map(name => new URL('art/models/' + name + '.glb', entryUrl).pathname))
+  }
+  await checkModels()
   if (browserRoom) {
     await evaluate("document.querySelector('#lan').click(); true")
     await eventually(() => evaluate("!!document.querySelector('#create-room')"), 'browser room controls')
@@ -300,6 +303,7 @@ try {
     await send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
     await send('Page.reload')
     await eventually(() => evaluate("document.querySelector('#world')?.dataset.runtime?.includes('准备就绪')"), 'static offline reopen')
+    await checkModels()
     await assertBackend()
     await evaluate("document.querySelector('#solo').click(); document.querySelector('#match-form').requestSubmit(); true")
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87 })
