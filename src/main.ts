@@ -16,7 +16,7 @@ import { loadArt } from './client/art.ts'
 import { Audio } from './client/audio.ts'
 import { Connection } from './client/network.ts'
 import { MatchWakeLock } from './client/wakeLock.ts'
-import { arenaPreview, colorPicker, escape, lobbyForm, selected, settings, sliderText } from './client/templates.ts'
+import { arenaPreview, colorPicker, escape, lobbyForm, scoreTable, selected, settings, sliderText } from './client/templates.ts'
 import { siteRoot } from './client/site.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -115,6 +115,7 @@ awakeButton.onclick = () => {
 let view: View | undefined
 let audio: Audio | undefined
 let worker: Worker | undefined
+let soloMatch: StartData | undefined
 let mode: 'menu' | 'solo' | 'local' = 'menu'
 let arena = ARENAS[0]
 let rules: Rules = { ...DEFAULT_RULES }
@@ -367,6 +368,7 @@ async function solo(start: StartData) {
     worker = new Worker(new URL('./client/solo.worker.ts', import.meta.url), { type: 'module' })
     worker.addEventListener('message', event => accept(event.data as Frame))
     worker.addEventListener('error', () => { home(); toast('单机模拟加载失败') })
+    soloMatch = start
     begin('solo', start.arena, start.rules)
     worker.postMessage({ kind: 'start', start })
     syncRacingActivity()
@@ -710,6 +712,7 @@ function teardown() {
   wakeLock.setActive(false)
   worker?.terminate()
   worker = undefined
+  soloMatch = undefined
   frame = undefined
   renderFrames.length = 0
   pendingTrails.length = 0
@@ -732,9 +735,11 @@ function home() {
 function returnToLobby() { teardown(); showLobby() }
 function pause() {
   if (mode === 'menu') return
-  panel(mode === 'solo' ? '比赛暂停' : '比赛菜单', `<div class="actions">
+  panel(mode === 'solo' ? '比赛暂停' : '比赛菜单', `
+    <div class="match-caption">${escape(arena.name)} · 第 ${frame?.round ?? 1} / ${rules.rounds} 局${mode === 'local' ? ' · 联机比赛继续进行' : ''}</div>
+    <div class="actions">
     <button id="continue" type="button" class="primary">继续比赛</button><button id="race-config" type="button" class="secondary">设置</button>
-    <button id="quit" type="button" class="quiet">离开比赛</button></div>
+    <button id="quit" type="button" class="quiet">${mode === 'local' && lobby?.host === player ? '解散房间' : '离开比赛'}</button></div>
     <div class="pause-tools"><button id="pause-report" type="button" class="secondary">下载性能记录</button></div>`, 'pause')
   if (!awakeButton.hidden) $('pause-report').after(awakeButton)
   updateTouch()
@@ -756,22 +761,31 @@ function result() {
   if (controls.editing) setTouchLayout(false)
   wakeLock.setActive(false)
   if (!frame) return
-  const scores = Object.entries(frame.scores).sort((a, b) => b[1] - a[1])
-  const leaders = scores.filter(([, points]) => points === scores[0]?.[1])
-  const riders = frame.riders
-  const title = leaders.length === 1 ? teamLabel(Number(leaders[0][0]), riders) + ' 获胜' : '比赛平局'
-  let rank = 0
-  panel(title, `<div class="scores">${scores.map(([team, points], index) => {
-    if (points !== scores[index - 1]?.[1]) rank = index + 1
-    const color = lobby?.grouped ? Number(team) : riders.find(rider => rider.team === Number(team))?.color ?? Number(team)
-    return `<p><small class="score-rank">第 ${rank} 名</small><b style="color:${COLORS[color]}">${escape(teamLabel(Number(team), riders))}</b><span>${points} 胜</span></p>`
-  }).join('')}</div>
-    <div class="actions">${mode === 'local' && lobby?.host === player ? '<button id="rematch" type="button" class="secondary">返回房间</button>' : ''}
-    <button id="result-report" type="button" class="secondary">下载性能记录</button><button id="back-home" type="button" class="primary">返回主菜单</button></div>`, 'result')
+  const title = frame.winner === null ? '比赛平局' : teamLabel(frame.winner, frame.riders) + ' 获胜'
+  const host = mode === 'local' && lobby?.host === player
+  const restart = mode === 'solo' ? soloMatch : undefined
+  const grouped = !!lobby?.grouped
+  panel(title, `<div class="match-caption">${escape(arena.name)} · ${grouped ? '组队对战' : '自由混战'} · 共 ${frame.round} 局</div>
+    ${scoreTable(frame, player, grouped)}
+    <div class="actions">
+      ${restart || host ? `<button id="rematch" type="button" class="primary">${restart ? '再来一场' : '返回房间'}</button>`
+        : '<span class="guest-wait">等待房主返回房间</span>'}
+      ${restart ? '<button id="change-match" type="button" class="secondary">调整规则</button>' : ''}
+      <button id="result-report" type="button" class="secondary">下载性能记录</button>
+      <button id="back-home" type="button" class="quiet">${host ? '解散房间' : '返回主菜单'}</button>
+    </div>`, 'result')
   updateTouch()
+  dialog.scrollTop = 0
   $('back-home').onclick = home
   $('result-report').onclick = downloadReport
-  if ($('rematch')) $('rematch').onclick = () => connection.send({ kind: 'reset' })
+  if (restart) $('change-match').onclick = () => { teardown(); setupSolo() }
+  if (restart || host) {
+    $('rematch').onclick = () => {
+      if (restart) void solo(restart)
+      else connection.send({ kind: 'reset' })
+    }
+    $('rematch').focus({ preventScroll: true })
+  }
 }
 function cancelBind() { binding = false; controls.capture = undefined }
 function refreshPadOptions() {

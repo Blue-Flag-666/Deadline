@@ -1,6 +1,7 @@
 import { COLORS, DEFAULT_RULES, RULE_LIMITS } from '../config/defaults.ts'
 import type { Rules } from '../config/defaults.ts'
 import { ARENAS } from '../shared/maps.ts'
+import type { Frame } from '../shared/protocol.ts'
 import { ACTIONS, MENU_ACTIONS, TOUCH_LABELS, padLabel } from './input.ts'
 import type { Action, MenuAction, Preferences, TouchAction } from './input.ts'
 
@@ -8,6 +9,23 @@ export const escape = (value: unknown) => String(value).replace(/[&<>"']/g, ch =
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch)
 export const selected = (a: unknown, b: unknown) => a === b ? 'selected' : ''
 const checked = (value: unknown) => value ? 'checked' : ''
+
+export function scoreTable(frame: Frame, player: string, grouped: boolean) {
+  const scores = Object.entries(frame.scores).sort((a, b) => b[1] - a[1])
+  let rank = 0
+  const rows = scores.map(([team, points], index) => {
+    if (points !== scores[index - 1]?.[1]) rank = index + 1
+    const members = frame.riders.filter(rider => rider.team === Number(team))
+    const local = members.some(rider => rider.id === player)
+    const names = members.map(rider => `<span class="score-driver" style="--team:${COLORS[rider.color ?? rider.team]}">${escape(rider.name)}${rider.id === player ? '<small>我</small>' : ''}</span>`).join('')
+    const kills = members.reduce((sum, rider) => sum + rider.kills, 0)
+    return `<tr class="${local ? 'own-score' : ''}"><td class="score-rank${rank === 1 ? ' leader' : ''}">${rank}</td>
+      <th scope="row">${grouped ? `<strong>队伍 ${Number(team) + 1}</strong>` : ''}<div class="score-members">${names}</div></th>
+      <td>${kills}</td><td>${points}</td></tr>`
+  }).join('')
+  return `<table class="scores"><thead><tr><th>名次</th><th>${grouped ? '队伍' : '车手'}</th><th>击杀</th><th>胜局</th></tr></thead>
+    <tbody>${rows}</tbody></table>`
+}
 const titles: Record<keyof Rules, string> = {
   lives: '每人生命数', rounds: '局数', trailTime: '尾流保留（秒）', minimumSpeed: '低速淘汰线（km/h）',
   friendlyFire: '队友尾流伤害', shrinking: '两阶段缩圈', shrinkStart: '开局等待（秒）',
