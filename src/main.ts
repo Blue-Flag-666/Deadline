@@ -108,7 +108,10 @@ function resetLook() {
 const dialog = $<HTMLDialogElement>('panel')
 const guide = $('guide')
 const preferences = readPreferences()
-if (preferences.preset === 'auto') Object.assign(preferences.graphics, autoGraphics())
+if (preferences.preset === 'auto') Object.assign(preferences.graphics, autoGraphics(), { dynamic: true })
+function viewSettings() {
+  return { ...preferences.graphics, automaticTouch: preferences.preset === 'auto' && touchDevice() }
+}
 const save = () => savePreferences(preferences)
 const controls = new Controls(preferences, $('touch'), save, () => noteDrivingInput('touch'))
 const menuPad = new MenuPad()
@@ -1041,7 +1044,9 @@ function showSettings() {
     save()
     if (openTab === 'graphics') {
       heldFrame = false
-      view?.apply(preferences.graphics)
+      view?.apply(viewSettings())
+      const label = form.querySelector('[name=scale]')?.parentElement?.querySelector('span')
+      if (label) label.textContent = preferences.graphics.dynamic ? '渲染比例上限' : '渲染比例'
       refreshDisplay()
     }
     if (openTab === 'touch') controls.build()
@@ -1626,15 +1631,16 @@ function animation(now: number) {
     if (dueAt < now - interval) dueAt = now + interval
   }
   const dt = idle ? 0 : Math.min(interval / 1000, .09)
+  const resolutionBudgetMs = cap > 0 ? Math.max(1000 / cap, fastestCadenceMs) : fastestCadenceMs
+  if ((measuringRace || (mode === 'menu' && !idle && preferences.preset === 'auto' && canvas.classList.contains('render-ready')))
+      && view.measure(dt, resolutionBudgetMs / 1000)) refreshDisplay()
   if (mode === 'menu') {
     view.menu(dt)
     heldFrame = idle && canvas.classList.contains('render-ready') && view.scene.isReady()
     return
   }
   if (!frame) return
-  if (measuringRace && measuredInterval !== undefined && interval > 0 && interval < 1000) metrics.frame(now, interval)
-  const resolutionBudgetMs = cap > 0 ? Math.max(1000 / cap, fastestCadenceMs) : fastestCadenceMs
-  if (measuringRace) view.measure(dt, resolutionBudgetMs / 1000)
+  if (measuringRace && measuredInterval !== undefined && interval > 0 && interval < 1000) metrics.frame(now, interval, view.renderScale)
   const rear = controls.sampleRearView()
   const targetTick = clamp(frame.tick - presentationDelay() + Math.max(0, now - received) / inputPeriod, renderFrames[0]?.tick ?? frame.tick, frame.tick)
   const adjustment = remoteRenderTick === undefined ? 1 : clamp(1 + (targetTick - remoteRenderTick - dt * TICK_HZ) * .1, .8, 1.2)
@@ -1840,8 +1846,10 @@ const artReady = loadArt().then(art => {
   return art
 })
 renderReady = Promise.all([artReady, import('./client/render.ts')]).then(async ([art, { View }]) => {
-  const renderer = await View.create(canvas, art, preferences.graphics, new URLSearchParams(location.search).get('gpuTiming') === '1')
+  const renderer = await View.create(canvas, art, viewSettings(), new URLSearchParams(location.search).get('gpuTiming') === '1')
   canvas = renderer.engine.getRenderingCanvas() ?? canvas
+  // Settings are already interactive while the engine and meshes are downloading.
+  renderer.apply(viewSettings())
   canvas.dataset.bikeModel = renderer.modelSource
   canvas.dataset.driverModel = renderer.driverSource
   renderer.engine.onContextLostObservable.add(() => setGraphicsLost(true))

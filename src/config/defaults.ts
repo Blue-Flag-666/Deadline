@@ -87,6 +87,7 @@ export function readRules(value: unknown, base: Rules = DEFAULT_RULES): Rules {
   }
   return result
 }
+export const TOUCH_RESOLUTION = { initial: .79, min: .5, max: 1.35 }
 export const QUALITY = {
   low: { scale: 0.68, bloom: false, shadows: false, particles: false },
   medium: { scale: 0.88, bloom: true, shadows: false, particles: true },

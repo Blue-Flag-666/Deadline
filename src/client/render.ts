@@ -40,10 +40,12 @@ import { GroundLight } from './groundLight.ts'
 import { TeamMarkers } from './teamMarkers.ts'
 import { RaceEffects } from './raceEffects.ts'
 import { TrailMeshes } from './trailMeshes.ts'
+import { Resolution } from './resolution.ts'
 import { SHOWCASE, showcasePose, type ShowcaseJump } from './showcase.ts'
 
 export type Graphics = { scale: number; bloom: boolean; shadows: boolean; particles: boolean; dynamic: boolean;
   fps: number; shake: boolean; backend: 'auto' | 'webgl' | 'webgpu' }
+type RenderSettings = Graphics & { automaticTouch: boolean }
 export type RenderTiming = { drawCalls: number; trailUploadMs: number; trailUploadBytes: number; sceneSubmitMs: number;
   gpuFrameMs?: number; gpuPassMs?: number }
 type Grips = { left: Vector3; right: Vector3; leftYaw?: number; rightYaw?: number }
@@ -110,12 +112,7 @@ export class View {
   private showcaseJump?: ShowcaseJump
   readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private shake = 0
-  private frameSum = 0
-  private samples = 0
-  private dynamicScale = 1
-  private resolutionTarget = 0
-  private resolutionProbe?: { scale: number; mean: number }
-  private rejectedResolutionMean?: number
+  private readonly resolution = new Resolution()
   private bikeModel?: Awaited<ReturnType<typeof import('@babylonjs/core/Loading/sceneLoader').LoadAssetContainerAsync>>
   private driverModel?: View['bikeModel']
   modelSource = 'builtin'
@@ -123,9 +120,10 @@ export class View {
   arenaModelSource = 'builtin'
   private arenaModel?: View['bikeModel']
   private levelRevision = 0
-  private readonly graphics: Graphics
-  constructor(readonly engine: AbstractEngine, art: Art, graphics: Graphics, measureGpu: boolean) {
+  private readonly graphics: RenderSettings
+  constructor(readonly engine: AbstractEngine, art: Art, graphics: RenderSettings, measureGpu: boolean) {
     this.graphics = { ...graphics }
+    this.resolution.configure(graphics.scale, graphics.dynamic, graphics.automaticTouch)
     this.art = art
     this.scene = new Scene(engine)
     this.horizon = new Horizon(this.scene)
@@ -171,7 +169,7 @@ export class View {
     this.sun.intensity = 1.15
     this.apply(graphics)
   }
-  static async create(canvas: HTMLCanvasElement, art: Art, graphics: Graphics, measureGpu: boolean) {
+  static async create(canvas: HTMLCanvasElement, art: Art, graphics: RenderSettings, measureGpu: boolean) {
     let engine: AbstractEngine | undefined
     if (graphics.backend === 'webgpu' && window.isSecureContext && ('gpu' in navigator)) {
       let candidate: AbstractEngine | undefined
@@ -247,12 +245,12 @@ export class View {
     this.materials.set(key, material)
     return material
   }
-  apply(graphics: Graphics) {
-    if (graphics.scale !== this.graphics.scale || graphics.dynamic !== this.graphics.dynamic) {
-      this.dynamicScale = 1
-      this.resolutionTarget = 0
+  apply(graphics: RenderSettings) {
+    if (graphics.scale !== this.graphics.scale || graphics.dynamic !== this.graphics.dynamic ||
+        graphics.automaticTouch !== this.graphics.automaticTouch) {
+      this.resolution.configure(graphics.scale, graphics.dynamic, graphics.automaticTouch)
     } else if (graphics.bloom !== this.graphics.bloom || graphics.shadows !== this.graphics.shadows) {
-      this.resolutionTarget = 0
+      this.resolution.reset()
     }
     Object.assign(this.graphics, graphics)
     if (graphics.bloom && !this.glow) {
@@ -294,7 +292,7 @@ export class View {
     this.resize()
   }
   resize() {
-    const level = 1 / Math.max(.45, this.graphics.scale * this.dynamicScale)
+    const level = 1 / this.resolution.scale
     if (level === this.engine.getHardwareScalingLevel()) this.engine.resize()
     else this.engine.setHardwareScalingLevel(level)
   }
@@ -595,7 +593,7 @@ export class View {
     return deck
   }
   arenaScene(arena: Arena) {
-    this.resolutionTarget = 0
+    this.resolution.reset()
     this.chaseFraction = 1
     this.framingSpeed = 0
     this.clearRace()
@@ -1381,45 +1379,11 @@ export class View {
     this.effects.draw(this.camera, motion, this.graphics.particles)
     this.renderScene()
   }
+  get renderScale() { return this.resolution.scale }
   measure(dt: number, target: number) {
-    if (Math.abs(target - this.resolutionTarget) > .001) {
-      if (this.graphics.dynamic && this.resolutionTarget !== 0 && this.resolutionProbe) {
-        this.dynamicScale = this.resolutionProbe.scale
-        this.resize()
-      }
-      this.resolutionTarget = target
-      this.samples = this.frameSum = 0
-      this.resolutionProbe = undefined
-      this.rejectedResolutionMean = undefined
-    }
-    this.frameSum += dt
-    this.samples++
-    if (this.samples < 55) return
-    const mean = this.frameSum / this.samples
-    if (this.graphics.dynamic) {
-      const former = this.dynamicScale
-      const probe = this.resolutionProbe
-      if (probe) {
-        this.resolutionProbe = undefined
-        // Stable browser throttling or a CPU bottleneck can survive a GPU resolution change.
-        if (mean > probe.mean * .95) {
-          this.dynamicScale = probe.scale
-          this.rejectedResolutionMean = probe.mean
-        }
-      } else if (mean > target * 1.19 && former > .63) {
-        const rejected = this.rejectedResolutionMean
-        if (rejected === undefined || Math.abs(mean - rejected) > rejected * .12) {
-          this.resolutionProbe = { scale: former, mean }
-          this.rejectedResolutionMean = undefined
-          this.dynamicScale = Math.max(.63, former - .16)
-        }
-      } else if (mean < target * 1.045) {
-        this.dynamicScale = Math.min(1, former + .035)
-        this.rejectedResolutionMean = undefined
-      }
-      if (former !== this.dynamicScale) this.resize()
-    } else if (this.dynamicScale !== 1) { this.dynamicScale = 1; this.resize() }
-    this.samples = this.frameSum = 0
+    if (!this.resolution.sample(dt, target)) return false
+    this.resize()
+    return true
   }
 }
 

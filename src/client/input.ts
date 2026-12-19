@@ -1,4 +1,4 @@
-import { COLORS, DEFAULT_KEYS, DEFAULT_PAD, DEFAULT_PAD_MENU, QUALITY, TICK_HZ } from '../config/defaults.ts'
+import { COLORS, DEFAULT_KEYS, DEFAULT_PAD, DEFAULT_PAD_MENU, QUALITY, TICK_HZ, TOUCH_RESOLUTION } from '../config/defaults.ts'
 import { clamp } from '../shared/physics.ts'
 import { NEUTRAL } from '../shared/protocol.ts'
 import type { Input } from '../shared/protocol.ts'
@@ -93,7 +93,8 @@ function gyroScreenAngle() {
   return screen.orientation?.angle ?? (window as Window & { orientation?: number }).orientation ?? 0
 }
 export function autoGraphics() {
-  return touchDevice() ? { ...QUALITY.medium, bloom: false, scale: .79 } : { ...QUALITY.high, scale: 1 }
+  return touchDevice() ? { ...QUALITY.medium, bloom: false, scale: clamp(devicePixelRatio, 1, TOUCH_RESOLUTION.max) }
+    : { ...QUALITY.high, scale: 1 }
 }
 function rawPads() {
   try {

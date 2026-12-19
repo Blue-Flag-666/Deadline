@@ -55,20 +55,30 @@ export class RaceMetrics {
   private readonly gpuPasses = new Samples()
   private readonly recent = new Float64Array(45)
   private recentMs = 0
-  private readonly timeline: (ReturnType<Samples['frameStats']> & { startSec: number })[] = []
+  private readonly timeline: ReturnType<RaceMetrics['minuteReport']>[] = []
   private minute = new Samples()
+  private minScale = Infinity
+  private maxScale = 0
   private startSec = 0
 
   get fps() {
     return this.recentMs > 0 ? Math.round(1000 * Math.min(this.recent.length, this.frames.count) / this.recentMs) : 0
   }
-  frame(now: number, interval: number) {
+  private minuteReport() {
+    return { startSec: this.startSec, ...this.minute.frameStats(),
+      minRenderScale: round(this.minScale), maxRenderScale: round(this.maxScale) }
+  }
+  frame(now: number, interval: number, scale: number) {
     const startSec = Math.floor(Math.max(0, now - this.started) / windowMs) * windowMs / 1000
     if (startSec !== this.startSec) {
-      if (this.minute.count) this.timeline.push({ startSec: this.startSec, ...this.minute.frameStats() })
+      if (this.minute.count) this.timeline.push(this.minuteReport())
       this.startSec = startSec
       this.minute = new Samples()
+      this.minScale = Infinity
+      this.maxScale = 0
     }
+    this.minScale = Math.min(this.minScale, scale)
+    this.maxScale = Math.max(this.maxScale, scale)
     const i = this.frames.count % this.recent.length
     this.recentMs += interval - this.recent[i]
     this.recent[i] = interval
@@ -93,7 +103,7 @@ export class RaceMetrics {
   }
   report() {
     const frameTimeline = this.timeline.slice()
-    if (this.minute.count) frameTimeline.push({ startSec: this.startSec, ...this.minute.frameStats() })
+    if (this.minute.count) frameTimeline.push(this.minuteReport())
     return {
       ...this.frames.frameStats(), frameWindowSec: windowMs / 1000, frameTimeline,
       durationSec: Math.round((performance.now() - this.started) / 1000),
