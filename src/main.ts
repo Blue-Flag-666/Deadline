@@ -76,10 +76,13 @@ let canvas = $<HTMLCanvasElement>('world')
 let lookYaw = 0
 let lookPitch = 0
 let lookDrag: { id: number; x: number; y: number } | undefined
-function resetLook() {
-  lookDrag = undefined
+function centerLook() {
   lookYaw = lookPitch = 0
   canvas.dataset.lookYaw = '0'
+}
+function resetLook() {
+  lookDrag = undefined
+  centerLook()
   if (document.pointerLockElement === canvas) document.exitPointerLock()
 }
 const dialog = $<HTMLDialogElement>('panel')
@@ -1370,8 +1373,12 @@ function animation(now: number) {
   const local = riders.find(r => r.id === player && r.alive)
   const target = local ?? riders.find(r => r.id === cameraRider && r.alive) ?? riders.find(r => r.alive)
   cameraRider = target?.id
-  canvas.dataset.view = controls.first ? 'first' : 'third'
-  canvas.dataset.rear = String(rear)
+  const perspective = controls.first ? 'first' : 'third'
+  if (canvas.dataset.view !== perspective) {
+    centerLook()
+    canvas.dataset.view = perspective
+  }
+  if (canvas.dataset.rear !== String(rear)) canvas.dataset.rear = String(rear)
   const renderStart = performance.now()
   presentTrails(remoteRenderTick)
   view.showSkillBalls(frame.skillBalls ?? [], now)

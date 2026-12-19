@@ -31,18 +31,52 @@ export function defaults(): Preferences {
 }
 const STORE = 'deadline/preferences/v1'
 export function readPreferences(): Preferences {
-  const baseline = defaults()
+  const prefs = defaults()
   try {
-    const value = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Preferences>
-    const color = Number.isInteger(value.color) && COLORS[value.color!] ? value.color! : baseline.color
-    const mouseSensitivity = typeof value.mouseSensitivity === 'number' && Number.isFinite(value.mouseSensitivity)
-      ? clamp(value.mouseSensitivity, .1, 3) : baseline.mouseSensitivity
-    const touchLookSensitivity = typeof value.touchLookSensitivity === 'number' && Number.isFinite(value.touchLookSensitivity)
-      ? clamp(value.touchLookSensitivity, .1, 3) : baseline.touchLookSensitivity
-    return { ...baseline, ...value, color, mouseSensitivity, touchLookSensitivity, keys: { ...baseline.keys, ...value.keys }, pad: { ...baseline.pad, ...value.pad },
-      padMenu: { ...baseline.padMenu, ...value.padMenu },
-      graphics: { ...baseline.graphics, ...value.graphics }, positions: { ...baseline.positions, ...value.positions } }
-  } catch { return baseline }
+    const saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Preferences>
+    // Keep valid bindings and settings even when an older save contains a broken field.
+    const number = (value: unknown, fallback: number, min: number, max: number) =>
+      typeof value === 'number' && Number.isFinite(value) ? clamp(value, min, max) : fallback
+    if (typeof saved.name === 'string' && saved.name.trim()) prefs.name = saved.name.trim().slice(0, 20)
+    if (Number.isInteger(saved.color) && COLORS[saved.color!]) prefs.color = saved.color!
+    if (typeof saved.padDevice === 'string') prefs.padDevice = saved.padDevice
+    if (typeof saved.auto === 'boolean') prefs.auto = saved.auto
+    if (saved.preset && ['auto', 'low', 'medium', 'high', 'custom'].includes(saved.preset)) prefs.preset = saved.preset
+    if (saved.touchMode === 'drag' || saved.touchMode === 'gyro') prefs.touchMode = saved.touchMode
+    const ranges = { volume: [0, 1], opacity: [.15, 1], deadzone: [0, .6], mouseSensitivity: [.1, 3],
+      touchLookSensitivity: [.1, 3], gyroSensitivity: [.3, 3], gyroDeadzone: [0, 15], dragSensitivity: [.3, 2.5] } as const
+    for (const key of Object.keys(ranges) as (keyof typeof ranges)[]) {
+      const [min, max] = ranges[key]
+      prefs[key] = number(saved[key], prefs[key], min, max)
+    }
+    const g = saved.graphics
+    if (g) {
+      if (g.backend === 'webgl' || g.backend === 'webgpu') prefs.graphics.backend = g.backend
+      prefs.graphics.fps = Math.round(number(g.fps, 0, 0, 1000))
+      prefs.graphics.scale = number(g.scale, prefs.graphics.scale, .5, 1.75)
+      for (const key of ['bloom', 'shadows', 'particles', 'dynamic', 'shake'] as const) {
+        if (typeof g[key] === 'boolean') prefs.graphics[key] = g[key]
+      }
+    }
+    for (const action of Object.keys(prefs.keys) as Action[]) {
+      const keys = saved.keys?.[action]
+      if (Array.isArray(keys) && keys.length && keys.every(key => typeof key === 'string' && key.length)) prefs.keys[action] = keys
+    }
+    for (const device of ['pad', 'padMenu'] as const) {
+      const bindings: Record<string, string> = prefs[device]
+      const stored: Record<string, string> = saved[device] ?? {}
+      for (const key of Object.keys(bindings)) {
+        if (typeof stored[key] === 'string' && /^(?:b\d+|a\d+[+-])$/.test(stored[key])) bindings[key] = stored[key]
+      }
+    }
+    for (const action of Object.keys(prefs.positions) as TouchAction[]) {
+      const p = prefs.positions[action], old = saved.positions?.[action]
+      p.x = number(old?.x, p.x, 0, 100)
+      p.y = number(old?.y, p.y, 0, 100)
+      p.size = number(old?.size, p.size, 36, 160)
+    }
+  } catch { /* private browsing or invalid JSON */ }
+  return prefs
 }
 export function savePreferences(value: Preferences) {
   try { localStorage.setItem(STORE, JSON.stringify(value)) } catch { /* private browsing */ }
@@ -107,7 +141,7 @@ export class Controls {
   private lastScreenAngle?: number
   private gyroOn = false
   private recenter = false
-  private consumedView = false
+  private heldPadView = false
   private heldPadSkill = false
   private skillPress = false
   private suspended = false
@@ -136,9 +170,12 @@ export class Controls {
     })
     window.addEventListener('keydown', event => {
       if (this.capture) { event.preventDefault(); this.capture(event); return }
-      if (!this.enabled || this.suspended || (event.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName))) return
+      if (!this.acceptsInput() || (event.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName))) return
       if (Object.values(preferences.keys).flat().includes(event.code)) event.preventDefault()
-      if (!event.repeat && preferences.keys.skill.includes(event.code)) this.skillPress = true
+      if (!event.repeat && !this.keys.has(event.code)) {
+        if (preferences.keys.skill.includes(event.code)) this.skillPress = true
+        if (preferences.keys.view.includes(event.code)) this.first = !this.first
+      }
       this.keys.add(event.code)
     })
     window.addEventListener('keyup', event => this.keys.delete(event.code), true)
@@ -172,7 +209,7 @@ export class Controls {
     this.keys.clear()
     this.clearTouch()
     this.keySteer = 0
-    this.consumedView = true
+    this.heldPadView = true
     this.skillPress = false
     this.heldPadSkill = true
   }
@@ -243,8 +280,10 @@ export class Controls {
   }
   private locate(node: HTMLElement, action: TouchAction) {
     const { x, y, size } = this.preferences.positions[action]
-    node.style.left = x + '%'
-    node.style.top = y + '%'
+    // A layout saved on a tablet may later be used in a narrow split-screen window.
+    const position = (percent: number) => `clamp(${size / 2}px, ${percent}%, 100% - ${size / 2}px)`
+    node.style.left = position(x)
+    node.style.top = position(y)
     node.style.width = node.style.height = size + 'px'
   }
   private connect(node: HTMLElement, action: TouchAction, movable: boolean) {
@@ -322,21 +361,21 @@ export class Controls {
     for (const touch of this.touch.values()) if (touch.action === action) return 1
     return analog(pad, this.preferences.pad[action], this.preferences.deadzone)
   }
-  private updateView(pad: Gamepad | undefined) {
-    const view = this.state('view', pad) > .5
-    if (view && !this.consumedView) this.first = !this.first
-    this.consumedView = view
+  private updatePadView(pad: Gamepad | undefined) {
+    const view = analog(pad, this.preferences.pad.view, this.preferences.deadzone) > .5
+    if (view && !this.heldPadView) this.first = !this.first
+    this.heldPadView = view
   }
   sampleRearView() {
     if (!this.acceptsInput()) return false
     const pad = this.samplePad()
-    this.updateView(pad)
+    this.updatePadView(pad)
     return this.state('rear', pad) > .5
   }
   sampleDriving(): Input {
     if (!this.acceptsInput()) return { ...NEUTRAL, seq: this.seq }
     const pad = this.samplePad()
-    this.updateView(pad)
+    this.updatePadView(pad)
     const keyRight = this.preferences.keys.right.some(key => this.keys.has(key))
     const keyLeft = this.preferences.keys.left.some(key => this.keys.has(key))
     const desired = Number(keyRight) - Number(keyLeft)
