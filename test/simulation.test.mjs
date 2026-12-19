@@ -499,6 +499,21 @@ test('elimination clears only the victim’s trail immediately', () => {
   addTrail(match, { ...own, id: cutoff + 1 })
   assert.deepEqual(match.snapshot(cutoff).trails.map(t => t.id), [cutoff + 1])
 })
+test('long matches reclaim dead walls without skipping live IDs on reconnect or delta sync', () => {
+  const match = get({ trailTime: 600, spawnProtection: 2 }, [...drivers, { id: 'c', team: 2, name: 'C' }])
+  for (let id = 1; id <= 1200; id++) {
+    addTrail(match, { ...wall, id, owner: id % 2 ? 'a' : 'b', until: match.tick + ticks(600) })
+  }
+  match.withdraw('a')
+  match.step()
+  const full = match.snapshot()
+  assert.equal(full.trails.length, 600)
+  assert.equal(match.trails.length, full.activeTrails)
+  assert.equal(full.removedOwners.a, 1200)
+  for (const cursor of [0, 33, 730, 1197, 1198, 1200]) {
+    assert.deepEqual(match.snapshot(cursor).trails, full.trails.filter(t => t.id > cursor))
+  }
+})
 test('airborne kill follows the wall height at the impact', () => {
   for (const [bottom, airborne] of [[.05, undefined], [2, true]]) {
     const match = get()

@@ -30,50 +30,72 @@ export function circle(arena: Arena, rules: StartData['rules'], seconds: number)
   return { ring: Math.max(0, arena.target - Math.max(0, seconds - secondStart) * rules.shrinkSpeed), stage: 2, suddenDeath: true }
 }
 
+const NO_TRAILS: ReadonlySet<Trail> = new Set()
+// Arena cells have signed coordinates. Use a numeric key to avoid building
+// thousands of temporary strings in each AI search.
+const cellKey = (x: number, z: number) => x * 65536 + z
 class TrailIndex {
-  private cells = new Map<string, Set<Trail>>()
+  private cells = new Map<number, Set<Trail>>()
   private owners = new Map<string, Set<Trail>>()
   count = 0
-  private keys(a: Point, b: Point, margin: number) {
-    const result: string[] = []
-    for (let x = Math.floor((Math.min(a.x, b.x) - margin) / P.cellSize); x <= Math.floor((Math.max(a.x, b.x) + margin) / P.cellSize); x++) {
-      for (let z = Math.floor((Math.min(a.z, b.z) - margin) / P.cellSize); z <= Math.floor((Math.max(a.z, b.z) + margin) / P.cellSize); z++) {
-        result.push(x + ':' + z)
+  private updateCells(trail: Trail, add: boolean) {
+    const { a, b } = trail
+    const pad = P.wallThickness + P.wallHeight
+    const xEnd = Math.floor((Math.max(a.x, b.x) + pad) / P.cellSize)
+    const zStart = Math.floor((Math.min(a.z, b.z) - pad) / P.cellSize)
+    const zEnd = Math.floor((Math.max(a.z, b.z) + pad) / P.cellSize)
+    for (let x = Math.floor((Math.min(a.x, b.x) - pad) / P.cellSize); x <= xEnd; x++) {
+      for (let z = zStart; z <= zEnd; z++) {
+        const key = cellKey(x, z)
+        let cell = this.cells.get(key)
+        if (add) {
+          if (!cell) this.cells.set(key, cell = new Set())
+          cell.add(trail)
+        } else if (cell?.delete(trail) && !cell.size) this.cells.delete(key)
       }
     }
-    return result
   }
   add(trail: Trail) {
     let owned = this.owners.get(trail.owner)
     if (!owned) this.owners.set(trail.owner, owned = new Set())
     owned.add(trail)
     this.count++
-    for (const key of this.keys(trail.a, trail.b, P.wallThickness + P.wallHeight)) {
-      const cell = this.cells.get(key) ?? new Set()
-      cell.add(trail)
-      this.cells.set(key, cell)
-    }
+    this.updateCells(trail, true)
   }
   remove(trail: Trail) {
     const owned = this.owners.get(trail.owner)
     if (!owned?.delete(trail)) return
     if (!owned.size) this.owners.delete(trail.owner)
     this.count--
-    for (const key of this.keys(trail.a, trail.b, P.wallThickness + P.wallHeight)) {
-      const cell = this.cells.get(key)
-      cell?.delete(trail)
-      if (!cell?.size) this.cells.delete(key)
-    }
+    this.updateCells(trail, false)
   }
   removeOwner(owner: string) {
     for (const trail of this.owners.get(owner) ?? []) this.remove(trail)
   }
-  near(a: Point, b: Point, margin = 0) {
-    const result = new Set<Trail>()
-    for (const key of this.keys(a, b, P.radius + P.wallThickness + margin)) {
-      for (const trail of this.cells.get(key) ?? []) result.add(trail)
+  near(a: Point, b: Point, margin = 0): ReadonlySet<Trail> {
+    let result: Set<Trail> | undefined
+    const minX = Math.min(a.x, b.x), maxX = Math.max(a.x, b.x)
+    const minZ = Math.min(a.z, b.z), maxZ = Math.max(a.z, b.z)
+    const radius = P.radius + margin
+    const search = radius + P.wallThickness
+    const xEnd = Math.floor((maxX + search) / P.cellSize)
+    const zStart = Math.floor((minZ - search) / P.cellSize)
+    const zEnd = Math.floor((maxZ + search) / P.cellSize)
+    // Conservative bounds include both the tilted top and the corners of
+    // the rider footprint. Only deduplicate segments that can reach the path.
+    const pad = Math.max(radius * Math.SQRT2, radius + P.wallHeight) + P.wallThickness / 2
+    for (let x = Math.floor((minX - search) / P.cellSize); x <= xEnd; x++) {
+      for (let z = zStart; z <= zEnd; z++) {
+        const cell = this.cells.get(cellKey(x, z))
+        if (!cell) continue
+        for (const trail of cell) {
+          if (Math.min(trail.a.x, trail.b.x) > maxX + pad || Math.max(trail.a.x, trail.b.x) < minX - pad
+              || Math.min(trail.a.z, trail.b.z) > maxZ + pad || Math.max(trail.a.z, trail.b.z) < minZ - pad) continue
+          ;(result ??= new Set()).add(trail)
+        }
+      }
     }
-    return result
+    return result ?? NO_TRAILS
   }
 }
 export class Match {
@@ -195,6 +217,41 @@ export class Match {
       this.removedOwners.set(owner, this.trailId)
     }
     this.eliminatedOwners.clear()
+  }
+  private expireTrails() {
+    while (this.trails[this.oldest]?.until <= this.tick) {
+      const trail = this.trails[this.oldest++]
+      this.index.remove(trail)
+      this.expiredId = trail.id
+    }
+    // Eliminations leave holes in the chronological log. Reclaim those as
+    // well as expired prefixes, even when the configured lifetime is 10 min.
+    const stale = this.trails.length - this.index.count
+    if (stale < 512 || stale < this.trails.length / 3) return
+    this.trails = this.trailsSince()
+    this.oldest = 0
+  }
+  private trailsSince(cursor?: number) {
+    if (cursor !== undefined && cursor >= this.trailId) return []
+    let first = this.oldest
+    if (cursor !== undefined) {
+      // IDs are monotonic but no longer dense after compaction. Deltas are
+      // usually just one entry, so limit the search to the possible suffix.
+      let end = this.trails.length
+      first = Math.max(first, end - (this.trailId - cursor))
+      while (first < end) {
+        const mid = (first + end) >>> 1
+        if (this.trails[mid].id <= cursor) first = mid + 1
+        else end = mid
+      }
+    }
+    if (this.trails.length - this.oldest === this.index.count) return this.trails.slice(first)
+    const live: Trail[] = []
+    for (let i = first; i < this.trails.length; i++) {
+      const trail = this.trails[i]
+      if (trail.id > (this.removedOwners.get(trail.owner) ?? 0)) live.push(trail)
+    }
+    return live
   }
   private addTrail(rider: Rider, previous: Rider) {
     const pose = this.poses.get(rider.id) ?? { pitch: 0, roll: 0 }
@@ -326,16 +383,8 @@ export class Match {
     this.suddenDeath = suddenDeath
     const outsideTicks = (suddenDeath ? SUDDEN_DEATH_OUTSIDE_TIME : this.rules.outsideTime) * TICK_HZ
     const zone = (this.rules.shrinking || this.arena.bowlDepth) && !freeDrive ? { ring, outsideTicks } : undefined
-    while (this.trails[this.oldest]?.until <= this.tick) {
-      const trail = this.trails[this.oldest++]
-      this.index.remove(trail)
-      this.expiredId = trail.id
-    }
-    if (this.oldest > 4096 && this.oldest > this.trails.length / 3) {
-      this.trails = this.trails.slice(this.oldest)
-      this.oldest = 0
-    }
-    this.events = this.events.filter(event => this.tick - event.tick < TICK_HZ * 8)
+    this.expireTrails()
+    while (this.events.length && this.tick - this.events[0].tick >= TICK_HZ * 8) this.events.shift()
     const old = this.riders
     const moved = old.map(r => {
       if (!r.alive) {
@@ -394,35 +443,36 @@ export class Match {
       if (!r.alive || this.tick < r.protectedUntil) continue
       this.addTrail(r, old[i])
     }
-    const teams = new Set(this.riders.filter(r => r.alive || r.lives > 0).map(r => r.team))
-    if (teams.size <= 1) {
-      this.winner = teams.values().next().value ?? null
-      if (this.winner !== null) this.scores[this.winner]++
-      this.phase = 'break'
-      for (const slot of this.skillSpawns) { slot.ball = undefined; slot.refreshAt = 0 }
-      this.phaseEnd = this.tick + P.roundBreak * TICK_HZ
-      this.expiredId = this.trailId
-      this.trails = []
-      this.oldest = 0
-      this.index = new TrailIndex()
-      this.removedOwners.clear()
-      this.anchors.clear()
-      this.recent.clear()
-      for (const rider of this.riders) rider.out = 0
+    let lastTeam: number | null = null
+    for (const r of this.riders) {
+      if (!r.alive && !r.lives) continue
+      if (lastTeam !== null && lastTeam !== r.team) return
+      lastTeam = r.team
     }
+    this.winner = lastTeam
+    if (this.winner !== null) this.scores[this.winner]++
+    this.phase = 'break'
+    for (const slot of this.skillSpawns) { slot.ball = undefined; slot.refreshAt = 0 }
+    this.phaseEnd = this.tick + P.roundBreak * TICK_HZ
+    this.expiredId = this.trailId
+    this.trails = []
+    this.oldest = 0
+    this.index = new TrailIndex()
+    this.removedOwners.clear()
+    this.anchors.clear()
+    this.recent.clear()
+    for (const rider of this.riders) rider.out = 0
   }
   snapshot(afterTrail?: number, afterEvent = 0): Frame {
     const time = this.phase === 'countdown' ? 0 : Math.max(0, (this.tick - this.startedAt) / TICK_HZ)
     const { ring, stage } = this.phase === 'break' ? { ring: this.arena.ring, stage: 0 } : circle(this.arena, this.rules, time)
-    const firstId = this.trails[0]?.id ?? this.trailId + 1
-    const first = afterTrail === undefined ? this.oldest : Math.max(this.oldest, afterTrail + 1 - firstId)
     return { tick: this.tick, time, round: this.round, phase: this.phase,
       phaseLeft: Math.max(0, (this.phaseEnd - this.tick) / TICK_HZ), ring, ringStage: stage,
       ...(this.phase === 'playing' && this.suddenDeath ? { suddenDeath: true } : {}),
       riders: this.riders.map(r => ({ ...r })), scores: { ...this.scores }, winner: this.winner,
       events: afterEvent >= this.eventId ? [] : this.events.filter(event => event.id > afterEvent),
       skillBalls: this.skillSpawns.flatMap(slot => slot.ball ? [slot.ball] : []),
-      trails: this.trails.slice(first).filter(trail => trail.id > (this.removedOwners.get(trail.owner) ?? 0)),
+      trails: this.trailsSince(afterTrail),
       removedThrough: this.expiredId, removedOwners: Object.fromEntries(this.removedOwners),
       trailCursor: this.trailId, activeTrails: this.index.count, full: afterTrail === undefined }
   }

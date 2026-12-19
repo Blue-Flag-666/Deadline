@@ -333,13 +333,23 @@ export function wallHit(start: Point, end: Point, trail: Trail, margin = 0): num
   const radius = P.radius + margin
   // Reject segments outside the expanded horizontal bounds before clipping against the sloped planes.
   const tilted = (trail.a.up?.y ?? 1) < .999999 || (trail.b.up?.y ?? 1) < .999999
-  const pad = radius * Math.SQRT2 + P.wallThickness / 2 + (tilted ? P.wallHeight : 0)
+  const pad = (tilted ? radius + P.wallHeight : radius * Math.SQRT2) + P.wallThickness / 2
   if (Math.max(start.x, end.x) < Math.min(trail.a.x, trail.b.x) - pad
       || Math.min(start.x, end.x) > Math.max(trail.a.x, trail.b.x) + pad
       || Math.max(start.z, end.z) < Math.min(trail.a.z, trail.b.z) - pad
       || Math.min(start.z, end.z) > Math.max(trail.a.z, trail.b.z) + pad) return
   if (tilted) {
     const topA = wallTop(trail.a), topB = wallTop(trail.b)
+    // Reject against the actual ribbon bounds before projecting the box
+    // onto the two triangles' separating axes. Important for near misses.
+    const horizontal = radius + P.wallThickness / 2
+    const vertical = P.halfHeight + P.wallThickness / 2
+    if (Math.max(start.x, end.x) < Math.min(trail.a.x, trail.b.x, topA.x, topB.x) - horizontal
+        || Math.min(start.x, end.x) > Math.max(trail.a.x, trail.b.x, topA.x, topB.x) + horizontal
+        || Math.max(start.z, end.z) < Math.min(trail.a.z, trail.b.z, topA.z, topB.z) - horizontal
+        || Math.min(start.z, end.z) > Math.max(trail.a.z, trail.b.z, topA.z, topB.z) + horizontal
+        || Math.max(start.y, end.y) < Math.min(trail.a.y, trail.b.y, topA.y, topB.y) - vertical
+        || Math.min(start.y, end.y) > Math.max(trail.a.y, trail.b.y, topA.y, topB.y) + vertical) return
     const hit = Math.min(sweepTriangle(start, end, trail.a, trail.b, topA, radius),
       sweepTriangle(start, end, topA, trail.b, topB, radius))
     return Number.isFinite(hit) ? hit : undefined
