@@ -1,7 +1,7 @@
 import { ARENAS } from './maps.ts'
 import { Match } from './simulation.ts'
-import { COMPACT_FRAME_PROTOCOL, packFrame, packRosterFrame, SEAT_REPLACED_CLOSE_CODE, unpackInput } from './wire.ts'
-import { COLORS, DEFAULT_ROOM, PHYSICS, TICK_HZ, SNAPSHOT_HZ, readRules } from '../config/defaults.ts'
+import { COMPACT_FRAME_PROTOCOL, packFrame, packRosterFrame, SEAT_REPLACED_CLOSE_CODE, splitFrame, TRAILS_PER_BATCH, unpackInput } from './wire.ts'
+import { COLORS, DEFAULT_ROOM, PHYSICS, TICK_HZ, SNAPSHOT_HZ, PEER_SNAPSHOT_HZ, readRules } from '../config/defaults.ts'
 
 const colorSlots = COLORS.map((_, index) => index)
 const validColor = color => Number.isInteger(color) && colorSlots.includes(color)
@@ -25,7 +25,9 @@ export function createRoomRuntime(options = {}) {
   const rooms = new Map()
   let shuttingDown = false
   const send = (client, message) => {
-    if (client?.readyState === 1) client.send(JSON.stringify(message))
+    if (client?.readyState !== 1) return
+    if (client.trailBatches && message.frame?.trails.length > TRAILS_PER_BATCH) client.sendBatches(splitFrame(message))
+    else client.send(JSON.stringify(message))
   }
   function roomState(room) {
     return { code: room.code, host: room.host, arena: room.arena, rules: room.rules, grouped: room.grouped,
@@ -45,6 +47,7 @@ export function createRoomRuntime(options = {}) {
     if (room.match) {
       const frame = room.match.snapshot()
       send(client, { kind: 'started', arena: room.arena, rules: room.rules, frame })
+      seat.lastTick = frame.tick
       seat.lastTrail = frame.trailCursor ?? frame.trails.at(-1)?.id ?? frame.removedThrough
       seat.lastEvent = frame.events.at(-1)?.id ?? 0
     }
@@ -68,6 +71,7 @@ export function createRoomRuntime(options = {}) {
         if (data.kind === 'create' || data.kind === 'join' || data.kind === 'resume') {
           if (seat) throw new Error('已在房间中')
           client.rosterFrames = data.rosterFrames === true && client.protocol === COMPACT_FRAME_PROTOCOL
+          client.trailBatches = data.trailBatches === true && !!client.sendBatches
           if (data.kind === 'resume') {
             const existing = rooms.get(String(data.code).toUpperCase())
             const existingSeat = existing && [...existing.players.values()].find(p => p.token === data.token)
@@ -189,10 +193,12 @@ export function createRoomRuntime(options = {}) {
       if (!match) continue
       for (let i = 0; i < steps && match.phase !== 'finished'; i++) match.step()
       hasActiveMatch ||= match.phase !== 'finished'
-      if (match.tick % (TICK_HZ / SNAPSHOT_HZ) && match.phase !== 'finished') continue
       const snapshots = new Map()
       for (const seat of room.players.values()) {
         if (seat.client?.readyState !== 1 || seat.lastTick === match.tick) continue
+        // A timer callback may advance several ticks across a send boundary.
+        const period = TICK_HZ / (seat.client.local ? SNAPSHOT_HZ : PEER_SNAPSHOT_HZ)
+        if (match.phase !== 'finished' && Math.floor(match.tick / period) === Math.floor(seat.lastTick / period)) continue
         if (seat.client.bufferedAmount > 96_000) {
           needsFinalDelivery ||= match.phase === 'finished'
           continue
@@ -204,12 +210,16 @@ export function createRoomRuntime(options = {}) {
           payload = { frame, trailCursor: frame.trailCursor ?? seat.lastTrail, eventCursor: frame.events.at(-1)?.id ?? seat.lastEvent }
           snapshots.set(key, payload)
         }
-        const text = seat.client.rosterFrames
-          ? (payload.roster ??= JSON.stringify({ kind: 'compact-frame', roster: true, frame: packRosterFrame(payload.frame) }))
-          : seat.client.protocol === COMPACT_FRAME_PROTOCOL
-            ? (payload.compact ??= JSON.stringify({ kind: 'compact-frame', frame: packFrame(payload.frame) }))
-            : (payload.json ??= JSON.stringify({ kind: 'frame', frame: payload.frame }))
-        seat.client.send(text)
+        if (seat.client.trailBatches && payload.frame.trails.length > TRAILS_PER_BATCH) {
+          send(seat.client, { kind: 'frame', frame: payload.frame })
+        } else {
+          const text = seat.client.rosterFrames
+            ? (payload.roster ??= JSON.stringify({ kind: 'compact-frame', roster: true, frame: packRosterFrame(payload.frame) }))
+            : seat.client.protocol === COMPACT_FRAME_PROTOCOL
+              ? (payload.compact ??= JSON.stringify({ kind: 'compact-frame', frame: packFrame(payload.frame) }))
+              : (payload.json ??= JSON.stringify({ kind: 'frame', frame: payload.frame }))
+          seat.client.send(text)
+        }
         seat.lastTrail = payload.trailCursor
         seat.lastEvent = payload.eventCursor
         seat.lastTick = match.tick

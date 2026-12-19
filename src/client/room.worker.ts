@@ -9,16 +9,36 @@ self.onmessage = ({ data: options, ports: [port] }: MessageEvent) => {
   rooms ??= createRoomRuntime({ roomCode: options.code.slice(0, 6).toUpperCase() })
   const handlers = new Map<string, (message?: string) => void>()
   let queued = 0
+  let buffered = 0
+  let batches: Iterator<string> | undefined
+  const deferred: string[] = []
+  function post(text: string) {
+    queued += text.length
+    port.postMessage({ text })
+  }
+  // Only encode another page when the host tab has handed the previous data
+  // to WebRTC and the data channel has room. Other seats keep simulating.
+  function pump() {
+    while (batches && queued + buffered < 96_000) {
+      const next = batches.next()
+      if (next.done) {
+        batches = undefined
+        for (const text of deferred) post(text)
+        deferred.length = 0
+      } else post(next.value)
+    }
+  }
   const client = {
+    local,
     protocol: COMPACT_FRAME_PROTOCOL,
     readyState: 1,
-    bufferedAmount: 0,
+    get bufferedAmount() { return batches ? Infinity : buffered + queued },
     on(event: string, handler: (message?: string) => void) { handlers.set(event, handler) },
     send(text: string) {
-      queued += text.length
-      client.bufferedAmount += text.length
-      port.postMessage({ text })
+      if (batches) deferred.push(text)
+      else post(text)
     },
+    sendBatches(stream: Iterator<string>) { batches = stream; pump() },
     close(code?: number) {
       if (client.readyState !== 1) return
       client.readyState = 3
@@ -35,7 +55,8 @@ self.onmessage = ({ data: options, ports: [port] }: MessageEvent) => {
     }
     else if (typeof data?.buffered === 'number') {
       queued = Math.max(0, queued - data.received)
-      client.bufferedAmount = data.buffered + queued
+      buffered = data.buffered
+      if (batches) pump()
     }
     else if (data?.close) client.close()
   }

@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { splitFrame, TrailAssembly, TRAILS_PER_BATCH } from '../src/shared/wire.ts'
+
+test('a reconnect rebuilds long walls in order before accepting the next delta', () => {
+  const p = { x: 15.625, y: 3, z: 2, up: { x: 0, y: 1, z: 0 }, right: { x: 1, y: 0, z: 0 } }
+  const trails = Array.from({ length: TRAILS_PER_BATCH * 2 + 1 }, (_, i) =>
+    ({ id: i + 1, owner: 'a', team: 0, until: 200, a: p, b: { ...p, z: 4 } }))
+  const frame = { tick: 100, full: true, trails, trailCursor: trails.length, removedOwners: { b: 54 } }
+  const packets = Array.from(splitFrame({ kind: 'started', frame }), text => JSON.parse(text))
+  const last = packets.pop()
+  const receiver = new TrailAssembly()
+  assert.equal(new TrailAssembly().append(packets[1]), false)
+  for (const packet of packets) assert.ok(receiver.append(packet))
+  assert.ok(receiver.finish(last.frame, last.trailCount))
+  assert.deepEqual(last.frame, frame)
+  assert.ok(receiver.finish({ tick: 104, trails: [] }))
+  const partial = new TrailAssembly()
+  partial.append(packets[0])
+  assert.equal(partial.finish({ tick: 100, trails: [] }, trails.length), false)
+})

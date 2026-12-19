@@ -1,8 +1,43 @@
-import type { Driver, Frame, Input, Rider } from './protocol.ts'
+import type { Driver, Frame, Input, Rider, Trail } from './protocol.ts'
+import { RULE_LIMITS, TICK_HZ } from '../config/defaults.ts'
 
 export const COMPACT_FRAME_PROTOCOL = 'deadline-frame.v1'
 export const SEAT_REPLACED_CLOSE_CODE = 4001
 export const SERVER_SHUTDOWN_CLOSE_CODE = 4002
+
+// Ordered WebRTC delivery lets a snapshot span messages without publishing a partial wall.
+export const TRAILS_PER_BATCH = 96
+const maxTrails = 8 * TICK_HZ * RULE_LIMITS.trailTime[1]
+type Batch = { tick: number; offset: number; total: number; trails: Trail[] }
+
+export function* splitFrame(message: { kind: string; frame: Pick<Frame, 'trails' | 'tick'> }) {
+  const { trails, tick } = message.frame
+  for (let offset = 0; offset < trails.length; offset += TRAILS_PER_BATCH) {
+    yield JSON.stringify({ kind: 'trail-batch', tick, offset, total: trails.length,
+      trails: trails.slice(offset, offset + TRAILS_PER_BATCH) })
+  }
+  yield JSON.stringify({ ...message, trailCount: trails.length, frame: { ...message.frame, trails: [] } })
+}
+
+export class TrailAssembly {
+  private pending?: { tick: number; total: number; trails: Trail[] }
+  append({ tick, offset, total, trails }: Batch) {
+    if (!Number.isSafeInteger(total) || total > maxTrails || !Number.isSafeInteger(tick)
+        || !Array.isArray(trails) || !trails.length || trails.length > TRAILS_PER_BATCH) return false
+    const frame = this.pending ??= { tick, total, trails: [] }
+    if (tick !== frame.tick || total !== frame.total || offset !== frame.trails.length || offset + trails.length > total) return false
+    frame.trails.push(...trails)
+    return true
+  }
+  finish(frame: Pick<Frame, 'trails' | 'tick'>, count?: number) {
+    const pending = this.pending
+    if (!pending) return count === undefined
+    if (frame.tick !== pending.tick || count !== pending.total || pending.trails.length !== count || frame.trails.length) return false
+    frame.trails = pending.trails
+    this.pending = undefined
+    return true
+  }
+}
 
 type CompactInput = [seq: number, steer: number, throttle: number, brake: number, auto: 0 | 1, ability?: string]
 

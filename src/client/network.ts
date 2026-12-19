@@ -1,7 +1,7 @@
 import { PHYSICS } from '../config/defaults.ts'
 import type { Driver, Frame, Input } from '../shared/protocol.ts'
 import { SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE, packInput,
-  riderIdentity, unpackFrame, unpackRosterFrame } from '../shared/wire.ts'
+  riderIdentity, TrailAssembly, unpackFrame, unpackRosterFrame } from '../shared/wire.ts'
 import { browserRoomCode, hostBrowserRoom, joinBrowserRoom, type RoomSocket } from './browser-room.ts'
 const BROWSER_SEAT = 'deadline/browser-seat/v1'
 
@@ -54,14 +54,24 @@ export class Connection {
     this.compactInput = false
     this.onStatus(this.lostAt ? '正在重连…' : '正在连接…')
     const socket = this.socket = host ?? joinBrowserRoom(this.browserCode)
+    const assembly = new TrailAssembly()
     let drivers: Driver[] = []
     socket.addEventListener('open', () => {
       const first = this.token ? { kind: 'resume', ...this.token } : this.previous!
-      this.send({ ...first, rosterFrames: true })
+      this.send({ ...first, rosterFrames: true, trailBatches: true })
     })
     socket.addEventListener('message', (event: Event) => {
       if (this.socket !== socket) return
-      const data = JSON.parse(String((event as MessageEvent).data)) as Record<string, any>
+      const data = JSON.parse(String((event as MessageEvent).data))
+      if (data.kind === 'trail-batch') {
+        if (!assembly.append(data)) socket.close()
+        else if (data.offset === 0) this.onStatus('正在同步光墙…')
+        return
+      }
+      if (data.kind === 'started' || data.kind === 'compact-frame' || data.kind === 'frame') {
+        if (!assembly.finish(data.frame, data.trailCount)) { socket.close(); return }
+        if (data.trailCount) this.onStatus('已连接')
+      }
       if (data.kind === 'joined') {
         this.compactInput = data.compactInput === true
         this.token = { code: data.lobby.code, token: data.token }
