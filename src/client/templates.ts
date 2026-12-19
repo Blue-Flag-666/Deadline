@@ -2,7 +2,7 @@ import { COLORS, DEFAULT_RULES, RULE_LIMITS } from '../config/defaults.ts'
 import type { Rules } from '../config/defaults.ts'
 import { ARENAS } from '../shared/maps.ts'
 import type { Frame, Lobby } from '../shared/protocol.ts'
-import { ACTIONS, MENU_ACTIONS, TOUCH_LABELS, VOLUMES, padLabel } from './input.ts'
+import { ACTIONS, MENU_ACTIONS, TOUCH_LABELS, VOLUMES, keyLabel, padLabel } from './input.ts'
 import type { Action, MenuAction, Preferences, TouchAction } from './input.ts'
 
 export const escape = (value: unknown) => String(value).replace(/[&<>"']/g, ch =>
@@ -142,7 +142,7 @@ export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
     <label class="field"><span>当前手柄</span><select name="padDevice" id="pad-device"></select></label><small id="pad-details" aria-live="polite"></small></div>`) + card('按键绑定', `
     <table><thead><tr><th>动作</th><th>键盘</th><th>手柄</th></tr></thead><tbody>${Object.entries(ACTIONS).map(([id, name]) => {
       const action = id as Action
-      return `<tr><th scope="row">${name}</th><td><button type="button" data-bind="keys:${id}">${escape(p.keys[action].map(k => k.replace(/^Key/, '')).join(' / '))}</button></td><td><button type="button" data-bind="pad:${id}">${escape(padLabel(p.pad[action]))}</button></td></tr>`
+      return `<tr><th scope="row">${name}</th><td><button type="button" data-bind="keys:${id}">${escape(p.keys[action].map(keyLabel).join(' / '))}</button></td><td><button type="button" data-bind="pad:${id}">${escape(padLabel(p.pad[action]))}</button></td></tr>`
     }).join('')}${Object.entries(MENU_ACTIONS).map(([id, label]) => `<tr><th scope="row">${label}</th><td>${id === 'pause' ? 'Esc' : ''}</td>
       <td><button type="button" data-bind="padMenu:${id}">${escape(padLabel(p.padMenu[id as MenuAction]))}</button></td></tr>`).join('')}</tbody></table><button class="secondary" type="button" id="reset-bindings">还原默认键位</button>`)
   } else {

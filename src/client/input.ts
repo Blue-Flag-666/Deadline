@@ -131,6 +131,14 @@ export function pressedPadCodes(selection = '') {
     ...Array.from(pad.axes).flatMap((value, index) => Math.abs(value) > .72 ? ['a' + index + (value < 0 ? '-' : '+')] : []),
   ]
 }
+const keyNames: Record<string, string> = {
+  ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓',
+  Space: '空格', Enter: '回车', ShiftLeft: '左 Shift', ShiftRight: '右 Shift',
+  ControlLeft: '左 Ctrl', ControlRight: '右 Ctrl', AltLeft: '左 Alt', AltRight: '右 Alt',
+}
+export function keyLabel(code: string) {
+  return Object.hasOwn(keyNames, code) ? keyNames[code] : code.replace(/^Key|^Digit/, '')
+}
 export function padLabel(code: string) {
   const names: Record<string, string> = { 'a0+': '左摇杆 →', 'a0-': '左摇杆 ←', b0: 'A／×', b1: 'B／○', b2: 'X／□', b9: 'Menu／Options', b7: 'RT／R2', b6: 'LT／L2', b3: 'Y／△', b11: '右摇杆按下',
     b12: '十字键 ↑', b13: '十字键 ↓', b14: '十字键 ←', b15: '十字键 →' }

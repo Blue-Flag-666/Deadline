@@ -358,6 +358,48 @@ td button { width: 100%; text-align: left; padding: 7px }
 }
 #panel[data-kind=result] { width: 690px }
 #panel[data-kind=pause] { width: 510px }
+#open-guide, #guide-back { margin-left: auto; min-height: 38px; padding: 6px 14px; font-size: 14px; color: var(--cyan) }
+#panel.guide-open { width: 870px; scroll-padding-bottom: 14px }
+#panel.guide-open > :not(#guide) { display: none }
+#panel.guide-open .panel-top { margin-bottom: 6px }
+#guide p { margin: 4px 0 0; color: #b9cddc; line-height: 1.55; font-size: 14px }
+#guide #objective { margin: 0 0 16px; font-size: 15px; color: #e6f8ff }
+.guide-grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 24px; align-items: start }
+.move { display: grid; grid-template-columns: 18% auto; gap: 14px; align-items: center; border-top: 1px solid #b6deff24; padding: 14px 0 }
+.move:last-child { padding-bottom: 0 }
+.move svg { width: 100%; color: var(--cyan); filter: drop-shadow(0 0 6px #45d6ff42) }
+.move h3 { color: #effbff; font-size: 16px }
+.move :is(b,em,strong) { font-weight: 700; font-style: normal; white-space: nowrap; color: var(--cyan) }
+.move em { color: #cfacff }
+.move strong { color: #ffd065 }
+#guide-inputs { border-radius: 12px; background: #020b1566; border: 1px solid #c9eaff20; padding: 12px }
+#guide-inputs nav { display: flex; gap: 4px }
+#guide-inputs button { padding: 7px 0; flex: 1; background: transparent; border: 1px solid transparent; font-size: 14px; color: #bed2df }
+#guide-inputs button:hover { background: #ffffff0b }
+#guide-inputs button[aria-pressed=true] { background: #47d8ff1a; border-color: #6cede64d; color: var(--cyan) }
+#guide-inputs dl { margin: 6px 0; font-size: 14px }
+#guide-inputs dl div { display: flex; justify-content: space-between; gap: 8px; padding: 7px 3px; border-bottom: 1px solid #bbdafa15 }
+#guide-inputs dt { flex: none; color: #bfd5e3 }
+#guide-inputs dd { margin: 0; font-weight: 700; overflow-wrap: anywhere; text-align: right }
+#guide-inputs p { font-size: 13px; padding: 4px 3px 0 }
+@media (max-width: 700px) {
+  .guide-grid { grid-template-columns: 1fr; gap: 14px }
+  .move { gap: 10px; padding: 9px 0 }
+  #guide #objective { font-size: 14px; margin-bottom: 10px }
+  #guide p { font-size: 13px }
+  #guide-inputs dl div { padding-block: 5px }
+  #open-guide { padding: 4px 10px }
+}
+@media (max-height: 530px) and (min-width: 560px) {
+  #panel.guide-open { --inset: 12px }
+  #guide #objective { font-size: 13px; margin-bottom: 7px }
+  .guide-grid { gap: 16px; grid-template-columns: 1.55fr 1fr }
+  .move { grid-template-columns: 14% auto; padding: 6px 0; gap: 10px }
+  .move h3 { font-size: 14px }
+  #guide p { margin: 2px 0 0; font-size: 12px; line-height: 1.4 }
+  #guide-inputs { padding: 7px }
+  #guide-inputs dl div { font-size: 12px; padding: 3px }
+}
 #panel:is([data-kind=pause],[data-kind=result]) .panel-top { margin-bottom: 4px }
 #panel:is([data-kind=pause],[data-kind=result]) .actions { justify-content: flex-start; align-items: center; gap: 10px; font-size: 15px }
 #panel:is([data-kind=pause],[data-kind=result]) .actions .quiet { margin-left: auto }

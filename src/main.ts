@@ -7,7 +7,8 @@ import type { Arena } from './shared/maps.ts'
 import { clamp, drive, mix } from './shared/physics.ts'
 import { NEUTRAL } from './shared/protocol.ts'
 import type { Driver, Elimination, Frame, Input, Lobby, Rider, StartData, Trail } from './shared/protocol.ts'
-import { Controls, VOLUMES, autoGraphics, defaults, getPad, listPads, padDeviceKey, padLabel, pressedPadCodes, readPreferences, savePreferences, touchDevice } from './client/input.ts'
+import { Controls, VOLUMES, autoGraphics, defaults, getPad, keyLabel, listPads, padDeviceKey, padLabel, pressedPadCodes, readPreferences, savePreferences, touchDevice } from './client/input.ts'
+import { guideBindings, guideRules } from './client/guide.ts'
 import type { Action, MenuAction, Preferences, TouchAction } from './client/input.ts'
 import { MenuPad, navigateMenuByKey } from './client/menuPad.ts'
 import type { View } from './client/render.ts'
@@ -79,7 +80,14 @@ $('app').innerHTML = `
   </div>
   <div id="touch" hidden></div>
   <div id="layout-bar" hidden><b>拖动按钮调整位置</b><button type="button" id="layout-reset" class="secondary">恢复布局</button><button type="button" id="layout-done" class="primary">完成</button></div>
-  <dialog id="panel" aria-labelledby="panel-title"><div class="panel-top"><h2 id="panel-title"></h2><button id="close-panel" class="icon-button" type="button" aria-label="关闭">×</button></div>
+  <dialog id="panel" aria-labelledby="panel-title"><div class="panel-top"><h2 id="panel-title"></h2>
+    <button type="button" id="open-guide" class="secondary" hidden>玩法</button>
+    <button id="close-panel" class="icon-button" type="button" aria-label="关闭">×</button></div>
+  <section id="guide" hidden>
+    <div class="panel-top"><h2 id="guide-title">玩法指南</h2><button id="guide-back" type="button" class="secondary">← 返回</button></div>
+    <p id="objective"></p>
+    <div class="guide-grid"><div id="guide-rules"></div><div id="guide-inputs"></div></div>
+  </section>
   <div id="panel-content"></div><p id="status" role="status" hidden></p></dialog>
   <div id="toast" role="status" hidden></div>
 `
@@ -97,6 +105,7 @@ function resetLook() {
   if (document.pointerLockElement === canvas) document.exitPointerLock()
 }
 const dialog = $<HTMLDialogElement>('panel')
+const guide = $('guide')
 const preferences = readPreferences()
 if (preferences.preset === 'auto') Object.assign(preferences.graphics, autoGraphics())
 const save = () => savePreferences(preferences)
@@ -185,6 +194,8 @@ function status(text: string) {
 }
 function panel(title: string, html: string, kind: string) {
   resetLook()
+  exitGuide()
+  $('open-guide').hidden = !['solo', 'room', 'pause'].includes(kind)
   currentPanel = kind
   dialog.dataset.kind = kind
   $('panel-title').textContent = title
@@ -198,6 +209,7 @@ function panel(title: string, html: string, kind: string) {
 }
 function hidePanel() {
   if (graphicsLost && mode === 'solo' && currentPanel === 'pause') return
+  exitGuide()
   cancelBind()
   controls.releaseGamepad()
   dialog.close()
@@ -293,12 +305,47 @@ function connectArenaPreview(initial: string) {
   update()
 }
 function connectRules(form: HTMLFormElement) {
+  form.addEventListener('invalid', event => {
+    const section = (event.target as Element).closest('details')
+    if (section) section.open = true
+  }, true)
   const update = () => {
     const value = (key: string) => (form.elements.namedItem('rule-' + key) as HTMLInputElement).value
     $('rules-summary').textContent = `${value('lives')} 条命 · ${value('rounds')} 局 · 尾流 ${value('trailTime')} 秒`
   }
   form.oninput = update
   update()
+}
+function refreshGuide() {
+  const form = $<HTMLFormElement>('match-form')
+  const setup = form ? readForm(form) : currentPanel === 'room' && lobby ? lobby :
+    { arena: arena.id, rules, grouped: !!lobby?.grouped }
+  const team = setup.grouped ? '队伍' : '车手'
+  $('objective').textContent = `最后存活的${team}赢得本局。` +
+    (setup.rules.rounds > 1 ? `共 ${setup.rules.rounds} 局，按胜局数排名。` : '同时全部淘汰则平局。')
+  $('guide-rules').innerHTML = guideRules(setup.arena, readRules(setup.rules), setup.grouped, preferences.auto)
+}
+let previousScroll = 0
+function showGuide() {
+  const form = $<HTMLFormElement>('match-form')
+  if (form && !form.reportValidity()) return
+  previousScroll = dialog.scrollTop
+  refreshGuide()
+  guideBindings($('guide-inputs'), preferences)
+  guide.hidden = false
+  dialog.classList.add('guide-open')
+  dialog.setAttribute('aria-labelledby', 'guide-title')
+  dialog.scrollTop = 0
+  $('guide-back').focus({ preventScroll: true })
+}
+function exitGuide() {
+  if (guide.hidden) return false
+  guide.hidden = true
+  dialog.classList.remove('guide-open')
+  dialog.setAttribute('aria-labelledby', 'panel-title')
+  dialog.scrollTop = previousScroll
+  $('open-guide').focus({ preventScroll: true })
+  return true
 }
 function offerBenchmarkPreset(form: HTMLFormElement) {
   if (new URLSearchParams(location.search).get('benchmark') !== '15m') return
@@ -513,6 +560,7 @@ function showLobby() {
     brief.innerHTML = guestBrief({ ...data, rules: readRules(data.rules) })
     brief.querySelector('details')!.open = expanded
     connectArenaPreview(data.arena)
+    if (!guide.hidden) refreshGuide()
   }
 }
 const connection = new Connection(message => {
@@ -862,7 +910,7 @@ function setGraphicsLost(lost: boolean) {
   graphicsStatus()
 }
 function togglePause() {
-  if (currentPanel === 'pause') hidePanel()
+  if (currentPanel === 'pause') closePanel()
   else if (mode !== 'menu' && !dialog.open && !controls.editing) pause()
 }
 function teamLabel(team: number, riders: Rider[]) {
@@ -1078,6 +1126,7 @@ function showSettings() {
   }
 }
 function closePanel() {
+  if (exitGuide()) return
   if (currentPanel === 'lan') connection.close()
   if (currentPanel === 'room' || currentPanel === 'result') { home(); return }
   if (currentPanel === 'settings' && settingsBack) { settingsBack = false; pause(); return }
@@ -1283,7 +1332,7 @@ function updateTeams(riders: Rider[], target?: Rider) {
 function actionHint(action: 'throttle' | 'skill') {
   if (getPad(preferences.padDevice)) return padLabel(preferences.pad[action])
   if (touchDevice()) return action === 'skill' ? '技能' : '油门'
-  return preferences.keys[action][0].replace(/^Key|^Digit/, '').replace('ArrowUp', '↑')
+  return keyLabel(preferences.keys[action][0])
 }
 function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   if (!frame || now - lastHud < 90) return
@@ -1672,6 +1721,8 @@ $('solo').onclick = () => { void audio?.unlock().catch(console.warn); setupSolo(
 $('lan').onclick = openLanes
 $('settings').onclick = () => { settingsBack = false; showSettings() }
 $('pause').onclick = pause
+$('open-guide').onclick = showGuide
+$('guide-back').onclick = exitGuide
 $('close-panel').onclick = closePanel
 $('report').onclick = downloadReport
 $('previous-rider').onclick = () => stepSpectator(-1)
