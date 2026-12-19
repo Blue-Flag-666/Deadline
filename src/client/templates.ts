@@ -89,6 +89,8 @@ export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
       ${choices('touchMode', '转向方式', p.touchMode, { joystick: '虚拟摇杆', drag: '拖动转向', gyro: '陀螺仪' })}
       ${toggle('auto', '自动加速（刹车优先）', p.auto)}
       ${slider('dragSensitivity', '拖动灵敏度', p.dragSensitivity, .3, 2.5, .1)}
+      ${slider('touchLookSensitivity', '滑动环视灵敏度', p.touchLookSensitivity, .1, 3, .05)}
+      <small>在赛场空白处滑动环视。使用拖动转向时，在右侧滑动环视。</small>
     </div>`) + card('陀螺仪', `<div class="fields">
       ${slider('gyroSensitivity', '陀螺仪灵敏度', p.gyroSensitivity, .3, 3, .1)}
       ${slider('gyroDeadzone', '陀螺仪死区（度）', p.gyroDeadzone, 0, 15, 1)}

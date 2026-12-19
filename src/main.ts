@@ -74,9 +74,9 @@ $('app').innerHTML = `
 let canvas = $<HTMLCanvasElement>('world')
 let lookYaw = 0
 let lookPitch = 0
-let mouseDrag: { id: number; x: number; y: number } | undefined
-function resetMouseLook() {
-  mouseDrag = undefined
+let lookDrag: { id: number; x: number; y: number } | undefined
+function resetLook() {
+  lookDrag = undefined
   lookYaw = lookPitch = 0
   canvas.dataset.lookYaw = '0'
   if (document.pointerLockElement === canvas) document.exitPointerLock()
@@ -166,7 +166,7 @@ function status(text: string) {
   $('status').hidden = text === ''
 }
 function panel(title: string, html: string, kind: string) {
-  resetMouseLook()
+  resetLook()
   currentPanel = kind
   dialog.dataset.kind = kind
   $('panel-title').textContent = title
@@ -622,7 +622,7 @@ function accept(next: Frame, joining = false) {
   if (phaseChanged) syncInputTimer()
 }
 function teardown() {
-  resetMouseLook()
+  resetLook()
   pendingStart = undefined
   mode = 'menu'
   wakeLock.setActive(false)
@@ -767,7 +767,7 @@ function showSettings() {
       preferences.graphics[name] = bool()
       if (['bloom', 'shadows', 'particles', 'dynamic'].includes(name)) markCustom()
     } else if (name === 'auto') preferences.auto = bool()
-    else if (name === 'volume' || name === 'deadzone' || name === 'mouseSensitivity' || name === 'opacity' || name === 'gyroSensitivity' || name === 'gyroDeadzone' || name === 'dragSensitivity') preferences[name] = number()
+    else if (name === 'volume' || name === 'deadzone' || name === 'mouseSensitivity' || name === 'touchLookSensitivity' || name === 'opacity' || name === 'gyroSensitivity' || name === 'gyroDeadzone' || name === 'dragSensitivity') preferences[name] = number()
     else if (name === 'touchMode') preferences.touchMode = field.value as Preferences['touchMode']
     else if (name.startsWith('size-')) preferences.positions[name.slice(5) as TouchAction].size = number()
     save()
@@ -1340,8 +1340,10 @@ window.addEventListener('keydown', event => {
     noteDrivingInput('keyboard')
   }
 })
-function moveMouseLook(dx: number, dy: number) {
-  const radiansPerCount = CAMERA.mouseRadiansPerCount * preferences.mouseSensitivity
+function moveLook(dx: number, dy: number, touch = false) {
+  const radiansPerCount = touch
+    ? Math.PI * preferences.touchLookSensitivity / Math.max(1, Math.min(canvas.clientWidth, canvas.clientHeight))
+    : CAMERA.mouseRadiansPerCount * preferences.mouseSensitivity
   const yaw = lookYaw + dx * radiansPerCount
   lookYaw = controls.first ? clamp(yaw, -1.65, 1.65) : Math.atan2(Math.sin(yaw), Math.cos(yaw))
   const pitch = lookPitch - dy * radiansPerCount
@@ -1350,10 +1352,11 @@ function moveMouseLook(dx: number, dy: number) {
   canvas.dataset.lookYaw = String(lookYaw)
 }
 window.addEventListener('pointerdown', async event => {
-  if (event.target !== canvas || event.pointerType !== 'mouse' || event.button !== 0 || !controls.enabled || document.pointerLockElement) return
+  if (event.target !== canvas || event.button !== 0 || !controls.enabled || lookDrag || document.pointerLockElement) return
   const surface = canvas
-  mouseDrag = { id: event.pointerId, x: event.clientX, y: event.clientY }
+  lookDrag = { id: event.pointerId, x: event.clientX, y: event.clientY }
   surface.setPointerCapture(event.pointerId)
+  if (event.pointerType !== 'mouse') { event.preventDefault(); return }
   try { await surface.requestPointerLock?.({ unadjustedMovement: true }) }
   catch (error) {
     if (!(error instanceof DOMException) || error.name !== 'NotSupportedError' || !controls.enabled || canvas !== surface) return
@@ -1361,23 +1364,23 @@ window.addEventListener('pointerdown', async event => {
   }
 })
 window.addEventListener('pointermove', event => {
-  if (!controls.enabled || document.pointerLockElement || !mouseDrag || mouseDrag.id !== event.pointerId) return
-  moveMouseLook(event.clientX - mouseDrag.x, event.clientY - mouseDrag.y)
-  mouseDrag.x = event.clientX
-  mouseDrag.y = event.clientY
+  if (!controls.enabled || document.pointerLockElement || !lookDrag || lookDrag.id !== event.pointerId) return
+  moveLook(event.clientX - lookDrag.x, event.clientY - lookDrag.y, event.pointerType !== 'mouse')
+  lookDrag.x = event.clientX
+  lookDrag.y = event.clientY
 })
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) window.addEventListener(type, event => {
-  if ((event as PointerEvent).pointerId === mouseDrag?.id) mouseDrag = undefined
+  if ((event as PointerEvent).pointerId === lookDrag?.id) lookDrag = undefined
 }, true)
 document.addEventListener('mousemove', event => {
-  if (controls.enabled && document.pointerLockElement === canvas) moveMouseLook(event.movementX, event.movementY)
+  if (controls.enabled && document.pointerLockElement === canvas) moveLook(event.movementX, event.movementY)
 })
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement === canvas && controls.enabled) mouseDrag = undefined
-  else resetMouseLook()
+  if (document.pointerLockElement === canvas && controls.enabled) lookDrag = undefined
+  else resetLook()
 })
 window.addEventListener('resize', () => view?.resize())
-window.addEventListener('blur', () => { waitingInput = undefined; resetMouseLook() })
+window.addEventListener('blur', () => { waitingInput = undefined; resetLook() })
 document.addEventListener('visibilitychange', () => {
   previousRender = 0
   previousAnimation = 0
@@ -1385,7 +1388,7 @@ document.addEventListener('visibilitychange', () => {
   syncRacingActivity()
   if (document.hidden) {
     waitingInput = undefined
-    resetMouseLook()
+    resetLook()
     audio?.ride(undefined, false, preferences.volume)
   }
 })

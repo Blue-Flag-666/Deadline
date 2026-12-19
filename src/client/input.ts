@@ -20,14 +20,14 @@ export type Preferences = {
   keys: Record<Action, string[]>; pad: Record<Action, string>; padMenu: Record<MenuAction, string>; padDevice: string; auto: boolean;
   volume: number; deadzone: number; mouseSensitivity: number; name: string; color: number; preset: 'auto' | 'low' | 'medium' | 'high' | 'custom';
   graphics: Graphics; touchMode: 'joystick' | 'drag' | 'gyro'; opacity: number;
-  gyroSensitivity: number; gyroDeadzone: number; dragSensitivity: number;
+  gyroSensitivity: number; gyroDeadzone: number; dragSensitivity: number; touchLookSensitivity: number;
   positions: Record<TouchAction, TouchPosition>
 }
 export function defaults(): Preferences {
   return { keys: structuredClone(DEFAULT_KEYS), pad: { ...DEFAULT_PAD }, padMenu: { ...DEFAULT_PAD_MENU }, padDevice: '', auto: false, volume: .55,
     deadzone: .18, mouseSensitivity: 1, name: '车手', color: 0, preset: 'auto', graphics: { ...QUALITY.medium, dynamic: true, fps: 0,
       shake: true, backend: 'auto' }, touchMode: 'joystick', opacity: .76,
-    gyroSensitivity: 1, gyroDeadzone: 3, dragSensitivity: 1, positions: structuredClone(TOUCH_DEFAULTS) }
+    gyroSensitivity: 1, gyroDeadzone: 3, dragSensitivity: 1, touchLookSensitivity: 1, positions: structuredClone(TOUCH_DEFAULTS) }
 }
 const STORE = 'deadline/preferences/v1'
 export function readPreferences(): Preferences {
@@ -37,7 +37,9 @@ export function readPreferences(): Preferences {
     const color = Number.isInteger(value.color) && COLORS[value.color!] ? value.color! : baseline.color
     const mouseSensitivity = typeof value.mouseSensitivity === 'number' && Number.isFinite(value.mouseSensitivity)
       ? clamp(value.mouseSensitivity, .1, 3) : baseline.mouseSensitivity
-    return { ...baseline, ...value, color, mouseSensitivity, keys: { ...baseline.keys, ...value.keys }, pad: { ...baseline.pad, ...value.pad },
+    const touchLookSensitivity = typeof value.touchLookSensitivity === 'number' && Number.isFinite(value.touchLookSensitivity)
+      ? clamp(value.touchLookSensitivity, .1, 3) : baseline.touchLookSensitivity
+    return { ...baseline, ...value, color, mouseSensitivity, touchLookSensitivity, keys: { ...baseline.keys, ...value.keys }, pad: { ...baseline.pad, ...value.pad },
       padMenu: { ...baseline.padMenu, ...value.padMenu },
       graphics: { ...baseline.graphics, ...value.graphics }, positions: { ...baseline.positions, ...value.positions } }
   } catch { return baseline }
@@ -249,6 +251,8 @@ export class Controls {
     node.addEventListener('pointerdown', event => {
       if (this.editing ? !movable : !this.acceptsInput()) return
       event.preventDefault()
+      // A quick tap may finish before the next driving input sample.
+      if (!this.editing && action === 'view') { this.first = !this.first; return }
       if (!this.editing && action === 'steer') {
         if (this.steeringPointer !== undefined) return
         this.steeringPointer = event.pointerId
