@@ -33,7 +33,8 @@ export function createRoomRuntime(options = {}) {
   }
   function roomState(room) {
     return { code: room.code, host: room.host, arena: room.arena, rules: room.rules, grouped: room.grouped,
-      players: [...room.players.values()].map(p => p.driver), active: !!room.match, bots: room.bots, difficulty: room.difficulty }
+      players: [...room.players.values()].map(p => p.client ? p.driver : { ...p.driver, offline: true }),
+      active: !!room.match, bots: room.bots, difficulty: room.difficulty }
   }
   function announce(room) {
     for (const seat of room.players.values()) send(seat.client, { kind: 'lobby', lobby: roomState(room) })
@@ -92,7 +93,9 @@ export function createRoomRuntime(options = {}) {
             settings(target, data)
             rooms.set(code, target)
           }
-          if (!target || target.match || target.players.size >= 8) throw new Error('房间不存在、已满或已开赛')
+          if (!target) throw new Error('房间不存在，请检查房间码')
+          if (target.match) throw new Error('比赛已开始，请等待房主返回房间')
+          if (target.players.size >= 8) throw new Error('房间已满，最多容纳 8 名车手')
           const id = randomHex(6)
           const position = [...Array(8).keys()].find(team => ![...target.players.values()].some(p => p.driver.team === team)) ?? 0
           const usedColors = new Set([...target.players.values()].map(p => p.driver.color))
@@ -169,6 +172,7 @@ export function createRoomRuntime(options = {}) {
       seat.client = undefined
       room.match?.setConnected(seat.driver.id, false)
       seat.timeout = setTimeout(() => remove(room, seat), PHYSICS.reconnectMs)
+      announce(room)
     })
   }
   const stepMs = 1000 / TICK_HZ

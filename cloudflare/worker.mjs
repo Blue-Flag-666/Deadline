@@ -19,7 +19,7 @@ export class RoomSignal {
       current?.close(1000, 'Reopened')
       socket.send(JSON.stringify({ type: 'ready' }))
     } else if (!current || current.readyState !== WebSocket.OPEN || guestCount >= 7) {
-      socket.send(JSON.stringify({ type: 'unavailable' }))
+      socket.send(JSON.stringify({ type: current && guestCount >= 7 ? 'full' : 'unavailable' }))
       socket.close(1000, 'Room unavailable')
     } else {
       current.send(JSON.stringify({ type: 'guest', id }))
@@ -31,11 +31,12 @@ export class RoomSignal {
     const isHost = this.state.getTags(socket).includes('host')
     let data
     try { data = JSON.parse(message) } catch { return }
-    if (data?.type !== (isHost ? 'offer' : 'answer') || typeof data.sdp !== 'string') return
+    const full = isHost && data?.type === 'full'
+    if (!full && (data?.type !== (isHost ? 'offer' : 'answer') || typeof data.sdp !== 'string')) return
     const id = isHost ? data.id : socket.deserializeAttachment()
     if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/.test(id)) return
     const target = this.state.getWebSockets(isHost ? id : 'host').find(ws => ws.readyState === WebSocket.OPEN)
-    target?.send(JSON.stringify({ type: data.type, id, sdp: data.sdp }))
+    target?.send(JSON.stringify(full ? { type: 'full' } : { type: data.type, id, sdp: data.sdp }))
   }
 }
 

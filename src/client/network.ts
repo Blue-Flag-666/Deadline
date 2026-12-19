@@ -2,7 +2,7 @@ import { PHYSICS } from '../config/defaults.ts'
 import type { Driver, Frame, Input } from '../shared/protocol.ts'
 import { SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE, packInput,
   riderIdentity, TrailAssembly, unpackFrame, unpackRosterFrame } from '../shared/wire.ts'
-import { browserRoomCode, hostBrowserRoom, joinBrowserRoom, type RoomSocket } from './browser-room.ts'
+import { browserRoomCode, hostBrowserRoom, joinBrowserRoom, ROOM_FULL, ROOM_UNAVAILABLE, type RoomSocket } from './browser-room.ts'
 const BROWSER_SEAT = 'deadline/browser-seat/v1'
 
 export class Connection {
@@ -15,6 +15,9 @@ export class Connection {
   private compactInput = false
   private lostAt = 0
   private previous?: { kind: string; code?: string; name?: string; color?: number }
+  get reconnecting() { return this.lostAt > 0 }
+  get reconnectSeconds() { return Math.max(0, Math.ceil((PHYSICS.reconnectMs + this.lostAt - performance.now()) / 1000)) }
+  get joining() { return !this.closing && this.socket !== undefined && this.socket.readyState !== WebSocket.CLOSED && !this.token }
   latency?: number
   constructor(
     private onMessage: (data: Record<string, any>) => void,
@@ -25,7 +28,7 @@ export class Connection {
     let saved: { code?: string; token?: string; browserCode?: string } | null
     try { saved = JSON.parse(sessionStorage.getItem(BROWSER_SEAT) ?? 'null') }
     catch { return }
-    if (!saved?.code || !saved.token) return
+    if (!saved?.code || !saved.token || typeof RTCPeerConnection !== 'function') return
     if (!saved.browserCode || !browserRoomCode.test(saved.browserCode) || (invite && invite.toLowerCase() !== saved.browserCode)) return
     this.browserCode = saved.browserCode
     this.token = { code: saved.code, token: saved.token }
@@ -35,10 +38,10 @@ export class Connection {
   }
   open(first: { kind: 'create' | 'join'; code?: string; name: string; color?: number }) {
     this.close()
+    if (typeof RTCPeerConnection !== 'function') throw new Error('此浏览器暂不支持 WebRTC 联机')
     this.closing = false
     this.previous = first
     if (first.kind === 'create') {
-      if (typeof RTCPeerConnection !== 'function') throw new Error('此浏览器无法开启浏览器房间')
       const host = hostBrowserRoom()
       this.browserCode = host.code
       this.connect(host.socket)
@@ -52,8 +55,8 @@ export class Connection {
   private connect(host?: RoomSocket) {
     if (!this.browserCode) return
     this.compactInput = false
-    this.onStatus(this.lostAt ? '正在重连…' : '正在连接…')
     const socket = this.socket = host ?? joinBrowserRoom(this.browserCode)
+    this.onStatus(this.lostAt ? '正在重连…' : '正在连接…')
     const assembly = new TrailAssembly()
     let drivers: Driver[] = []
     socket.addEventListener('open', () => {
@@ -70,7 +73,8 @@ export class Connection {
       }
       if (data.kind === 'started' || data.kind === 'compact-frame' || data.kind === 'frame') {
         if (!assembly.finish(data.frame, data.trailCount)) { socket.close(); return }
-        if (data.trailCount) this.onStatus('已连接')
+        if (data.kind === 'started' && this.reconnecting) this.ready()
+        else if (data.trailCount) this.onStatus('已连接')
       }
       if (data.kind === 'joined') {
         this.compactInput = data.compactInput === true
@@ -78,9 +82,7 @@ export class Connection {
         try {
           if (!host) sessionStorage.setItem(BROWSER_SEAT, JSON.stringify({ ...this.token, browserCode: this.browserCode }))
         } catch { /* private browsing */ }
-        this.lostAt = 0
-        clearTimeout(this.reconnectDeadline)
-        this.onStatus('已连接')
+        if (!data.lobby.active) this.ready()
       }
       if (data.kind === 'pong') {
         const latency = performance.now() - data.at
@@ -94,6 +96,7 @@ export class Connection {
         this.expire('房间已经关闭，或席位已过期')
         return
       }
+      if (data.kind === 'error' && !this.token) this.close()
       if (data.kind === 'compact-frame') {
         const frame = data.roster ? unpackRosterFrame(data.frame, drivers) : unpackFrame(data.frame)
         this.onMessage({ kind: 'frame', frame })
@@ -115,13 +118,20 @@ export class Connection {
       }
       this.latency = undefined
       if (!this.token) {
-        this.onStatus(host ? '无法开房，请检查网页连接后重试' : '无法直连房主。请核对房间码，并确认已连接同一网络')
+        this.onStatus(code === ROOM_FULL ? '房间已满，最多容纳 8 名车手'
+          : code === ROOM_UNAVAILABLE ? '房间不存在或房主离线，请核对房间码'
+          : host ? '无法开房，请检查网页连接后重试' : '无法直连房主，请确认设备已连接同一网络')
         return
       }
       if (!this.lostAt) this.startReconnectWindow()
       this.onStatus('连接中断，正在重连…')
       this.retry = window.setTimeout(() => this.connect(), 1250)
     })
+  }
+  private ready() {
+    this.lostAt = 0
+    clearTimeout(this.reconnectDeadline)
+    this.onStatus('已连接')
   }
   private startReconnectWindow() {
     this.lostAt = performance.now()

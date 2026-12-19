@@ -2,6 +2,8 @@ import { SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE } from '../shared/
 import { siteRoot } from './site.ts'
 
 export const browserRoomCode = /^[a-f0-9]{16}$/i
+export const ROOM_FULL = 4003
+export const ROOM_UNAVAILABLE = 4004
 
 export class RoomSocket extends EventTarget {
   readyState = WebSocket.CONNECTING as number
@@ -22,7 +24,7 @@ export class RoomSocket extends EventTarget {
   }
 }
 
-type Signal = { type: 'ready' | 'guest' | 'offer' | 'answer' | 'unavailable'; id?: string; sdp?: string }
+type Signal = { type: 'ready' | 'guest' | 'offer' | 'answer' | 'unavailable' | 'full'; id?: string; sdp?: string }
 const matchChannel = 'deadline'
 const randomCode = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, '0')).join('')
 function signalSocket(code: string, hostKey?: string) {
@@ -100,7 +102,8 @@ export function joinBrowserRoom(code: string) {
   signaling.onclose = () => { if (socket.readyState === WebSocket.CONNECTING) socket.close() }
   signaling.onmessage = async ({ data }) => {
     const signal = JSON.parse(data) as Signal
-    if (signal.type === 'unavailable') { socket.close(); return }
+    if (signal.type === 'full') { socket.close(ROOM_FULL); return }
+    if (signal.type === 'unavailable') { socket.close(ROOM_UNAVAILABLE); return }
     if (signal.type !== 'offer' || !signal.sdp || acceptedOffer) return
     acceptedOffer = true
     try {
@@ -156,7 +159,11 @@ export function hostBrowserRoom() {
         catch { pending?.close() }
         return
       }
-      if (signal.type !== 'guest' || peers.size >= 7 || peers.has(id)) return
+      if (signal.type !== 'guest' || peers.has(id)) return
+      if (peers.size >= 7) {
+        if (signaling.readyState === WebSocket.OPEN) signaling.send(JSON.stringify({ type: 'full', id }))
+        return
+      }
       const endpoint = signaling
       const peer = new RTCPeerConnection({ iceServers: [] })
       const channel = peer.createDataChannel(matchChannel)

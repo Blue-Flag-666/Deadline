@@ -183,7 +183,7 @@ input:not([type=range],[type=checkbox],[type=radio]), select {
   min-width: 0; width: 100%; color: #e7f7fb; background: #08131d; border: 1px solid #375367; border-radius: 3px; padding: 9px;
 }
 input[type=checkbox], input[type=range] { accent-color: var(--cyan) }
-input:invalid { border-color: #ff7194 !important }
+input:user-invalid { border-color: #ff7194 !important }
 .toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #101f2d; padding: 9px 10px; border: 1px solid #223b4b; border-radius: 3px }
 .toggle input { margin: 0; width: 18px; height: 18px }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; margin: 12px 0 }
@@ -275,13 +275,14 @@ td button { width: 100%; text-align: left; padding: 7px }
   max-width: calc(100vw - 26px - env(safe-area-inset-left) - env(safe-area-inset-right));
   scroll-padding-bottom: 76px; font-weight: 550;
 }
-#panel:is([data-kind=solo],[data-kind=room]) { width: 870px }
+#panel[data-kind=solo] { width: 870px }
+#panel[data-kind=room] { width: 1050px; --inset: clamp(16px, 2.1vw, 26px) }
 #panel:not([data-kind=settings]) :is(button,input,select,.toggle) { border-radius: 8px }
 #panel:is([data-kind=solo],[data-kind=room],[data-kind=lan]) label { font-size: 14px; color: #dce9f1 }
 #panel:not([data-kind=settings]) h2 { font-size: clamp(21px, 3vw, 30px); overflow-wrap: anywhere }
 #panel:not([data-kind=settings]) .icon-button { flex: none; background: #d3edf40c; border-color: #deeff322 }
-#match-form, .room-overview { display: grid; grid-template-columns: 1.12fr 1fr; gap: 18px 24px; align-items: center }
-#match-form > *, .room-overview > * { min-width: 0 }
+#match-form, .guest-brief, .room-overview { display: grid; grid-template-columns: 1.12fr 1fr; gap: 18px 24px; align-items: center }
+#match-form > *, .room-overview > *, .guest-brief > * { min-width: 0 }
 .match-fields { margin: 0; gap: 14px }
 .match-fields > :first-child, .match-rules, #match-form .actions { grid-column: 1 / -1 }
 .match-rules { margin: 0; padding-block: 15px }
@@ -296,16 +297,56 @@ td button { width: 100%; text-align: left; padding: 7px }
 .room-segment { align-items: center; padding: 16px 0; border-block: 1px solid #294453; margin: 16px 0 }
 .room-segment p { margin: 0; color: #bed1dc; font-size: 14px }
 #join-form button, .room-segment button { font-size: 14px; min-height: 42px }
-.room-overview { align-items: start }
-#panel-content > .color-picker { max-width: 400px; margin: 14px 0 20px }
-.players b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.room-overview { align-items: start; grid-template-columns: minmax(333px, .74fr) 1fr; margin-bottom: 19px }
+.room-share { display: grid; gap: 12px }
+.invite { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 15px; align-items: center }
+.invite canvas { width: 100%; height: auto; border-radius: 8px }
+.invite p { font-size: 13px; color: #b4cddc; margin: 0 0 5px }
+.invite strong { display: block; color: #ebfdff; font: 700 clamp(15px,1.65vw,21px)/1.4 var(--mono) }
+.invite button { font-size: 13px; padding: 7px 10px; margin-top: 8px; border: 1px solid #bcdeff36 }
+.room-count { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; font-size: 15px }
+.room-count span { color: var(--cyan); font-size: 13px }
+.players { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 5px 8px }
+.players > div { display: flex; gap: 7px; align-items: center; border: 1px solid #d6edff14; font-size: 14px;
+  min-width: 0; min-height: 36px; padding: 3px 6px 3px 10px; background: #07132080; border-radius: 8px }
+.players .own-seat { border-color: color-mix(in srgb, var(--team) 65%, transparent); background: color-mix(in srgb, var(--team) 10%, #0b1a28) }
+.players b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650 }
 .players :is(small,select) { flex: none }
+.players select { font: inherit; font-size: 13px; padding: 4px; background: #ccefff09; border-color: #ccefff28; width: auto; margin-left: auto }
+.players option { background: #11202f }
+.players i, .team i { width: 8px; height: 8px; display: inline-block; flex: 0 0 auto; border-radius: 50%; background: var(--team) }
+.players small { color: #a6bccb; font-size: 12px }
+.players .seat-team { margin-left: auto }
+.players .offline small:first-of-type { color: #ffcb72 }
+.players .offline i { background: transparent; border: 1px solid var(--team) }
+.guest-brief p { color: #b8cfde; font-size: 14px; margin: 8px 0 0 }
+.guest-brief h3 { font-size: 20px }
+#guest-settings .match-rules { margin-top: 18px }
+.rule-values { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(264px,100%),1fr)); gap: 7px 22px; margin: 12px 0 0 }
+.rule-values div { display: flex; justify-content: space-between; font-size: 13px; color: #bdcede }
+.rule-values dd { margin: 0; color: #f4fbff }
+#panel[data-kind=room] .arena-preview { grid-template-columns: min(36%,126px) minmax(0,1fr) }
+#panel[data-kind=room] #match-form { row-gap: 12px }
+#panel[data-kind=room] #status { position: sticky; bottom: 44px; border-radius: 7px; border: 1px solid #bddeff3d }
+#panel[data-kind=room] #match-form input[readonly] { opacity: .6 }
+@media (max-width: 875px) {
+  .room-overview { grid-template-columns: minmax(320px, .9fr) 1fr; gap: 14px }
+  .players > div { gap: 4px; padding-left: 5px }
+  .players select { max-width: 74px }
+}
 @media (max-width: 760px) {
-  #match-form, .room-overview { grid-template-columns: minmax(0,1fr); gap: 14px }
+  #match-form, .room-overview, .guest-brief { grid-template-columns: minmax(0,1fr); gap: 14px }
+  .invite { grid-template-columns: min(26%,108px) minmax(0, 1fr); gap: 10px }
+  .invite button { padding-inline: 7px }
   .arena-preview { grid-template-columns: min(30%,130px) minmax(0,1fr); gap: 9px; padding: 9px }
   .arena-picker { grid-template-columns: 30px 1fr 30px }
   #rules-summary { margin-left: 5px; font-size: 12px }
   #match-form .actions button { padding-inline: 10px; font-size: 14px }
+}
+@media (max-width: 430px) {
+  .players { grid-template-columns: minmax(0,1fr) }
+  .invite strong { font-size: clamp(13px,3.95vw,17px) }
+  .invite button { padding-inline: 5px; font-size: 12px }
 }
 @media (max-height: 530px) and (min-width: 640px) {
   #panel:is([data-kind=solo],[data-kind=room]) { --inset: 14px }
@@ -315,15 +356,6 @@ td button { width: 100%; text-align: left; padding: 7px }
   .match-rules { padding-block: 8px }
   .match-fields { gap: 6px }
 }
-.invite { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: 12px; align-items: center; margin-bottom: 12px }
-.invite canvas { width: 120px; height: 120px; border-radius: 3px }
-.invite p { font-size: 13px; color: var(--muted); margin: 0 0 8px }
-.invite output { display: block; color: #e9f5fa; font-size: 13px; overflow-wrap: anywhere }
-.invite button { margin-top: 6px }
-.players > div { display: flex; gap: 8px; align-items: center; padding: 7px; border-bottom: 1px solid #263e4d; margin: 0 }
-.players select { width: auto; margin-left: auto }
-.players i, .team i { width: 8px; height: 8px; display: inline-block; flex: 0 0 auto; border-radius: 50%; background: var(--team) }
-.players small { color: var(--muted); margin-left: 5px }
 #panel[data-kind=result] { width: 690px }
 #panel[data-kind=pause] { width: 510px }
 #panel:is([data-kind=pause],[data-kind=result]) .panel-top { margin-bottom: 4px }
@@ -387,6 +419,8 @@ td button { width: 100%; text-align: left; padding: 7px }
 .team b { color: var(--team); line-height: 1; font-size: 1.12em }
 .team.eliminated { opacity: .43; filter: saturate(.35) }
 .team.reviving svg { fill: none; stroke: var(--team); stroke-width: 1.4 }
+.team.offline { border: 1px dashed #ffb54e; opacity: .72 }
+.team.offline span::before { content: '重连 · '; color: #ffd487 }
 #notices { position: absolute; top: 19%; width: 100%; display: grid; justify-items: center; gap: 8px;
   color: #e7fbff; font-family: var(--ui); font-weight: 800; text-align: center;
   text-shadow: 0 0 24px #3addef71, 0 3px 10px #000 }

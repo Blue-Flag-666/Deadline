@@ -15,7 +15,7 @@ import { loadArt } from './client/art.ts'
 import { Audio } from './client/audio.ts'
 import { Connection } from './client/network.ts'
 import { MatchWakeLock } from './client/wakeLock.ts'
-import { arenaPreview, colorPicker, escape, lobbyForm, scoreTable, selected, settings, sliderText } from './client/templates.ts'
+import { colorPicker, escape, guestBrief, lobbyForm, roomRoster, scoreTable, settings, sliderText } from './client/templates.ts'
 import { siteRoot } from './client/site.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -175,6 +175,11 @@ function toast(message: string) {
   toastTimer = window.setTimeout(() => { node.hidden = true }, 4000)
 }
 function status(text: string) {
+  if (currentPanel === 'lan') {
+    for (const button of dialog.querySelectorAll<HTMLButtonElement>('#panel-content button')) {
+      button.disabled = connection.joining || connection.reconnecting
+    }
+  }
   if (!dialog.open) { if (text !== '已连接') toast(text); return }
   $('status').textContent = text
   $('status').hidden = text === ''
@@ -406,6 +411,7 @@ function openLanes() {
     let code = kind === 'join' ? $<HTMLInputElement>('room-code').value.trim() : undefined
     if (code) {
       try { code = new URL(code).searchParams.get('peer') ?? code } catch { /* room code */ }
+      code = code.replace(/[\s-]+/g, '')
     }
     const first = { kind, ...(code ? { code: code.toUpperCase() } : {}), name: preferences.name, color: preferences.color }
     try { connection.open(first) } catch (error) { status((error as Error).message) }
@@ -435,46 +441,74 @@ function showLobby() {
   const data = lobby
   const host = data.host === player
   const own = data.players.find(driver => driver.id === player)
-  const focusedColor = document.activeElement?.matches('input[name=color]')
-  const previousForm = $<HTMLFormElement>('match-form')
-  const savedForm = host && currentPanel === 'room' && previousForm?.dataset.room === data.code ? previousForm : undefined
-  const focusedSetting = savedForm?.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined
-  const scrollTop = dialog.scrollTop
-  const invite = new URL('?peer=' + code, siteRoot).href
-  panel('房间 ' + code.toUpperCase(), `
-    <div class="room-overview"><div class="invite"><div><p>扫码加入 · ${data.players.length} / 8 名车手</p><output id="invite-link" aria-label="邀请地址">${escape(invite)}</output>
-    <button type="button" id="copy" class="secondary">复制链接</button></div><canvas id="qr" aria-label="扫描加入房间"></canvas></div>
-    <div class="players">${data.players.map(p => `<div><i style="--team:${COLORS[p.color ?? p.team]}"></i><b>${escape(p.name)}</b>${p.id === data.host ? '<small>房主</small>' : ''}${data.grouped && (host || p.id === player) ?
-      `<select data-player="${escape(p.id)}" aria-label="${escape(p.name)}的队伍">${COLORS.map((_, i) => `<option value="${i}" ${selected(i, p.team)}>队伍 ${i + 1}</option>`).join('')}</select>` : data.grouped ? `<small>队伍 ${p.team + 1}</small>` : ''}</div>`).join('')}</div></div>
-    ${own ? colorPicker(own.color ?? own.team, data.players.filter(p => p.id !== player).map(p => p.color ?? p.team)) : ''}
-    ${host ? lobbyForm(data.arena, readRules(data.rules), data.bots, data.difficulty, data.grouped, '开始比赛', true, false)
-      : `${arenaPreview(data.arena)}<p>等待房主开始比赛</p>`}`, 'room')
-  if (savedForm) $<HTMLFormElement>('match-form').replaceWith(savedForm)
-  connectArenaPreview(data.arena)
+  const active = document.activeElement as HTMLElement | null
+  const focusedColor = active?.matches('input[name=color]')
+  const focusedTeam = active?.dataset.player
+  const fresh = currentPanel !== 'room' || $('room-roster')?.dataset.code !== code
+  $('status').hidden = true
+  if (fresh) {
+    const invite = new URL('?peer=' + code, siteRoot).href
+    panel('局域网房间', `
+      <div class="room-overview"><div class="room-share">
+        <div class="invite"><canvas id="qr" aria-label="扫描加入房间"></canvas><div><p>房间码 · 扫码加入</p>
+        <strong>${code.toUpperCase().match(/.{4}/g)!.join(' ')}</strong>
+        <output id="invite-link" aria-label="邀请地址" hidden>${escape(invite)}</output>
+        <div><button type="button" id="copy" class="secondary">复制链接</button>
+        <button type="button" id="copy-code" class="quiet">复制房间码</button></div></div></div>
+        <div id="room-color"></div></div><div id="room-roster" data-code="${code}"></div></div>
+      ${host ? lobbyForm(data.arena, readRules(data.rules), data.bots, data.difficulty, data.grouped, '开始比赛', true, false)
+        : '<div id="guest-settings"></div>'}`, 'room')
+    drawInviteQr(invite)
+    const copy = (id: string, text: string) => {
+      const button = $(id), label = button.textContent
+      let reset = 0
+      button.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(text)
+          button.textContent = '已复制'
+          clearTimeout(reset)
+          reset = window.setTimeout(() => { button.textContent = label }, 1800)
+        } catch { window.prompt(label, text) }
+      }
+    }
+    copy('copy', invite)
+    copy('copy-code', code.toUpperCase())
+    if (host) {
+      const form = $<HTMLFormElement>('match-form')
+      connectArenaPreview(data.arena)
+      offerBenchmarkPreset(form)
+      connectRules(form)
+      const grouped = form.elements.namedItem('grouped') as HTMLInputElement
+      grouped.onchange = () => connection.send({ kind: 'configure', grouped: grouped.checked })
+      $('apply-room').onclick = () => {
+        if (form.reportValidity()) connection.send({ kind: 'configure', ...readForm(form) })
+      }
+      form.onsubmit = event => { event.preventDefault(); connection.send({ kind: 'start', settings: readForm(form) }) }
+    }
+    dialog.scrollTop = 0
+  }
+  // Update the seats without replacing the host's unsaved controls, scroll
+  // position or QR code when someone changes color or reconnects.
+  $('room-roster').innerHTML = roomRoster(data, player)
+  $('room-color').innerHTML = own ? colorPicker(own.color ?? own.team,
+    data.players.filter(p => p.id !== player).map(p => p.color ?? p.team)) : ''
   connectColorPicker(color => { preferences.color = color; save(); connection.send({ kind: 'color', color }) })
-  if (focusedColor) dialog.querySelector<HTMLInputElement>('input[name=color]:checked')?.focus()
-  drawInviteQr(invite)
-  $('copy').onclick = async () => {
-    try { await navigator.clipboard.writeText(invite); toast('已复制邀请链接') }
-    catch { window.prompt('复制邀请链接', invite) }
-  }
-  $('panel-content').querySelectorAll<HTMLSelectElement>('[data-player]').forEach(select => {
+  if (focusedColor) dialog.querySelector<HTMLInputElement>('input[name=color]:checked')?.focus({ preventScroll: true })
+  for (const select of dialog.querySelectorAll<HTMLSelectElement>('[data-player]')) {
     select.onchange = () => connection.send({ kind: 'team', id: select.dataset.player, team: Number(select.value) })
-  })
-  const form = $<HTMLFormElement>('match-form')
-  if (form) {
-    form.dataset.room = data.code
-    if (!savedForm) offerBenchmarkPreset(form)
-    connectRules(form)
-    const grouped = form.elements.namedItem('grouped') as HTMLInputElement
-    grouped.onchange = () => connection.send({ kind: 'configure', grouped: grouped.checked })
-    const apply = () => connection.send({ kind: 'configure', ...readForm(form) })
-    $('apply-room').onclick = () => { if (form.reportValidity()) apply() }
-    form.onsubmit = event => { event.preventDefault(); connection.send({ kind: 'start', settings: readForm(form) }) }
+    if (select.dataset.player === focusedTeam) select.focus({ preventScroll: true })
   }
-  if (savedForm) {
-    focusedSetting?.focus({ preventScroll: true })
-    dialog.scrollTop = scrollTop
+  if (host) {
+    const bots = dialog.querySelector<HTMLInputElement>('[name=bots]')!
+    bots.max = String(8 - data.players.length)
+    if (Number(bots.value) > Number(bots.max)) bots.value = bots.max
+    bots.readOnly = data.players.length === 8
+  } else {
+    const brief = $('guest-settings')
+    const expanded = brief.querySelector('details')?.open ?? false
+    brief.innerHTML = guestBrief({ ...data, rules: readRules(data.rules) })
+    brief.querySelector('details')!.open = expanded
+    connectArenaPreview(data.arena)
   }
 }
 const connection = new Connection(message => {
@@ -525,10 +559,23 @@ const connection = new Connection(message => {
     case 'error': status(message.message); break
     case 'expired':
       if (mode === 'local' || lobby) home()
-      toast(message.message)
+      status(message.message)
       break
   }
-}, status, latency => {
+}, message => {
+  if (mode === 'local') {
+    if (connection.reconnecting) {
+      predicted = predictionAhead = lastDrivingInput = undefined
+      pendingAbility = 0
+      waitingInput = undefined
+      inputQueue.length = 0
+      controls.clear()
+    }
+    syncInputTimer()
+    if (!dialog.open) return
+  }
+  status(message)
+}, latency => {
   if (mode === 'local' && rtts.length < 5000) rtts.push(latency)
 })
 
@@ -977,6 +1024,7 @@ function showSettings() {
   }
 }
 function closePanel() {
+  if (currentPanel === 'lan') connection.close()
   if (currentPanel === 'room' || currentPanel === 'result') { home(); return }
   if (currentPanel === 'settings' && settingsBack) { settingsBack = false; pause(); return }
   hidePanel()
@@ -1161,6 +1209,7 @@ function updateTeams(riders: Rider[]) {
     }
     tag.classList.toggle('eliminated', !r.alive && !r.lives)
     tag.classList.toggle('reviving', !r.alive && r.lives > 0)
+    tag.classList.toggle('offline', !!lobby?.players.find(p => p.id === r.id)?.offline)
     hudText(tag.lastElementChild!, String(r.lives))
   }
 }
@@ -1241,7 +1290,12 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   }
   let notice = '', hint = ''
   let lowSpeed = false
-  if (frame.phase === 'countdown') {
+  if (mode === 'local' && connection.reconnecting) {
+    notice = '正在重连'
+    hint = `席位保留 · ${connection.reconnectSeconds} 秒`
+    outsideWarning.hidden = true
+  }
+  else if (frame.phase === 'countdown') {
     notice = String(Math.max(1, Math.ceil(frame.phaseLeft)))
     if (!preferences.auto && own?.alive && !lastDrivingInput?.throttle) hint = `按住 ${actionHint('throttle')} 加速`
   }
@@ -1361,6 +1415,7 @@ let inputDueAt = 0
 let inputTimer: number | undefined
 function acceptsDrivingInput() {
   return mode !== 'menu' && !!frame && frame.phase !== 'finished' && !document.hidden && controls.enabled
+    && (mode !== 'local' || !connection.reconnecting)
 }
 function syncInputTimer() {
   if (acceptsDrivingInput()) {
@@ -1432,7 +1487,7 @@ function animation(now: number) {
   canvas.dataset.bikeModel = view.modelSource
   canvas.dataset.arenaModel = view.arenaModelSource
   const cap = preferences.graphics.fps
-  const measuringRace = frame?.phase === 'playing' && (mode !== 'solo' || !soloPaused())
+  const measuringRace = frame?.phase === 'playing' && (mode === 'local' ? !connection.reconnecting : !soloPaused())
   if (previousAnimation) {
     const callbackMs = now - previousAnimation
     // Use consecutive browser callbacks, including frames skipped by the FPS cap.
@@ -1523,7 +1578,7 @@ function animation(now: number) {
       toRender: renderedAt - waitingInput.predictedAt })
     waitingInput = undefined
   }
-  const audible = frame.phase !== 'finished' && (!dialog.open || mode === 'local')
+  const audible = frame.phase !== 'finished' && (mode === 'local' ? !connection.reconnecting : !dialog.open)
   audio?.ride(target, audible, preferences.volume)
   if (audible) audio?.trails?.update(riders, target, view.trailEnds, dt, view.bikeTilt)
   else audio?.trails?.silence()

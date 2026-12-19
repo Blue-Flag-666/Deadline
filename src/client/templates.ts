@@ -1,7 +1,7 @@
 import { COLORS, DEFAULT_RULES, RULE_LIMITS } from '../config/defaults.ts'
 import type { Rules } from '../config/defaults.ts'
 import { ARENAS } from '../shared/maps.ts'
-import type { Frame } from '../shared/protocol.ts'
+import type { Frame, Lobby } from '../shared/protocol.ts'
 import { ACTIONS, MENU_ACTIONS, TOUCH_LABELS, padLabel } from './input.ts'
 import type { Action, MenuAction, Preferences, TouchAction } from './input.ts'
 
@@ -31,6 +31,36 @@ const titles: Record<keyof Rules, string> = {
   friendlyFire: '队友尾流伤害', shrinking: '两阶段缩圈', shrinkStart: '开局等待（秒）',
   shrinkDuration: '第一阶段收缩（秒）', shrinkHold: '阶段间停留（秒）', shrinkSpeed: '第二阶段收缩（米/秒）',
   outsideTime: '出圈倒计时（秒）', respawnTime: '复活等待（秒）', spawnProtection: '起步及复活保护（秒）',
+}
+const difficulties = ['入门', '标准', '专家']
+export function roomRoster(room: Lobby, player: string) {
+  const online = room.players.filter(p => !p.offline).length
+  const seats = room.players.map(p => {
+    const you = p.id === player
+    const name = escape(p.name)
+    const role = p.offline ? '重连中' : p.id === room.host ? '房主' : you ? '我' : ''
+    const team = !room.grouped ? '' : room.host === player || you
+      ? `<select data-player="${escape(p.id)}" aria-label="${name}的队伍">${COLORS.map((_, i) =>
+        `<option value="${i}" ${selected(i, p.team)}>队伍 ${i + 1}</option>`).join('')}</select>`
+      : `<small class="seat-team">队伍 ${p.team + 1}</small>`
+    return `<div style="--team:${COLORS[p.color ?? p.team]}" class="${you ? 'own-seat' : ''} ${p.offline ? 'offline' : ''}">
+      <i></i><b title="${name}">${name}</b>${role ? `<small>${role}</small>` : ''}${team}</div>`
+  }).join('')
+  return `<div class="room-count"><strong>在线车手 ${online} / 8</strong><span>${room.grouped ? '多人组队' : '自由混战'}</span></div>
+    <div class="players">${seats}</div>`
+}
+
+export function guestBrief({ arena, players, bots, difficulty, rules }: Lobby) {
+  const count = Math.min(8 - players.length, bots)
+  const ai = count ? `${count} 名${difficulties[difficulty - 1]} AI` : '无 AI'
+  return `<div class="guest-brief">${arenaPreview(arena)}
+    <div><h3>等待房主开始比赛</h3><p>${rules.lives} 条命 · ${rules.rounds} 局 · 尾流 ${rules.trailTime} 秒</p>
+    <p>${ai} · ${rules.shrinking ? '两阶段缩圈' : '不缩圈'}</p></div></div>
+    <details class="match-rules"><summary>对战规则</summary><dl class="rule-values">
+    ${(Object.keys(titles) as (keyof Rules)[]).map(key => {
+      const v = rules[key]
+      return `<div><dt>${titles[key]}</dt><dd>${typeof v === 'boolean' ? v ? '开启' : '关闭' : escape(v)}</dd></div>`
+    }).join('')}</dl></details>`
 }
 function ruleFields(rules: Rules) {
   const field = (key: keyof Rules) => {
@@ -68,7 +98,7 @@ export function lobbyForm(arena: string, rules: Rules, bots: number, difficulty:
       ${solo ? colorPicker(color) : ''}
       ${solo ? '' : `<label class="toggle"><span>多人组队</span><input type="checkbox" name="grouped" ${checked(grouped)}></label>`}
       <label class="field"><span>AI 数量</span><input name="bots" type="number" min="${solo ? 1 : 0}" max="7" step="1" value="${bots}" required></label>
-      <label class="field"><span>AI 难度</span><select name="difficulty">${['入门', '标准', '专家'].map((s, i) => `<option value="${i + 1}" ${selected(difficulty, i + 1)}>${s}</option>`).join('')}</select></label>
+      <label class="field"><span>AI 难度</span><select name="difficulty">${difficulties.map((s, i) => `<option value="${i + 1}" ${selected(difficulty, i + 1)}>${s}</option>`).join('')}</select></label>
     </div>
     ${ruleFields(rules)}
     <div class="actions">${host ? '<button type="button" id="apply-room" class="secondary">同步设置</button>' : '<button type="button" id="reset-solo" class="quiet">恢复默认</button>'}<button class="primary" type="submit">${button} <span aria-hidden="true">→</span></button></div>
