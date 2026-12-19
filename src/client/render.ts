@@ -20,6 +20,7 @@ import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial'
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture'
 import { Texture } from '@babylonjs/core/Materials/Textures/texture'
 import { Mesh } from '@babylonjs/core/Meshes/mesh'
+import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh'
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
 import { TransformNode } from '@babylonjs/core/Meshes/transformNode'
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder'
@@ -46,7 +47,7 @@ export type RenderTiming = { drawCalls: number; trailUploadMs: number; trailUplo
   gpuFrameMs?: number; gpuPassMs?: number }
 type Grips = { left: Vector3; right: Vector3; leftYaw?: number; rightYaw?: number }
 type Bike = { root: TransformNode; body: TransformNode; wheels: TransformNode[]; yaw: number; grounded: boolean; suspension: number;
-  detail?: TransformNode; low?: TransformNode; distant: boolean;
+  detail?: TransformNode; silhouette: Mesh[]; distant: boolean; simpleGlow: boolean;
   cockpit: Vector3; steering?: TransformNode;
   shadowCasters: Mesh[]; runningLights?: StandardMaterial; lightColor: Color3; brakeLight?: StandardMaterial; brakeGlow: number;
   driver?: BikeDriver }
@@ -82,6 +83,7 @@ export class View {
   private readonly horizon: Horizon
   private readonly groundLight: GroundLight
   private bikes = new Map<string, Bike>()
+  private readonly glowBikes = new WeakMap<AbstractMesh, Bike>()
   readonly bikeTilt = (id: string) => {
     const rotation = this.bikes.get(id)?.body.rotation
     // Vertical component of the bike's up vector, independent of heading.
@@ -251,6 +253,25 @@ export class View {
     if (graphics.bloom && !this.glow) {
       this.glow = new GlowLayer('emissive bleed', this.scene, { mainTextureRatio: .42, blurKernelSize: NEON_LIGHT.bloomKernel })
       this.glow.intensity = .55
+      // The bloom buffer is already downsampled. Submit each visible rider
+      // once with its opaque silhouette and matching lights, preserving depth.
+      const visible: AbstractMesh[] = []
+      const included = new Set<Bike>()
+      this.glow.mainTexture.getCustomRenderList = (_, active, count) => {
+        visible.length = 0
+        included.clear()
+        if (!active) return null
+        for (let i = 0; i < count; i++) {
+          const mesh = active[i]
+          const bike = this.glowBikes.get(mesh)
+          if (!bike?.simpleGlow) visible.push(mesh)
+          else if (!included.has(bike)) {
+            included.add(bike)
+            visible.push(...bike.silhouette)
+          }
+        }
+        return visible
+      }
       this.glow.addExcludedMesh(this.horizon.mesh)
       this.glow.addExcludedMesh(this.groundLight.mesh)
       this.glow.addExcludedMesh(this.effects.mesh)
@@ -831,7 +852,6 @@ export class View {
         for (const node of model.rootNodes) node.parent = detail
         low = distant
         low.setParent(body)
-        low.setEnabled(false)
       }
       const marker = descendants.find(node => node.name === 'camera_first')
       if (marker instanceof TransformNode) { marker.computeWorldMatrix(true); cockpit = marker.getAbsolutePosition().clone() }
@@ -912,12 +932,22 @@ export class View {
     const brakeLight = rearLenses.length ? this.mat('brake lens', NEON_LIGHT.tailColor, 1).clone(id + '-brake light') : undefined
     for (const lens of rearLenses) lens.material = brakeLight!
     const lights = meshes.filter(mesh => mesh.material === neon)
-    const shadowCasters = meshes.filter(mesh => mesh.material !== neon && mesh.material !== brakeLight && mesh.material !== white)
+    // The shadow map has its own render list. Keep the low silhouettes in that
+    // pass even at close range, hiding them only from the player's camera.
+    const silhouette = meshes.filter(mesh => (low && (mesh === low || mesh.isDescendantOf(low)))
+      || (driver?.low && (mesh === driver.low || mesh.isDescendantOf(driver.low))))
+    for (const mesh of silhouette) mesh.layerMask = 0
+    const shadowCasters = meshes.filter(mesh => mesh.getTotalVertices() > 0
+      && mesh.material !== neon && mesh.material !== brakeLight && mesh.material !== white
+      && !(detail && mesh.isDescendantOf(detail)) && !(driver?.low && mesh.isDescendantOf(driver.detail)))
     for (const mesh of shadowCasters) this.shadow?.addShadowCaster(mesh, false)
     const runningLights = lights.length ? neon.clone(id + '-running lights') : undefined
     for (const light of lights) light.material = runningLights!
     const bike: Bike = { root, body, wheels, yaw: 0, grounded: true, suspension: 0, cockpit, steering, shadowCasters, driver,
-      detail, low, distant: false, runningLights, lightColor: neon.emissiveColor, brakeLight, brakeGlow: 0 }
+      detail, silhouette, distant: false, simpleGlow: false, runningLights, lightColor: neon.emissiveColor, brakeLight, brakeGlow: 0 }
+    if (low && (!driver || driver.low)) {
+      for (const mesh of meshes) if (!silhouette.includes(mesh)) this.glowBikes.set(mesh, bike)
+    }
     this.bikes.set(id, bike)
     return bike
   }
@@ -956,7 +986,6 @@ export class View {
       detail.parent = root
       detailedModel.setParent(detail)
       low = distantModel
-      low.setEnabled(false)
     }
     for (const side of ['left', 'right'] as const) {
       const forearm = descendants.find(node => node.name === 'rider_forearm_' + side)
@@ -997,20 +1026,18 @@ export class View {
       neck: neck instanceof TransformNode ? neck : undefined }
   }
   private selectDetail(bike: Bike, { x, y, z }: Rider, focused: boolean) {
-    if (!bike.low && !bike.driver?.low) return
+    if (!bike.silhouette.length) return
     const eye = this.camera.position
     const distanceSquared = (x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2
+    bike.simpleGlow = !focused && distanceSquared > (bike.simpleGlow ? 6 : 7) ** 2
     // At 90° horizontal FOV the side profile covers about 60 pixels here.
     const range = clamp(this.engine.getRenderWidth() * .022, 21, 48)
     const distant = !focused && distanceSquared > (bike.distant ? range * .82 : range) ** 2
     if (distant === bike.distant) return
     bike.distant = distant
     bike.detail?.setEnabled(!distant)
-    bike.low?.setEnabled(distant)
-    if (bike.driver?.low) {
-      bike.driver.detail.setEnabled(!distant)
-      bike.driver.low.setEnabled(distant)
-    }
+    if (bike.driver?.low) bike.driver.detail.setEnabled(!distant)
+    for (const mesh of bike.silhouette) mesh.layerMask = distant ? this.camera.layerMask : 0
   }
   private poseDriver(bike: Bike) {
     if (!bike.driver) return
@@ -1126,7 +1153,7 @@ export class View {
         bike.root.position.y -= P.halfHeight
         bike.root.position.addInPlace(up.scale(P.halfHeight))
       }
-      if (!bike.distant || !bike.low) {
+      if (!bike.distant || !bike.detail) {
         const wheelSpin = Quaternion.RotationAxis(Vector3.Right(), r.speed * dt / .43)
         for (const wheel of bike.wheels) wheel.rotationQuaternion?.multiplyInPlace(wheelSpin)
       }
