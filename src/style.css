@@ -607,22 +607,39 @@ td button { width: 100%; text-align: left; padding: 7px }
   #feed { top: calc(86px + max(8px, env(safe-area-inset-top))); max-width: 50vw }
   .touch-button { scale: .84; transform-origin: left top }
 }
-@media (max-width: 600px) and (orientation: portrait) {
-  #home::before { background: linear-gradient(90deg,#070e19e0,#07101814), linear-gradient(0deg,#060c16 11%,transparent 61%) }
-  .hero { align-items: flex-end; padding-bottom: 91px }
-  .hero-copy { --wordmark-size: clamp(36px, 14vw, 82px); width: 100% }
-  .hero nav { max-width: 338px }
+@media (orientation: portrait) {
+  #home::before { background: linear-gradient(#060c1666, transparent 36%, transparent 50%, #060c16db 74%, #060c16 98%) }
+  .hero-copy { --wordmark-size: min(14.4vw, 10.5vh, 112px); position: absolute; inset: 0; margin: auto;
+    width: calc(5.3 * var(--wordmark-size)) }
+  .hero .wordmark { position: absolute; top: max(20%, calc(env(safe-area-inset-top) + 82px)); translate: .16em -50% }
+  .hero-copy nav { position: absolute; width: 100%; max-width: none; top: calc(73% - env(safe-area-inset-bottom) * .5);
+    margin: 0; translate: 0 -50%; gap: 5px }
+  .hero .menu { min-height: clamp(45px, 7vh, 76px) }
+  .hero .menu strong { font-size: clamp(19px, 3.5vw, 26px) }
   .scene-label { left: var(--pad); right: auto; bottom: calc(env(safe-area-inset-bottom) + 12px) }
+}
+@media (max-width: 600px) and (orientation: portrait) {
   .race-data b { font-size: 12px }
   .team span { max-width: 40px }
 }
-@media (max-height: 530px) {
+@media (max-height: 550px) and (orientation: portrait) {
+  .scene-label { display: none }
+  .hero-copy nav { gap: 2px }
+  .hero .menu { min-height: 42px; padding-block: 5px }
+  .hero .menu strong { font-size: 17px }
+}
+@media (min-aspect-ratio: 3/4) and (orientation: portrait) {
+  .hero .wordmark { top: max(16%, calc(env(safe-area-inset-top) + 70px)) }
+}
+@media (max-height: 530px) and (orientation: landscape) {
   .hero { padding-top: 0; padding-bottom: 0 }
   .hero-copy { --wordmark-size: clamp(36px, 9vw, 116px) }
-  .hero nav { gap: 5px; max-width: 307px; margin-top: clamp(20px, 3.1vw, 35px) }
+  .hero nav { gap: 5px; max-width: min(307px, 40vw); margin-top: clamp(20px, 3.1vw, 35px) }
+  .scene-label { bottom: calc(env(safe-area-inset-bottom) + 31px) }
+}
+@media (max-height: 530px) {
   .menu { min-height: 43px; padding: 5px 12px; font-size: 13px }
   .menu strong { font-size: 16px }
-  .scene-label { bottom: calc(env(safe-area-inset-bottom) + 31px) }
   .touch-button { scale: .82; transform-origin: left top }
   #radar { width: clamp(68px, 21vh, 105px) }
   .vehicle { font-size: clamp(32px, 10vh, 46px) }

@@ -1366,14 +1366,20 @@ export class View {
     const angle = t * SHOWCASE.spin
     const sin = Math.sin(angle), cos = Math.cos(angle)
     const x = sin * SHOWCASE.radius, z = cos * SHOWCASE.radius
-    const portrait = this.engine.getRenderWidth() < this.engine.getRenderHeight()
-    const sweep = 6.9 + Math.sin(t * .53) * 1.9
-    const flank = 6.8 + Math.cos(t * .48) * .9
-    const dx = cos * sweep + sin * flank, dz = -sin * sweep + cos * flank
+    const aspect = this.engine.getRenderWidth() / this.engine.getRenderHeight()
+    const portrait = aspect <= 1
     const lift = Math.max(...riders.map(rider => rider.y)) - P.halfHeight
-    this.camera.position.set(x + dx, 2.25 + Math.sin(t * .62) * .34 + lift * .28, z + dz)
-    const screenOffset = portrait ? 0 : .38
-    this.camera.setTarget(new Vector3(x + dz * screenOffset, (portrait ? -1.45 : .64) + lift * .36, z - dx * screenOffset))
+    // Leave the right wheel inside the frame even at the nearest point in the sweep.
+    // Portrait places the duel between the title and buttons, pulling back on jumps.
+    const pullback = lift * lift / SHOWCASE.jumpHeight
+    const distance = portrait ? .62 + pullback * .08 : 1 + Math.max(0, aspect - 2.4) * pullback * .1
+    const sweep = (7.45 + Math.sin(t * .53) * 1.25) * distance
+    const flank = (6.95 + Math.cos(t * .48) * .55) * distance
+    const dx = cos * sweep + sin * flank, dz = -sin * sweep + cos * flank
+    this.camera.position.set(x + dx, (portrait ? 1.9 : 2.25) + Math.sin(t * .62) * .34 + lift * .28, z + dz)
+    const screenOffset = portrait ? .05 : .365
+    this.camera.setTarget(new Vector3(x + dz * screenOffset, .64 + lift * (portrait ? .49 : .36), z - dx * screenOffset))
+    if (portrait) this.camera.rotation.x += Math.atan(.12 / aspect)
     this.boundary?.mesh.setEnabled(false)
     this.boundaryWall?.setEnabled(false)
     this.effects.draw(this.camera, motion, this.graphics.particles)
