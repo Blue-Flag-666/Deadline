@@ -1,9 +1,22 @@
 import { defineConfig } from 'vite'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+
+function buildHash() {
+  const sha = process.env.WORKERS_CI_COMMIT_SHA?.trim()
+  if (sha && /^[0-9a-f]{7,64}$/i.test(sha)) return sha.slice(0, 7).toLowerCase()
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).slice(0, 7)
+  } catch {
+    return 'dev'
+  }
+}
+
 export default defineConfig({
     base: './',
+    define: { 'import.meta.env.VITE_BUILD_HASH': JSON.stringify(buildHash()) },
     build: { chunkSizeWarningLimit: 1200, target: 'es2022' },
     plugins: [{
       name: 'deadline-offline',

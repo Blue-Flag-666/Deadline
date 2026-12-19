@@ -45,6 +45,7 @@ $('app').innerHTML = `
       </div>
       <div class="scene-label"><div><small>子午环</small><b>VECTOR</b></div></div>
     </section>
+    <small class="build-id">BUILD <b>${import.meta.env.VITE_BUILD_HASH}</b></small>
     <a class="repo-link" href="https://github.com/Blue-Flag-666/Deadline" target="_blank" rel="noopener noreferrer"
       aria-label="在新标签页打开 Deadline 的 GitHub 仓库">
       <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">

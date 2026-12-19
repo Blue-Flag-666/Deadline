@@ -147,7 +147,11 @@ button:hover:where(:not(.menu)) { filter: brightness(1.14) }
   .hero .menu { min-height: clamp(49px, 6.35vh, 74px); padding-block: 5px }
   .hero .menu strong { font-size: clamp(19px, 1.85vw, 26px) }
 }
-.scene-label { position: absolute; right: var(--pad); bottom: 28px; text-align: right;
+#home { --edge-right: max(var(--pad), calc(env(safe-area-inset-right) + 8px)) }
+.build-id { position: absolute; right: var(--edge-right); bottom: calc(env(safe-area-inset-bottom) + 12px);
+  font: 600 12px/16px var(--mono); color: #93aaba; letter-spacing: .07em; text-shadow: 0 1px 4px #000; pointer-events: none }
+.build-id b { color: #d1e7f3; letter-spacing: .035em }
+.scene-label { position: absolute; right: var(--edge-right); bottom: calc(env(safe-area-inset-bottom) + 38px); text-align: right;
   background: #080e17dc; border-right: 2px solid var(--cyan); padding: 9px 14px }
 .scene-label b, .scene-label small { display: block }
 .scene-label b { font: italic 800 20px var(--mono); letter-spacing: .05em; margin-top: 2px }
@@ -343,7 +347,7 @@ td button { width: 100%; text-align: left; padding: 7px }
   .hero { align-items: flex-end; padding-bottom: 91px }
   .hero-copy { --wordmark-size: clamp(36px, 14vw, 82px); width: 100% }
   .hero nav { max-width: 338px }
-  .scene-label { left: var(--pad); right: auto; bottom: 18px }
+  .scene-label { left: var(--pad); right: auto; bottom: calc(env(safe-area-inset-bottom) + 12px) }
   .race-data b { font-size: 12px }
   .team { padding-inline: 4px; gap: 3px; font-size: 10px }
   .team span { max-width: 40px }
@@ -354,7 +358,7 @@ td button { width: 100%; text-align: left; padding: 7px }
   .hero nav { gap: 5px; max-width: 307px; margin-top: clamp(20px, 3.1vw, 35px) }
   .menu { min-height: 43px; padding: 5px 12px; font-size: 13px }
   .menu strong { font-size: 16px }
-  .scene-label { bottom: 11px }
+  .scene-label { bottom: calc(env(safe-area-inset-bottom) + 31px) }
   .touch-button { scale: .82; transform-origin: left top }
 }
 
