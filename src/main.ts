@@ -17,6 +17,7 @@ import { loadArt } from './client/art.ts'
 import { Audio } from './client/audio.ts'
 import { Connection } from './client/network.ts'
 import { MatchWakeLock } from './client/wakeLock.ts'
+import { bindDisplay, prepareOffline, refreshDisplay } from './client/display.ts'
 import { colorPicker, escape, guestBrief, lobbyForm, roomRoster, scoreTable, settings, sliderText } from './client/templates.ts'
 import { siteRoot } from './client/site.ts'
 
@@ -986,6 +987,7 @@ function showSettings() {
     }
   })
   const form = $<HTMLFormElement>('preferences')
+  bindDisplay(status)
   refreshPadOptions()
   form.oninput = event => {
     const field = event.target as HTMLInputElement | HTMLSelectElement
@@ -1040,6 +1042,7 @@ function showSettings() {
     if (openTab === 'graphics') {
       heldFrame = false
       view?.apply(preferences.graphics)
+      refreshDisplay()
     }
     if (openTab === 'touch') controls.build()
   }
@@ -1797,7 +1800,7 @@ document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas && controls.enabled) lookDrag = undefined
   else resetLook()
 })
-window.addEventListener('resize', () => { heldFrame = false; view?.resize() })
+window.addEventListener('resize', () => { heldFrame = false; view?.resize(); refreshDisplay() })
 window.addEventListener('blur', () => { waitingInput = undefined; resetLook() })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) audio?.trails?.silence()
@@ -1850,16 +1853,13 @@ renderReady = Promise.all([artReady, import('./client/render.ts')]).then(async (
   const fallback = !webGpu && preferences.graphics.backend === 'webgpu'
   canvas.dataset.runtime = (webGpu ? 'WEBGPU' : 'WEBGL 2') + ' · 准备就绪' + (fallback ? '（WebGPU 不可用）' : '')
   canvas.dataset.gpu = JSON.stringify(renderer.adapterInfo())
+  refreshDisplay()
   return renderer
 }).catch(error => {
   $('loading').hidden = true
   status('无法加载竞技场，请检查网络和浏览器的硬件加速设置。' + (error as Error).message)
   throw error
 })
-void renderReady.catch(() => {})
+void renderReady.then(prepareOffline, () => {})
 requestAnimationFrame(animation)
-if (import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigator) {
-  // Don't compete with the current frame's models and shaders on a cold connection.
-  void renderReady.then(() => navigator.serviceWorker.register(new URL('sw.js', siteRoot))).catch(console.warn)
-}
 

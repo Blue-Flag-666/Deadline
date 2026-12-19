@@ -124,7 +124,10 @@ export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
   if (tab === 'graphics') {
     const g = p.graphics
     const fps = [0, 30, 60, 90, 120, 144].includes(g.fps) ? g.fps : 'custom'
-    fields = card('显示', `<div class="fields">
+    fields = `<section class="display-state" aria-label="当前显示">
+      <span id="display-size"></span><span id="offline-state" role="status"></span>
+      <button id="fullscreen" class="secondary" type="button" hidden></button>
+    </section>` + card('显示', `<div class="fields">
       ${choices('preset', '画质档位', p.preset, { auto: '自动', low: '低', medium: '中', high: '高', custom: '自定义' })}
       ${choices('backend', '渲染后端（重开游戏后生效）', g.backend, { auto: '自动（WebGL 2）', webgl: 'WebGL 2', webgpu: '优先 WebGPU' })}
       ${choices('fps-preset', '帧率上限', fps, { 0: '不限帧（跟随浏览器）', 30: '30 FPS', 60: '60 FPS', 90: '90 FPS', 120: '120 FPS', 144: '144 FPS', custom: '自定义' })}
