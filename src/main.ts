@@ -10,7 +10,8 @@ import type { Driver, Elimination, Frame, Input, Lobby, Rider, StartData, Trail 
 import { Controls, autoGraphics, defaults, getPad, listPads, padDeviceKey, padLabel, pressedPadCodes, readPreferences, savePreferences, touchDevice } from './client/input.ts'
 import type { Action, MenuAction, Preferences, TouchAction } from './client/input.ts'
 import { MenuPad, navigateMenuByKey } from './client/menuPad.ts'
-import type { RenderTiming, View } from './client/render.ts'
+import type { View } from './client/render.ts'
+import { RaceMetrics, type InputSource } from './client/raceMetrics.ts'
 import { loadArt } from './client/art.ts'
 import { Audio } from './client/audio.ts'
 import { Connection } from './client/network.ts'
@@ -146,22 +147,13 @@ let openTab: 'graphics' | 'input' | 'touch' = 'graphics'
 let settingsBack = false
 let binding = false
 let resultShown = false
-let frameTimes: number[] = []
-const reportWindowMs = 60_000
-let frameWindows: { startSec: number; firstSample: number }[] = []
+let metrics = new RaceMetrics()
 let callbackCount = 0
 let callbackSumMs = 0
 let framesSkippedByCap = 0
 let snapshotCount = 0
 let snapshotSumMs = 0
-let renderCpu: number[] = []
-let renderStages: RenderTiming[] = []
-let rtts: number[] = []
-type InputSource = 'keyboard' | 'touch'
-type InputTiming = { total: number; toPrediction: number; toRender: number }
-let inputSamples: Record<InputSource, InputTiming[]> = { keyboard: [], touch: [] }
 let waitingInput: { at: number; sequence: number; source: InputSource; predictedAt?: number } | undefined
-let statsStarted = 0
 let toastTimer = 0
 let currentPanel = ''
 let renderReady: Promise<View>
@@ -207,6 +199,7 @@ function hidePanel() {
 }
 function soloPaused() { return document.hidden || dialog.open || controls.editing }
 function syncRacingActivity() {
+  heldFrame = false
   worker?.postMessage({ kind: 'pause', paused: soloPaused() })
   syncInputTimer()
 }
@@ -576,7 +569,7 @@ const connection = new Connection(message => {
   }
   status(message)
 }, latency => {
-  if (mode === 'local' && rtts.length < 5000) rtts.push(latency)
+  if (mode === 'local') metrics.rtts.add(latency)
 })
 
 function begin(next: 'solo' | 'local', arenaId: string, settings: Rules) {
@@ -597,16 +590,10 @@ function begin(next: 'solo' | 'local', arenaId: string, settings: Rules) {
   pendingAbility = 0
   inputQueue = []
   seenEventId = 0
-  frameTimes = []
-  frameWindows = []
+  metrics = new RaceMetrics()
   callbackCount = callbackSumMs = framesSkippedByCap = 0
   snapshotCount = snapshotSumMs = 0
-  renderCpu = []
-  renderStages = []
-  rtts = []
-  inputSamples = { keyboard: [], touch: [] }
   waitingInput = undefined
-  statsStarted = performance.now()
   tailMarker = 0
   peakTails = observedRingStage = 0
   controls.seq = 0
@@ -665,6 +652,8 @@ function showElimination(event: Elimination, riders: Rider[]) {
 
 function accept(next: Frame, joining = false) {
   if (frame && next.tick < frame.tick && !joining) return
+  // A final worker snapshot may already be in transit when pause is pressed.
+  if (mode === 'solo' && dialog.open) heldFrame = false
   if (joining) audio?.trails?.silence()
   if (next.phase === 'countdown' && !document.hidden) audio?.trails?.ready()
   if (!document.hidden) {
@@ -938,7 +927,10 @@ function showSettings() {
     else if (name === 'touchMode') preferences.touchMode = field.value as Preferences['touchMode']
     else if (name.startsWith('size-')) preferences.positions[name.slice(5) as TouchAction].size = number()
     save()
-    if (openTab === 'graphics') view?.apply(preferences.graphics)
+    if (openTab === 'graphics') {
+      heldFrame = false
+      view?.apply(preferences.graphics)
+    }
     if (openTab === 'touch') controls.build()
   }
   function markCustom() {
@@ -1321,61 +1313,19 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   hudText($('race-hint'), hint)
   $('race-status').dataset.phase = showSuddenDeathNotice ? 'sudden-death' : frame.phase
   $('race-status').classList.toggle('speed-warning', lowSpeed)
-  const average = frameTimes.slice(-45).reduce((sum, n) => sum + n, 0) / Math.max(1, Math.min(45, frameTimes.length))
-  hudText($('stats'), average ? Math.round(1000 / average) + ' FPS' +
+  hudText($('stats'), metrics.fps ? metrics.fps + ' FPS' +
     (mode === 'local' && connection.latency !== undefined ? ' · ' + Math.round(connection.latency) + ' ms' : '') : '')
   radar(riders, target)
 }
 function downloadReport() {
-  const percentile = (numbers: number[]) => {
-    if (!numbers.length) return null
-    return Number(numbers.slice().sort((a, b) => a - b)[Math.ceil(numbers.length * .95) - 1].toFixed(2))
-  }
-  const averageFps = (samples: number[]) => {
-    const elapsed = samples.reduce((sum, interval) => sum + interval, 0)
-    return elapsed ? Number((1000 * samples.length / elapsed).toFixed(2)) : null
-  }
-  const frameTimeline = frameWindows.map(({ startSec, firstSample }, index) => {
-    const samples = frameTimes.slice(firstSample, frameWindows[index + 1]?.firstSample)
-    return { startSec, frames: samples.length, averageFps: averageFps(samples), p95FrameMs: percentile(samples) }
-  })
-  const gpuFrames = renderStages.flatMap(sample => sample.gpuFrameMs === undefined ? [] : [sample.gpuFrameMs])
-  const gpuPasses = renderStages.flatMap(sample => sample.gpuPassMs === undefined ? [] : [sample.gpuPassMs])
-  const allInputs = [...inputSamples.keyboard, ...inputSamples.touch].map(sample => sample.total)
-  const timings = (source: InputSource) => {
-    const samples = inputSamples[source]
-    return {
-      samples: samples.length,
-      p95Ms: percentile(samples.map(sample => sample.total)),
-      p95ToPredictionMs: percentile(samples.map(sample => sample.toPrediction)),
-      p95PredictionToRenderMs: percentile(samples.map(sample => sample.toRender)),
-    }
-  }
   const result = { recordedAt: new Date().toISOString(), build: import.meta.env.VITE_BUILD_HASH, browser: navigator.userAgent,
     screen: [screen.width, screen.height], devicePixelRatio, backend: view?.engine.name,
     gpu: view?.adapterInfo(), renderSize: [view?.engine.getRenderWidth(), view?.engine.getRenderHeight()],
     viewport: [innerWidth, innerHeight],
-    arena: arena.id, mode, rules, graphics: preferences.graphics, durationSec: Math.round((performance.now() - statsStarted) / 1000),
-    frames: frameTimes.length, averageFps: averageFps(frameTimes),
-    frameWindowSec: reportWindowMs / 1000, frameTimeline,
+    arena: arena.id, mode, rules, graphics: preferences.graphics, ...metrics.report(),
     browserCallbackFps: callbackSumMs ? Number((1000 * callbackCount / callbackSumMs).toFixed(2)) : null,
     snapshotHz: snapshotSumMs ? Number((1000 * snapshotCount / snapshotSumMs).toFixed(2)) : null,
     framesSkippedByCap,
-    p95FrameMs: percentile(frameTimes), p95RenderCpuMs: percentile(renderCpu),
-    renderStages: {
-      p95DrawCalls: percentile(renderStages.map(sample => sample.drawCalls)),
-      p95TrailUploadMs: percentile(renderStages.map(sample => sample.trailUploadMs)),
-      totalTrailUploadBytes: renderStages.reduce((total, sample) => total + sample.trailUploadBytes, 0),
-      p95TrailUploadBytes: percentile(renderStages.map(sample => sample.trailUploadBytes)),
-      p95SceneSubmitMs: percentile(renderStages.map(sample => sample.sceneSubmitMs)),
-      gpuFrameSamples: gpuFrames.length,
-      p95GpuFrameMs: percentile(gpuFrames),
-      gpuPassSamples: gpuPasses.length,
-      p95GpuPassMs: percentile(gpuPasses),
-    },
-    p95RttMs: percentile(rtts), rttSamples: rtts.length,
-    p95InputToRenderMs: percentile(allInputs), inputSamples: allInputs.length,
-    inputBySource: { keyboard: timings('keyboard'), touch: timings('touch') },
     generatedTrailSegments: tailMarker,
     peakActiveTrailSegments: peakTails, observedRingStage, lastRoundPlayTimeSec: frame?.time, entrants: frame?.riders.length }
   const url = URL.createObjectURL(new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' }))
@@ -1450,6 +1400,7 @@ setInterval(() => {
 }, 1000)
 
 let previousRender = 0
+let heldFrame = false
 let dueAt = 0
 let lastCap: number | undefined
 const standardFrameMs = 1000 / 60
@@ -1484,8 +1435,21 @@ function animation(now: number) {
       () => { if (dialog.open) closePanel(); else if (controls.editing) $('layout-done').click() }, togglePause)
   }
   if (!view || document.hidden) { previousRender = 0; return }
-  canvas.dataset.bikeModel = view.modelSource
-  canvas.dataset.arenaModel = view.arenaModelSource
+  if (canvas.dataset.bikeModel !== view.modelSource) canvas.dataset.bikeModel = view.modelSource
+  if (canvas.dataset.arenaModel !== view.arenaModelSource) {
+    canvas.dataset.arenaModel = view.arenaModelSource
+    heldFrame = false
+  }
+  // Keep polling input for menu navigation. Only the 3D backdrop can rest.
+  // In a live room even the pause menu must keep following the host.
+  const idle = frame?.phase === 'finished' || (mode !== 'local' && (dialog.open || controls.editing))
+    || (mode === 'menu' && view.reducedMotion.matches)
+  if (idle && heldFrame) {
+    previousAnimation = previousRender = 0
+    dueAt = now
+    return
+  }
+  heldFrame = false
   const cap = preferences.graphics.fps
   const measuringRace = frame?.phase === 'playing' && (mode === 'local' ? !connection.reconnecting : !soloPaused())
   if (previousAnimation) {
@@ -1514,14 +1478,14 @@ function animation(now: number) {
     dueAt += interval
     if (dueAt < now - interval) dueAt = now + interval
   }
-  const dt = Math.min(interval / 1000, .09)
-  if (mode === 'menu') { view.menu(dt); return }
-  if (!frame) return
-  if (measuringRace && measuredInterval !== undefined && interval > 0 && interval < 1000 && frameTimes.length < 220_000) {
-    const startSec = Math.floor(Math.max(0, now - statsStarted) / reportWindowMs) * reportWindowMs / 1000
-    if (frameWindows.at(-1)?.startSec !== startSec) frameWindows.push({ startSec, firstSample: frameTimes.length })
-    frameTimes.push(interval)
+  const dt = idle ? 0 : Math.min(interval / 1000, .09)
+  if (mode === 'menu') {
+    view.menu(dt)
+    heldFrame = idle && canvas.classList.contains('render-ready') && view.scene.isReady()
+    return
   }
+  if (!frame) return
+  if (measuringRace && measuredInterval !== undefined && interval > 0 && interval < 1000) metrics.frame(now, interval)
   const resolutionBudgetMs = cap > 0 ? Math.max(1000 / cap, fastestCadenceMs) : fastestCadenceMs
   if (measuringRace) view.measure(dt, resolutionBudgetMs / 1000)
   const rear = controls.sampleRearView()
@@ -1566,23 +1530,18 @@ function animation(now: number) {
   const renderTiming = view.race(riders, cameraRider ?? player, controls.first, rear, frame.ring, dt,
     frame.phase === 'playing' ? frame.tick + clamp((now - received) / inputPeriod, 0, 2) : Infinity, minimumSpeed, lookYaw, lookPitch,
     local?.id, controls.enabled ? lastDrivingInput?.steer ?? 0 : 0)
-  if (measuringRace && renderCpu.length < 220_000) {
-    renderCpu.push(performance.now() - renderStart)
-    renderStages.push(renderTiming)
-  }
+  if (measuringRace) metrics.render(performance.now() - renderStart, renderTiming)
   if (waitingInput?.predictedAt !== undefined && local && predicted && predicted.ack > waitingInput.sequence) {
-    const renderedAt = performance.now()
-    const elapsed = renderedAt - waitingInput.at
-    const samples = inputSamples[waitingInput.source]
-    if (samples.length < 5000) samples.push({ total: elapsed, toPrediction: waitingInput.predictedAt - waitingInput.at,
-      toRender: renderedAt - waitingInput.predictedAt })
+    metrics.input(waitingInput.source, waitingInput.at, waitingInput.predictedAt, performance.now())
     waitingInput = undefined
   }
   const audible = frame.phase !== 'finished' && (mode === 'local' ? !connection.reconnecting : !dialog.open)
   audio?.ride(target, audible, preferences.volume)
   if (audible) audio?.trails?.update(riders, target, view.trailEnds, dt, view.bikeTilt)
   else audio?.trails?.silence()
+  if (idle) lastHud = -Infinity
   renderHud(now, target, riders)
+  heldFrame = idle && view.scene.isReady()
 }
 
 let highlightedMenu = $('solo')
@@ -1678,7 +1637,7 @@ document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas && controls.enabled) lookDrag = undefined
   else resetLook()
 })
-window.addEventListener('resize', () => view?.resize())
+window.addEventListener('resize', () => { heldFrame = false; view?.resize() })
 window.addEventListener('blur', () => { waitingInput = undefined; resetLook() })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) audio?.trails?.silence()
@@ -1718,7 +1677,10 @@ renderReady = Promise.all([artReady, import('./client/render.ts')]).then(async (
   const renderer = await View.create(canvas, art, preferences.graphics, new URLSearchParams(location.search).get('gpuTiming') === '1')
   canvas = renderer.engine.getRenderingCanvas() ?? canvas
   renderer.engine.onContextLostObservable.add(() => toast('图形上下文已丢失，等待浏览器恢复'))
-  renderer.engine.onContextRestoredObservable.add(() => toast('图形上下文已恢复'))
+  renderer.engine.onContextRestoredObservable.add(() => {
+    heldFrame = false
+    toast('图形上下文已恢复')
+  })
   view = renderer
   renderer.arenaScene(ARENAS[0])
   renderer.menu(0)

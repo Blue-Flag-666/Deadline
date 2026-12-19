@@ -104,7 +104,7 @@ export class View {
   private showcaseSide = 1
   private showcaseNextAttempt = SHOWCASE.attemptInterval
   private showcaseJump?: ShowcaseJump
-  private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private shake = 0
   private frameSum = 0
   private samples = 0
