@@ -418,6 +418,7 @@ td button { width: 100%; text-align: left; padding: 7px }
 .team svg { width: 11px; flex: none; fill: var(--team); margin-left: 4px }
 .team b { color: var(--team); line-height: 1; font-size: 1.12em }
 .team.eliminated { opacity: .43; filter: saturate(.35) }
+.team.watched { border-color: var(--team); box-shadow: 0 0 10px color-mix(in srgb,var(--team) 30%,transparent) }
 .team.reviving svg { fill: none; stroke: var(--team); stroke-width: 1.4 }
 .team.offline { border: 1px dashed #ffb54e; opacity: .72 }
 .team.offline span::before { content: '重连 · '; color: #ffd487 }
@@ -446,6 +447,15 @@ td button { width: 100%; text-align: left; padding: 7px }
   background: radial-gradient(ellipse, #020a14d9 10%, #020a1480 48%, transparent 73%) }
 #vehicle-label { display: block; color: var(--accent); text-align: right; font-size: clamp(12px, .23em, 16px);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700 }
+#spectator { margin-bottom: 6px }
+#spectator:not(.switchable) button { display: none }
+#spectator.switchable { display: flex; align-items: center; justify-content: space-between; width: max(100%, 220px);
+  margin-left: min(0px,100% - 220px); border-radius: 14px; background: #06111fde; box-shadow: inset 0 -2px var(--accent) }
+#spectator.switchable #vehicle-label { text-align: center }
+#spectator button { pointer-events: auto; flex: none; width: 44px; height: 44px; padding: 0; border: none; background: transparent;
+  font: 600 28px/1 system-ui; color: #defbff; touch-action: none }
+#spectator button:is(:hover,:active,:focus-visible) { background: #88c9f22b; color: var(--accent) }
+#hud.spectating + #touch:not(.editing) :is(.touch-steer,.touch-brake,.touch-throttle,.touch-skill,.drag-area) { display: none }
 .speed-readout { display: flex; align-items: flex-end; gap: .13em; white-space: nowrap; transform: skew(-10deg) }
 .vehicle strong { font: 850 1em/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: -.055em; color: #f8feff }
 .vehicle strong::before { content: attr(data-pad); opacity: .33 }
@@ -504,6 +514,7 @@ td button { width: 100%; text-align: left; padding: 7px }
 @media (any-pointer: coarse) {
   #radar { top: max(68px, calc(54px + env(safe-area-inset-top))); bottom: auto; width: clamp(72px, 12vw, 145px); opacity: .93 }
   .vehicle { right: auto; left: 50%; transform: translateX(-50%); bottom: calc(24px + env(safe-area-inset-bottom)); font-size: clamp(32px, 5vw, 56px) }
+  #spectator.switchable { margin-left: min(0px,50% - 110px) }
   #report { font-size: 10px; padding-block: 1px }
   #skill-status { font-size: 12px }
   .meter { mask-image: repeating-linear-gradient(90deg,black 0 calc(5% - 1px),transparent calc(5% - 1px) 5%) }
@@ -511,6 +522,7 @@ td button { width: 100%; text-align: left; padding: 7px }
 }
 @media (any-pointer: coarse) and (orientation: landscape) {
   .vehicle { left: 31.5%; bottom: max(12px, env(safe-area-inset-bottom)) }
+  .spectating .vehicle { left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)) }
 }
 @media (max-width: 980px), (max-height: 530px) {
   #hud { --edge: 12px }

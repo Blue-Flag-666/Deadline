@@ -146,6 +146,7 @@ export class Controls {
   private recenter = false
   private heldPadView = false
   private heldPadSkill = false
+  private spectatorStickReady = false
   private skillPress = false
   private suspended = false
   private drivingPad = ''
@@ -216,6 +217,7 @@ export class Controls {
     this.heldPadView = true
     this.skillPress = false
     this.heldPadSkill = true
+    this.spectatorStickReady = false
   }
   private clearTouch() {
     for (const { node } of this.touch.values()) node.classList.remove('pressed')
@@ -381,6 +383,16 @@ export class Controls {
     const pad = this.samplePad()
     this.updatePadView(pad)
     return this.state('rear', pad) > .5
+  }
+  spectatorStep() {
+    if (!this.acceptsInput()) return 0
+    const pad = this.samplePad()
+    const { pad: bindings, deadzone } = this.preferences
+    const turn = analog(pad, bindings.right, deadzone) - analog(pad, bindings.left, deadzone)
+    if (Math.abs(turn) < .3) this.spectatorStickReady = true
+    if (!this.spectatorStickReady || Math.abs(turn) < .68) return 0
+    this.spectatorStickReady = false
+    return Math.sign(turn)
   }
   sampleDriving(): Input {
     if (!this.acceptsInput()) return { ...NEUTRAL, seq: this.seq }

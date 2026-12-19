@@ -61,9 +61,13 @@ $('app').innerHTML = `
     <div id="notices"><div id="race-status" hidden></div><div id="race-hint" hidden></div><div id="out" hidden></div></div>
     <div id="feed" aria-live="polite"></div>
     <canvas id="radar" width="336" height="336" aria-label="俯视小地图"></canvas>
-    <div class="vehicle">
+    <div class="vehicle" id="instruments">
       <div id="skill-status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l8-6 8 6M4 10l8-6 8 6"/></svg><b></b><span></span></div>
-      <small id="vehicle-label" hidden></small>
+      <div id="spectator" hidden>
+        <button type="button" id="previous-rider" aria-label="观战上一名车手">‹</button>
+        <small id="vehicle-label" aria-live="polite"></small>
+        <button type="button" id="next-rider" aria-label="观战下一名车手">›</button>
+      </div>
       <div class="speed-readout">
         <div id="engine-readout"><b id="gear">1</b></div>
         <strong id="speed" aria-label="时速">0</strong><span>KM/H</span>
@@ -131,6 +135,8 @@ const pendingTrails: Trail[] = []
 let remoteRenderTick: number | undefined
 let received = 0
 let cameraRider: string | undefined
+let crash: Elimination | undefined
+let spectating = false
 let inputQueue: Input[] = []
 let predicted: Rider | undefined
 let predictionAhead: Rider | undefined
@@ -584,6 +590,9 @@ function begin(next: 'solo' | 'local', arenaId: string, settings: Rules) {
   pendingTrails.length = 0
   remoteRenderTick = undefined
   cameraRider = undefined
+  crash = undefined
+  spectating = false
+  $('hud').classList.remove('spectating')
   predicted = undefined
   predictionAhead = lastDrivingInput = undefined
   predictionAt = 0
@@ -708,6 +717,15 @@ function accept(next: Frame, joining = false) {
     }
   }
   const self = next.riders.find(r => r.id === player)
+  const watching = !!self && !self.alive && (!self.lives || next.phase === 'break')
+  const spectatorChanged = watching !== spectating
+  if (spectatorChanged) {
+    spectating = watching
+    $('hud').classList.toggle('spectating', watching)
+    if (watching) controls.clear()
+    lastHud = -Infinity
+  }
+  if (joining || self?.alive) crash = undefined
   if (self) {
     if (!self.alive || (self.skill?.usedSeq ?? 0) >= pendingAbility) pendingAbility = 0
     if (!joining && !document.hidden && self.alive && self.skill?.held) {
@@ -750,6 +768,7 @@ function accept(next: Frame, joining = false) {
     if (joining || next.tick - event.tick > TICK_HZ * 2) continue
     showElimination(event, next.riders)
     if (event.reason !== 'disconnect') {
+      if (event.victim === player && !self?.alive) crash = event
       view?.explode(event, event.victim === player)
       const listener = next.riders.find(r => r.id === cameraRider) ?? self
       const hit = event.position
@@ -758,7 +777,7 @@ function accept(next: Frame, joining = false) {
     }
   }
   if (next.phase === 'finished' && !resultShown) result()
-  if (phaseChanged) syncInputTimer()
+  if (phaseChanged || spectatorChanged) syncInputTimer()
 }
 function teardown() {
   audio?.trails?.silence()
@@ -1200,6 +1219,7 @@ function updateTeams(riders: Rider[]) {
       tag = item
     }
     tag.classList.toggle('eliminated', !r.alive && !r.lives)
+    tag.classList.toggle('watched', spectating && r.alive && r.id === cameraRider)
     tag.classList.toggle('reviving', !r.alive && r.lives > 0)
     tag.classList.toggle('offline', !!lobby?.players.find(p => p.id === r.id)?.offline)
     hudText(tag.lastElementChild!, String(r.lives))
@@ -1225,9 +1245,13 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
     || secondsToSuddenDeath <= 0 || secondsToSuddenDeath > 10
   if (!deathCountdown.hidden) deathCountdown.textContent = '突然死亡 · ' + Math.ceil(secondsToSuddenDeath) + ' 秒后'
   updateTeams(frame.riders)
-  const vehicleLabel = $('vehicle-label')
-  vehicleLabel.hidden = !!own?.alive || !target
-  if (!vehicleLabel.hidden) hudText(vehicleLabel, '观战 · ' + target!.name)
+  $('instruments').hidden = !target
+  const spectator = $('spectator')
+  spectator.hidden = !!own?.alive || !target
+  if (!spectator.hidden && target) {
+    hudText($('vehicle-label'), '观战 · ' + target.name)
+    spectator.classList.toggle('switchable', spectating && riders.some(r => r.alive && r.id !== target.id))
+  }
   const accent = COLORS[target?.color ?? target?.team ?? 0]
   if ($('hud').style.getPropertyValue('--accent') !== accent) $('hud').style.setProperty('--accent', accent)
   const speed = String(Math.round((target?.speed ?? 0) * 3.6))
@@ -1301,6 +1325,9 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   else if (own && !own.alive && own.lives) {
     const left = Math.ceil((own.respawnAt - frame.tick) / TICK_HZ)
     notice = left > 0 ? `${left} 秒后复活` : '等待复活'
+    if (crash) hint = feedReasons[crash.reason]
+  } else if (spectating && crash && !target) {
+    notice = feedReasons[crash.reason]
   } else if (own?.alive && (!arena.bowlDepth || own.grounded) && own.speed < minimumSpeed + 2
       && (!protectedFor || (!preferences.auto && !lastDrivingInput?.throttle))) {
     lowSpeed = true
@@ -1364,7 +1391,7 @@ const inputPeriod = 1000 / TICK_HZ
 let inputDueAt = 0
 let inputTimer: number | undefined
 function acceptsDrivingInput() {
-  return mode !== 'menu' && !!frame && frame.phase !== 'finished' && !document.hidden && controls.enabled
+  return mode !== 'menu' && !!frame && frame.phase !== 'finished' && !spectating && !document.hidden && controls.enabled
     && (mode !== 'local' || !connection.reconnecting)
 }
 function syncInputTimer() {
@@ -1420,6 +1447,20 @@ function presentTrails(tick: number) {
 }
 function menuScope() {
   return dialog.open ? dialog : controls.editing ? $('layout-bar') : mode === 'menu' ? $('home') : null
+}
+
+function followRider(id: string | undefined) {
+  if (cameraRider === id) return
+  cameraRider = id
+  centerLook()
+  lastHud = -Infinity
+}
+function stepSpectator(step: number) {
+  if (!step || !spectating || !frame || !controls.enabled || document.hidden) return
+  const alive = frame.riders.filter(r => r.alive)
+  const current = alive.findIndex(r => r.id === cameraRider)
+  if (current < 0 || alive.length < 2) return
+  followRider(alive[(current + step + alive.length) % alive.length].id)
 }
 
 function animation(now: number) {
@@ -1515,9 +1556,16 @@ function animation(now: number) {
     return last?.alive && next?.alive && last.protectedUntil === r.protectedUntil && next.protectedUntil === r.protectedUntil
       ? blended(last, next, t) : r
   })
-  const local = riders.find(r => r.id === player && r.alive)
-  const target = local ?? riders.find(r => r.id === cameraRider && r.alive) ?? riders.find(r => r.alive)
-  cameraRider = target?.id
+  const own = riders.find(r => r.id === player)
+  const local = own?.alive ? own : undefined
+  // Keep the impact in view. Short respawns shouldn't cut to another rider for a few frames.
+  const impact = crash && !local && frame.tick - crash.tick < TICK_HZ *
+    (own?.lives && own.respawnAt - crash.tick <= TICK_HZ * 1.25 ? 1.25 : .7)
+  if (spectating) stepSpectator(controls.spectatorStep())
+  const target = impact ? undefined : local ?? riders.find(r => r.alive && r.id === cameraRider)
+    ?? riders.find(r => r.alive && r.team === own?.team) ?? riders.find(r => r.alive && r.id === crash?.killer)
+    ?? riders.find(r => r.alive)
+  followRider(impact ? player : target?.id)
   const perspective = controls.first ? 'first' : 'third'
   if (canvas.dataset.view !== perspective) {
     centerLook()
@@ -1527,8 +1575,9 @@ function animation(now: number) {
   const renderStart = performance.now()
   presentTrails(remoteRenderTick)
   view.showSkillBalls(frame.skillBalls ?? [], now)
-  const renderTiming = view.race(riders, cameraRider ?? player, controls.first, rear, frame.ring, dt,
-    frame.phase === 'playing' ? frame.tick + clamp((now - received) / inputPeriod, 0, 2) : Infinity, minimumSpeed, lookYaw, lookPitch,
+  const renderTiming = view.race(riders, cameraRider, !impact && controls.first, !impact && rear, frame.ring, dt,
+    frame.phase === 'playing' ? frame.tick + clamp((now - received) / inputPeriod, 0, 2) : Infinity, minimumSpeed,
+    impact ? 0 : lookYaw, impact ? 0 : lookPitch,
     local?.id, controls.enabled ? lastDrivingInput?.steer ?? 0 : 0)
   if (measuringRace) metrics.render(performance.now() - renderStart, renderTiming)
   if (waitingInput?.predictedAt !== undefined && local && predicted && predicted.ack > waitingInput.sequence) {
@@ -1570,6 +1619,8 @@ $('settings').onclick = () => { settingsBack = false; showSettings() }
 $('pause').onclick = pause
 $('close-panel').onclick = closePanel
 $('report').onclick = downloadReport
+$('previous-rider').onclick = () => stepSpectator(-1)
+$('next-rider').onclick = () => stepSpectator(1)
 $('layout-reset').onclick = () => { preferences.positions = defaults().positions; controls.build(); save() }
 $('layout-done').onclick = () => { setTouchLayout(false); showSettings() }
 dialog.addEventListener('cancel', event => { event.preventDefault(); if (!binding) closePanel() })
@@ -1594,7 +1645,10 @@ window.addEventListener('keydown', event => {
     event.preventDefault()
     togglePause()
   }
-  if (!event.repeat && ['left', 'right', 'throttle', 'brake'].some(action => preferences.keys[action as Action].includes(event.code))) {
+  if (spectating && !event.repeat && controls.enabled) {
+    if (preferences.keys.left.includes(event.code)) stepSpectator(-1)
+    if (preferences.keys.right.includes(event.code)) stepSpectator(1)
+  } else if (!event.repeat && ['left', 'right', 'throttle', 'brake'].some(action => preferences.keys[action as Action].includes(event.code))) {
     noteDrivingInput('keyboard')
   }
 })
@@ -1610,6 +1664,7 @@ function moveLook(dx: number, dy: number, touch = false) {
   canvas.dataset.lookYaw = String(lookYaw)
 }
 window.addEventListener('pointerdown', async event => {
+  if (spectating && document.pointerLockElement === canvas && event.button === 0) stepSpectator(1)
   if (event.target !== canvas || event.button !== 0 || !controls.enabled || lookDrag || document.pointerLockElement) return
   const surface = canvas
   lookDrag = { id: event.pointerId, x: event.clientX, y: event.clientY }
