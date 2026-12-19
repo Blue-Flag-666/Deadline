@@ -58,7 +58,7 @@ export class Connection {
     let drivers: Driver[] = []
     socket.addEventListener('open', () => {
       const first = this.token ? { kind: 'resume', ...this.token } : this.previous!
-      this.send({ ...first, rosterFrames: true, trailBatches: true })
+      this.send({ ...first, rosterFrames: true, trailBatches: true, packedTrails: !host })
     })
     socket.addEventListener('message', (event: Event) => {
       if (this.socket !== socket) return

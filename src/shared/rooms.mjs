@@ -26,8 +26,10 @@ export function createRoomRuntime(options = {}) {
   let shuttingDown = false
   const send = (client, message) => {
     if (client?.readyState !== 1) return
-    if (client.trailBatches && message.frame?.trails.length > TRAILS_PER_BATCH) client.sendBatches(splitFrame(message))
-    else client.send(JSON.stringify(message))
+    const count = message.frame?.trails.length ?? 0
+    if (client.trailBatches && (count > TRAILS_PER_BATCH || (client.packedTrails && count > 0))) {
+      client.sendBatches(splitFrame(message, client.packedTrails))
+    } else client.send(JSON.stringify(message))
   }
   function roomState(room) {
     return { code: room.code, host: room.host, arena: room.arena, rules: room.rules, grouped: room.grouped,
@@ -66,12 +68,14 @@ export function createRoomRuntime(options = {}) {
       if (shuttingDown) return
       try {
         const data = JSON.parse(buffer.toString())
+        if (data.kind === 'create' && !client.local) throw new Error('只有房主可以创建房间')
         const { room, seat } = client
         if (data.kind === 'ping') { send(client, { kind: 'pong', at: data.at }); return }
         if (data.kind === 'create' || data.kind === 'join' || data.kind === 'resume') {
           if (seat) throw new Error('已在房间中')
           client.rosterFrames = data.rosterFrames === true && client.protocol === COMPACT_FRAME_PROTOCOL
           client.trailBatches = data.trailBatches === true && !!client.sendBatches
+          client.packedTrails = !client.local && client.rosterFrames && client.trailBatches && data.packedTrails === true
           if (data.kind === 'resume') {
             const existing = rooms.get(String(data.code).toUpperCase())
             const existingSeat = existing && [...existing.players.values()].find(p => p.token === data.token)
@@ -213,8 +217,9 @@ export function createRoomRuntime(options = {}) {
         if (seat.client.trailBatches && payload.frame.trails.length > TRAILS_PER_BATCH) {
           send(seat.client, { kind: 'frame', frame: payload.frame })
         } else {
+          const format = seat.client.packedTrails ? 'peer' : 'roster'
           const text = seat.client.rosterFrames
-            ? (payload.roster ??= JSON.stringify({ kind: 'compact-frame', roster: true, frame: packRosterFrame(payload.frame) }))
+            ? (payload[format] ??= JSON.stringify({ kind: 'compact-frame', roster: true, frame: packRosterFrame(payload.frame, seat.client.packedTrails) }))
             : seat.client.protocol === COMPACT_FRAME_PROTOCOL
               ? (payload.compact ??= JSON.stringify({ kind: 'compact-frame', frame: packFrame(payload.frame) }))
               : (payload.json ??= JSON.stringify({ kind: 'frame', frame: payload.frame }))

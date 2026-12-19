@@ -50,8 +50,7 @@ self.onmessage = ({ data: options, ports: [port] }: MessageEvent) => {
   rooms.connect(client)
   port.onmessage = ({ data }) => {
     if (typeof data === 'string' && data.length <= 16_384) {
-      try { if (local || JSON.parse(data)?.kind !== 'create') handlers.get('message')?.(data) }
-      catch { client.close() }
+      handlers.get('message')?.(data)
     }
     else if (typeof data?.buffered === 'number') {
       queued = Math.max(0, queued - data.received)

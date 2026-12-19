@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { splitFrame, TrailAssembly, TRAILS_PER_BATCH } from '../src/shared/wire.ts'
+import { packRosterFrame, splitFrame, TrailAssembly, TRAILS_PER_BATCH, unpackRosterFrame } from '../src/shared/wire.ts'
 
 test('a reconnect rebuilds long walls in order before accepting the next delta', () => {
   const p = { x: 15.625, y: 3, z: 2, up: { x: 0, y: 1, z: 0 }, right: { x: 1, y: 0, z: 0 } }
@@ -18,4 +18,20 @@ test('a reconnect rebuilds long walls in order before accepting the next delta',
   const partial = new TrailAssembly()
   partial.append(packets[0])
   assert.equal(partial.finish({ tick: 100, trails: [] }, trails.length), false)
+})
+
+test('banked walls match at the seam between a packed reconnect and the next delta', () => {
+  const p = { x: -7.3220567, y: 3, z: 2, up: { x: .6, y: .8, z: 0 }, right: { x: .8, y: -.6, z: 0 } }
+  const trail = { id: 14, owner: 'r', color: 5, team: 0, until: 500, a: p, b: { ...p, z: 4 } }
+  const frame = { tick: 100, riders: [], trails: [trail] }
+  const [batch, end] = Array.from(splitFrame({ kind: 'started', frame }, true), JSON.parse)
+  const receiver = new TrailAssembly()
+  assert.ok(receiver.append(batch) && receiver.finish(end.frame, end.trailCount))
+  const packed = packRosterFrame({ ...frame, trails: [{ ...trail, id: 15, a: trail.b, b: p }] }, true)
+  const [next] = unpackRosterFrame(JSON.parse(JSON.stringify(packed)), []).trails
+  assert.deepEqual(next.a, end.frame.trails[0].b)
+  assert.deepEqual(next.a.up, p.up)
+  assert.equal(next.color, 5)
+  assert.ok(Math.abs(next.a.x - p.x) < .00001)
+  assert.equal(packRosterFrame(frame).trails[0].a.x, -7.3220567)
 })
