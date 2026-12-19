@@ -9,7 +9,7 @@ import { Scene } from '@babylonjs/core/scene'
 import { Camera } from '@babylonjs/core/Cameras/camera'
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color'
-import { Matrix, Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector'
+import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector'
 import { HemisphericLight } from '@babylonjs/core/Lights/hemisphericLight'
 import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight'
 import { ShadowGenerator } from '@babylonjs/core/Lights/Shadows/shadowGenerator'
@@ -36,6 +36,7 @@ import type { Art } from './art.ts'
 import { cameraFraction } from './cameraCollision.ts'
 import { Horizon } from './horizon.ts'
 import { GroundLight } from './groundLight.ts'
+import { RaceEffects } from './raceEffects.ts'
 import { TrailMeshes } from './trailMeshes.ts'
 import { SHOWCASE, showcasePose, type ShowcaseJump } from './showcase.ts'
 
@@ -53,8 +54,6 @@ type ShoulderRig = { bone: TransformNode; rest: Vector3; axis: Vector3; target: 
 type BikeDriver = { root: TransformNode; detail: TransformNode; low?: TransformNode; head: TransformNode[]; eye?: Vector3;
   neck?: TransformNode; collar?: TransformNode;
   arms: { pivot: TransformNode; grip: Vector3; direction: Vector3; hand?: TransformNode; wristYaw: number; shoulder?: ShoulderRig }[] }
-type FxParticles = { mesh: Mesh; transforms: Float32Array; velocities: Vector3[] }
-type Fx = { age: number; bits?: FxParticles; smoke?: FxParticles; ring: Mesh; lamp: Mesh }
 type BallVisual = { root: TransformNode; shell: Mesh; core: Mesh; ring: Mesh; mark: TransformNode; bars: Mesh[]; y: number; skill?: Skill }
 const tailLightColor = Color3.FromHexString(NEON_LIGHT.tailColor)
 const brakeLightColor = Color3.FromHexString(NEON_LIGHT.brakeColor).scale(NEON_LIGHT.brakeEmission)
@@ -98,14 +97,13 @@ export class View {
   private boundaryRadius = -1
   private boundaryWall?: Mesh
   private boundaryTexture?: DynamicTexture
-  private effects: Fx[] = []
+  readonly effects: RaceEffects
   private skillBalls = new Map<string, BallVisual>()
   private showcaseTime = 0
   private showcaseSample = -SHOWCASE_TRAIL
   private showcaseSide = 1
   private showcaseNextAttempt = SHOWCASE.attemptInterval
   private showcaseJump?: ShowcaseJump
-  private showcasePulse?: Mesh
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   private shake = 0
   private frameSum = 0
@@ -145,13 +143,7 @@ export class View {
       material.disableLighting = true
       return material
     })
-    const restoreParticles = engine.onContextRestoredObservable.add(() => {
-      for (const { bits, smoke } of this.effects) {
-        if (bits) bits.mesh.thinInstanceSetBuffer('matrix', bits.transforms, 16, false)
-        if (smoke) smoke.mesh.thinInstanceSetBuffer('matrix', smoke.transforms, 16, false)
-      }
-    })
-    this.scene.onDisposeObservable.addOnce(() => restoreParticles.remove())
+    this.effects = new RaceEffects(this.scene, art.explosion)
     const fog = Color3.FromHexString(art.theme.fog)
     this.scene.clearColor = new Color4(fog.r, fog.g, fog.b, 1)
     this.scene.fogColor = fog
@@ -261,6 +253,7 @@ export class View {
       this.glow.intensity = .55
       this.glow.addExcludedMesh(this.horizon.mesh)
       this.glow.addExcludedMesh(this.groundLight.mesh)
+      this.glow.addExcludedMesh(this.effects.mesh)
       if (this.boundary) this.glow.addExcludedMesh(this.boundary.mesh)
     }
     if (!graphics.bloom && this.glow) { this.glow.dispose(); this.glow = undefined }
@@ -747,10 +740,8 @@ export class View {
     this.showcaseSide = 1
     this.showcaseNextAttempt = SHOWCASE.attemptInterval
     this.showcaseJump = undefined
-    this.showcasePulse?.dispose()
-    this.showcasePulse = undefined
-    for (const fx of this.effects) this.releaseFx(fx)
-    this.effects = []
+    this.effects.clear()
+    this.shake = 0
     this.bikes.clear()
     for (const ball of this.skillBalls.values()) ball.root.dispose()
     this.skillBalls.clear()
@@ -1077,85 +1068,8 @@ export class View {
     this.tails.update(trails, removedThrough, full, removedOwners)
   }
   explode(event: Elimination, local: boolean) {
-    const origin = new Vector3(event.position.x, event.position.y, event.position.z)
-    const config = this.art.explosion
-    const mat = this.mat('hot sparks', config.color ?? COLORS[(event.color ?? event.team) % COLORS.length], 1.1)
-    const ring = CreateTorus('shock front', { diameter: 1, thickness: .022, tessellation: 42 }, this.scene)
-    ring.position.copyFrom(origin)
-    ring.material = mat
-    const lamp = CreateBox('flash', { size: .8 }, this.scene)
-    lamp.material = this.mat('flash', '#ffdaab', 1.4)
-    lamp.position.copyFrom(origin)
-    const sparks = this.graphics.particles ? config.sparks : Math.min(6, config.sparks)
-    const bits = sparks > 0 ? this.particles(
-      this.box('spark cloud', origin.x, origin.y, origin.z, .07, .08, .37, mat),
-      Array.from({ length: sparks }, (_, index) => {
-        const phase = index * 2.399
-        const speed = config.speed * (.5 + (index % 9) / 13)
-        return new Vector3(Math.sin(phase) * speed, (4 + index % 7) * config.speed / 13, Math.cos(phase) * speed)
-      }), true) : undefined
-    const smokeMaterial = this.mat('smoke', config.smokeColor, .04, .32)
-    let smoke: FxParticles | undefined
-    if (this.graphics.particles && config.smoke > 0) {
-      const mesh = CreateSphere('ion smoke', { diameter: 1.15, segments: 4 }, this.scene)
-      mesh.position.copyFrom(origin)
-      mesh.material = smokeMaterial
-      smoke = this.particles(mesh, Array.from({ length: config.smoke }, (_, index) => {
-        const phase = index * 2.399
-        const speed = 1 + index % 4
-        return new Vector3(Math.sin(phase) * speed, 1 + index % 3, Math.cos(phase) * speed)
-      }))
-    }
-    this.effects.push({ age: 0, bits, smoke, ring, lamp })
-    if (local) this.shake = config.shake
-  }
-  private particles(mesh: Mesh, velocities: Vector3[], rotate = false): FxParticles {
-    const transforms = new Float32Array(velocities.length * 16)
-    const matrix = Matrix.Identity()
-    for (let i = 0; i < velocities.length; i++) {
-      if (rotate) Matrix.RotationYToRef(i * 2.399, matrix)
-      matrix.copyToArray(transforms, i * 16)
-    }
-    mesh.isPickable = false
-    mesh.alwaysSelectAsActiveMesh = true
-    mesh.doNotSyncBoundingInfo = true
-    mesh.thinInstanceSetBuffer('matrix', transforms, 16, false)
-    return { mesh, transforms, velocities }
-  }
-  private moveParticles(group: FxParticles, age: number, fade: number, drop: number, scale?: number) {
-    const { mesh, transforms, velocities } = group
-    for (let i = 0; i < velocities.length; i++) {
-      const { x, y, z } = velocities[i]
-      const offset = i * 16
-      transforms[offset + 12] = x * age
-      transforms[offset + 13] = y * age - drop
-      transforms[offset + 14] = z * age
-      if (scale !== undefined) transforms[offset] = transforms[offset + 5] = transforms[offset + 10] = scale
-    }
-    mesh.visibility = fade
-    mesh.thinInstanceBufferUpdated('matrix')
-  }
-  private releaseFx(fx: Fx) {
-    fx.bits?.mesh.dispose()
-    fx.smoke?.mesh.dispose()
-    fx.ring.dispose()
-    fx.lamp.dispose()
-  }
-  private animateFx(dt: number) {
-    const config = this.art.explosion
-    this.effects = this.effects.filter(effect => {
-      effect.age += dt
-      const t = effect.age / config.duration
-      if (t >= 1) { this.releaseFx(effect); return false }
-      effect.ring.scaling.setAll(.3 + Math.sqrt(t) * config.ringSize)
-      effect.ring.visibility = 1 - t
-      const flash = Math.max(0, (1 - t * 3) * config.flash * 3)
-      effect.lamp.setEnabled(flash > 0)
-      effect.lamp.scaling.setAll(flash)
-      if (effect.bits) this.moveParticles(effect.bits, effect.age, 1 - t, effect.age * effect.age * 7)
-      if (effect.smoke) this.moveParticles(effect.smoke, effect.age, (1 - t) ** 2, 0, .65 + t * 3.1)
-      return true
-    })
+    this.effects.explode(event)
+    if (local) this.shake = this.art.explosion.shake
   }
   private renderScene() {
     this.engine.beginFrame()
@@ -1233,7 +1147,7 @@ export class View {
     const trailStart = performance.now()
     const trailUploadBytes = this.tails.drawTips(riders, protectionTick, minimumSpeed, this.trailBodyMatrix) + this.tails.flush()
     const trailUploadMs = performance.now() - trailStart
-    this.animateFx(dt)
+    this.effects.draw(this.camera, dt, this.graphics.particles)
     const sceneStart = performance.now()
     this.renderScene()
     const timing: RenderTiming = { drawCalls: this.instrumentation.drawCallsCounter.current,
@@ -1358,6 +1272,7 @@ export class View {
       this.showcaseNextAttempt += SHOWCASE.attemptInterval
       if (Math.random() < SHOWCASE.jumpChance) {
         this.showcaseJump = { start: t, takeoffSide: Math.random() < .5 ? 1 : -1 }
+        this.effects.skill(showcasePose(t, this.showcaseJump.takeoffSide), 'jump')
       }
     }
     const jump = this.showcaseJump
@@ -1401,7 +1316,6 @@ export class View {
     if (this.arena) this.groundLight.update(riders, this.arena)
 
     if (jump) {
-      this.showcaseJumpPulse(jump, t)
       // Keep the outgoing lane assignment until the trail has sampled the landing.
       if (this.showcaseSample / SHOWCASE_HZ >= jump.start + SHOWCASE.jumpDuration) {
         this.showcaseSide *= -1
@@ -1421,29 +1335,8 @@ export class View {
     this.camera.setTarget(new Vector3(x + dz * screenOffset, (portrait ? -1.45 : .64) + lift * .36, z - dx * screenOffset))
     this.boundary?.mesh.setEnabled(false)
     this.boundaryWall?.setEnabled(false)
-    this.animateFx(motion)
+    this.effects.draw(this.camera, motion, this.graphics.particles)
     this.renderScene()
-  }
-  private showcaseJumpPulse(jump: ShowcaseJump, time: number) {
-    const fade = clamp((time - jump.start) / .46, 0, 1)
-    if (fade === 1) {
-      this.showcasePulse?.setEnabled(false)
-      return
-    }
-    if (!this.showcasePulse) {
-      const pulse = CreateTorus('showcase jump pulse', { diameter: 1.05, thickness: .09, tessellation: 24 }, this.scene)
-      pulse.material = this.mat('showcase jump pulse', SKILL_BALL.types.jump.color, 1.5)
-      pulse.isPickable = false
-      this.showcasePulse = pulse
-    }
-    const pulse = this.showcasePulse
-    if (!pulse.isEnabled() || fade === 0) {
-      const launch = showcasePose(jump.start, jump.takeoffSide)
-      pulse.position.set(launch.x, .09, launch.z)
-      pulse.setEnabled(true)
-    }
-    pulse.scaling.set(1 + fade * 3.5, 1, 1 + fade * 3.5)
-    pulse.visibility = (1 - fade) ** 2
   }
   measure(dt: number, target: number) {
     if (Math.abs(target - this.resolutionTarget) > .001) {

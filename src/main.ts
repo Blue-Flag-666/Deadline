@@ -632,7 +632,7 @@ function accept(next: Frame, joining = false) {
     inputQueue = []
     pendingAbility = 0
   }
-  const previousSkill = frame?.round === next.round ? frame.riders.find(r => r.id === player)?.skill : undefined
+  const previousRiders = frame?.round === next.round ? frame.riders : undefined
   if (joining || next.round !== frame?.round || next.phase !== frame.phase) {
     renderFrames.length = 0
     remoteRenderTick = undefined
@@ -656,16 +656,29 @@ function accept(next: Frame, joining = false) {
   tailMarker = Math.max(tailMarker, next.trailCursor ?? next.trails.at(-1)?.id ?? 0)
   peakTails = Math.max(peakTails, next.activeTrails ?? tailMarker - next.removedThrough)
   observedRingStage = Math.max(observedRingStage, next.ringStage)
+  let usedBySelf = false
+  if (previousRiders && !joining && !document.hidden) {
+    for (let i = 0; i < next.riders.length; i++) {
+      const rider = next.riders[i]
+      const use = rider.skill?.lastUse
+      if (!use || !rider.alive) continue
+      const previous = previousRiders[i]?.id === rider.id ? previousRiders[i] : previousRiders.find(r => r.id === rider.id)
+      if (use.seq <= (previous?.skill?.lastUse?.seq ?? 0)) continue
+      view?.effects.skill(rider, use.kind)
+      if (rider.id === player) {
+        usedBySelf = true
+        audio?.cue(use.kind, preferences.volume)
+      }
+    }
+  }
   const self = next.riders.find(r => r.id === player)
   if (self) {
     if (!self.alive || (self.skill?.usedSeq ?? 0) >= pendingAbility) pendingAbility = 0
-    if (!joining && !document.hidden && self.alive && self.skill) {
-      const { lastUse, held } = self.skill
-      const released = lastUse && lastUse.seq > (previousSkill?.lastUse?.seq ?? 0)
-      if (released) audio?.cue(lastUse.kind, preferences.volume)
+    if (!joining && !document.hidden && self.alive && self.skill?.held) {
+      const { held } = self.skill
       // A jump can immediately collect another ball, even of the same type.
-      if (held && (released || held !== previousSkill?.held)) {
-        audio?.cue(held === 'jump' ? 'pickupJump' : 'pickupBoost', preferences.volume, released ? .12 : 0)
+      if (usedBySelf || held !== previousRiders?.find(r => r.id === player)?.skill?.held) {
+        audio?.cue(held === 'jump' ? 'pickupJump' : 'pickupBoost', preferences.volume, usedBySelf ? .12 : 0)
       }
     }
     controls.seq = Math.max(controls.seq, self.ack)
