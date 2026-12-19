@@ -118,6 +118,7 @@ awakeButton.onclick = () => {
   } else wakeLock.toggle()
 }
 let view: View | undefined
+let graphicsLost = false
 let audio: Audio | undefined
 let worker: Worker | undefined
 let soloMatch: StartData | undefined
@@ -196,6 +197,7 @@ function panel(title: string, html: string, kind: string) {
   syncRacingActivity()
 }
 function hidePanel() {
+  if (graphicsLost && mode === 'solo' && currentPanel === 'pause') return
   cancelBind()
   controls.releaseGamepad()
   dialog.close()
@@ -203,10 +205,11 @@ function hidePanel() {
   updateTouch()
   syncRacingActivity()
 }
-function soloPaused() { return document.hidden || dialog.open || controls.editing }
+function canPresent() { return !document.hidden && !graphicsLost }
+function soloPaused() { return !canPresent() || dialog.open || controls.editing }
 function syncRacingActivity() {
   heldFrame = false
-  audio?.setActive(mode !== 'menu' && !document.hidden && frame?.phase !== 'finished' && (mode === 'local' || !soloPaused()))
+  audio?.setActive(mode !== 'menu' && canPresent() && frame?.phase !== 'finished' && (mode === 'local' || !soloPaused()))
   worker?.postMessage({ kind: 'pause', paused: soloPaused() })
   syncInputTimer()
 }
@@ -218,8 +221,8 @@ function setTouchLayout(editing: boolean) {
   updateTouch()
 }
 function updateTouch() {
-  controls.enabled = mode !== 'menu' && !dialog.open && !controls.editing
-  $('touch').hidden = !controls.editing && !(mode !== 'menu' && touchDevice() && !dialog.open)
+  controls.enabled = mode !== 'menu' && !dialog.open && !controls.editing && !graphicsLost
+  $('touch').hidden = !controls.editing && !(controls.enabled && touchDevice())
 }
 function readForm(form: HTMLFormElement) {
   const fields = new FormData(form)
@@ -371,6 +374,7 @@ async function solo(start: StartData) {
     }
     await renderReady
     if (submit && (!dialog.open || !submit.isConnected)) return
+    if (graphicsLost) { status('正在恢复画面，请稍后重试'); return }
     void audio?.unlock().catch(console.warn)
     connection.close()
     lobby = undefined
@@ -665,8 +669,9 @@ function accept(next: Frame, joining = false) {
   // A final worker snapshot may already be in transit when pause is pressed.
   if (mode === 'solo' && dialog.open) heldFrame = false
   if (joining) audio?.trails?.silence()
-  if (next.phase === 'countdown' && !document.hidden) audio?.trails?.ready()
-  if (!document.hidden) {
+  const visible = canPresent()
+  if (visible) {
+    if (next.phase === 'countdown') audio?.trails?.ready()
     const wasCounting = frame?.phase === 'countdown' && frame.round === next.round
     if (next.phase === 'countdown' && next.phaseLeft > 0 && (!wasCounting || Math.ceil(next.phaseLeft) !== Math.ceil(frame!.phaseLeft))) {
       const seconds = Math.ceil(next.phaseLeft)
@@ -689,7 +694,7 @@ function accept(next: Frame, joining = false) {
   if (renderFrames.length > Math.max(8, Math.ceil(SNAPSHOT_HZ * .15))) renderFrames.shift()
   const arrivedAt = performance.now()
   const snapshotInterval = arrivedAt - received
-  if (!joining && !document.hidden && frame?.phase === 'playing' && next.phase === 'playing'
+  if (!joining && visible && frame?.phase === 'playing' && next.phase === 'playing'
       && next.tick > frame.tick && snapshotInterval > 0 && snapshotInterval < 1000) {
     snapshotCount++
     snapshotSumMs += snapshotInterval
@@ -700,12 +705,12 @@ function accept(next: Frame, joining = false) {
   if (next.full) pendingTrails.length = 0
   view?.trailUpdate([], next.removedThrough, next.full, next.removedOwners)
   for (const trail of next.trails) pendingTrails.push(trail)
-  if (document.hidden) presentTrails(next.tick - presentationDelay())
+  if (!visible) presentTrails(next.tick - presentationDelay())
   tailMarker = Math.max(tailMarker, next.trailCursor ?? next.trails.at(-1)?.id ?? 0)
   peakTails = Math.max(peakTails, next.activeTrails ?? tailMarker - next.removedThrough)
   observedRingStage = Math.max(observedRingStage, next.ringStage)
   let usedBySelf = false
-  if (previousRiders && !joining && !document.hidden) {
+  if (previousRiders && !joining && visible) {
     for (let i = 0; i < next.riders.length; i++) {
       const rider = next.riders[i]
       const use = rider.skill?.lastUse
@@ -732,10 +737,10 @@ function accept(next: Frame, joining = false) {
   if (self) {
     if (!self.alive || (self.skill?.usedSeq ?? 0) >= pendingAbility) pendingAbility = 0
     const lastSelf = previousRiders?.find(r => r.id === player)
-    if (!joining && !document.hidden && lastSelf && next.phase === 'playing') {
+    if (!joining && visible && lastSelf && next.phase === 'playing') {
       audio?.feedback(lastSelf, self, stepSeconds, usedBySelf)
     }
-    if (!joining && !document.hidden && self.alive && self.skill?.held) {
+    if (!joining && visible && self.alive && self.skill?.held) {
       const { held } = self.skill
       // A jump can immediately collect another ball, even of the same type.
       if (usedBySelf || held !== lastSelf?.skill?.held) {
@@ -772,7 +777,7 @@ function accept(next: Frame, joining = false) {
   for (const event of next.events) {
     if (event.id <= seenEventId) continue
     seenEventId = event.id
-    if (joining || document.hidden || next.tick - event.tick > TICK_HZ * 2) continue
+    if (joining || !visible || next.tick - event.tick > TICK_HZ * 2) continue
     showElimination(event, next.riders)
     if (event.reason !== 'disconnect') {
       if (event.victim === player && !self?.alive) crash = event
@@ -830,6 +835,31 @@ function pause() {
   $('pause-report').onclick = downloadReport
   $('race-config').onclick = () => { settingsBack = true; showSettings() }
   $('quit').onclick = home
+  if (graphicsLost) graphicsStatus()
+}
+function graphicsStatus() {
+  if (currentPanel === 'pause' && mode === 'solo') {
+    $<HTMLButtonElement>('continue').disabled = graphicsLost
+    status(graphicsLost ? '正在恢复画面，比赛已暂停' : '画面已恢复，可以继续比赛')
+  } else {
+    toast(graphicsLost ? (mode === 'local' ? '正在恢复画面，联机比赛继续进行' : '正在恢复画面') : '画面已恢复')
+  }
+}
+function setGraphicsLost(lost: boolean) {
+  if (graphicsLost === lost) return
+  graphicsLost = lost
+  previousRender = previousAnimation = 0
+  waitingInput = undefined
+  // A room keeps receiving authoritative snapshots while its canvas is unavailable.
+  if (lost && mode === 'solo' && !dialog.open && !controls.editing) { pause(); return }
+  if (lost) {
+    controls.clear()
+    controls.releaseGamepad()
+    resetLook()
+  }
+  updateTouch()
+  syncRacingActivity()
+  graphicsStatus()
 }
 function togglePause() {
   if (currentPanel === 'pause') hidePanel()
@@ -1500,7 +1530,7 @@ function animation(now: number) {
     menuPad.poll(pad, preferences, now, scope, binding || !document.hasFocus(),
       () => { if (dialog.open) closePanel(); else if (controls.editing) $('layout-done').click() }, togglePause)
   }
-  if (!view || document.hidden) { previousRender = 0; return }
+  if (!view || !canPresent()) { previousRender = 0; return }
   if (canvas.dataset.bikeModel !== view.modelSource) canvas.dataset.bikeModel = view.modelSource
   if (canvas.dataset.arenaModel !== view.arenaModelSource) {
     canvas.dataset.arenaModel = view.arenaModelSource
@@ -1756,11 +1786,8 @@ const artReady = loadArt().then(art => {
 renderReady = Promise.all([artReady, import('./client/render.ts')]).then(async ([art, { View }]) => {
   const renderer = await View.create(canvas, art, preferences.graphics, new URLSearchParams(location.search).get('gpuTiming') === '1')
   canvas = renderer.engine.getRenderingCanvas() ?? canvas
-  renderer.engine.onContextLostObservable.add(() => toast('图形上下文已丢失，等待浏览器恢复'))
-  renderer.engine.onContextRestoredObservable.add(() => {
-    heldFrame = false
-    toast('图形上下文已恢复')
-  })
+  renderer.engine.onContextLostObservable.add(() => setGraphicsLost(true))
+  renderer.engine.onContextRestoredObservable.add(() => setGraphicsLost(false))
   view = renderer
   renderer.arenaScene(ARENAS[0])
   renderer.menu(0)
