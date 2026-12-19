@@ -13,8 +13,8 @@ export const ACTIONS: Record<Action, string> = { left: '左转', right: '右转'
 export const TOUCH_LABELS: Record<TouchAction, string> = { steer: '转向', throttle: '油门', brake: '刹车', view: '视角', rear: '回头', skill: '技能' }
 const TOUCH_DEFAULTS: Record<TouchAction, TouchPosition> = {
   steer: { x: 12, y: 81, size: 110 }, throttle: { x: 90, y: 79, size: 75 },
-  brake: { x: 77, y: 86, size: 62 }, view: { x: 91, y: 52, size: 52 }, rear: { x: 81, y: 61, size: 57 },
-  skill: { x: 72, y: 63, size: 54 },
+  brake: { x: 77, y: 88.5, size: 62 }, view: { x: 91, y: 52, size: 52 }, rear: { x: 81, y: 61, size: 57 },
+  skill: { x: 71, y: 69, size: 54 },
 }
 export type Preferences = {
   keys: Record<Action, string[]>; pad: Record<Action, string>; padMenu: Record<MenuAction, string>; padDevice: string; auto: boolean;
@@ -71,9 +71,12 @@ export function readPreferences(): Preferences {
     }
     for (const action of Object.keys(prefs.positions) as TouchAction[]) {
       const p = prefs.positions[action], old = saved.positions?.[action]
+      p.size = number(old?.size, p.size, 36, 160)
+      // Migrate only the original pairs that intersected in portrait.
+      if (action === 'skill' && old?.x === 72 && old.y === 63 && saved.positions?.rear?.x === 81 && saved.positions.rear.y === 61) continue
+      if (action === 'brake' && old?.x === 77 && old.y === 86 && saved.positions?.throttle?.x === 90 && saved.positions.throttle.y === 79) continue
       p.x = number(old?.x, p.x, 0, 100)
       p.y = number(old?.y, p.y, 0, 100)
-      p.size = number(old?.size, p.size, 36, 160)
     }
   } catch { /* private browsing or invalid JSON */ }
   return prefs
@@ -131,7 +134,7 @@ export function padLabel(code: string) {
 }
 export class Controls {
   private keys = new Set<string>()
-  private touch = new Map<number, { action: TouchAction; x: number }>()
+  private touch = new Map<number, { action: TouchAction; node: HTMLElement; x: number; range: number }>()
   private steeringPointer?: number
   private layoutDirty = false
   private turn = 0
@@ -196,6 +199,7 @@ export class Controls {
       else this.calibrate(true)
     })
     const rotate = () => {
+      this.clearTouch()
       if (gyroScreenAngle() !== this.lastScreenAngle) this.calibrate(true)
     }
     if (screen.orientation) screen.orientation.addEventListener('change', rotate)
@@ -214,9 +218,11 @@ export class Controls {
     this.heldPadSkill = true
   }
   private clearTouch() {
+    for (const { node } of this.touch.values()) node.classList.remove('pressed')
     this.touch.clear()
     this.steeringPointer = undefined
     this.turn = 0
+    this.overlay.style.removeProperty('--turn')
     this.saveLayout()
   }
   private saveLayout() {
@@ -271,7 +277,9 @@ export class Controls {
       const button = document.createElement('button')
       button.type = 'button'
       button.className = 'touch-button touch-' + action
-      button.textContent = TOUCH_LABELS[action]
+      const label = document.createElement('span')
+      label.textContent = TOUCH_LABELS[action]
+      button.append(label)
       button.setAttribute('aria-label', TOUCH_LABELS[action])
       this.locate(button, action)
       this.overlay.append(button)
@@ -285,24 +293,26 @@ export class Controls {
     node.style.left = position(x)
     node.style.top = position(y)
     node.style.width = node.style.height = size + 'px'
+    node.style.fontSize = clamp(size * (action === 'steer' ? .125 : .24), 9, 17) + 'px'
   }
   private connect(node: HTMLElement, action: TouchAction, movable: boolean) {
     node.addEventListener('pointerdown', event => {
       if (this.editing ? !movable : !this.acceptsInput()) return
       event.preventDefault()
       // A quick tap may finish before the next driving input sample.
-      if (!this.editing && action === 'view') { this.first = !this.first; return }
+      if (!this.editing && action === 'view') this.first = !this.first
       if (!this.editing && action === 'steer') {
         if (this.steeringPointer !== undefined) return
         this.steeringPointer = event.pointerId
       }
       node.setPointerCapture(event.pointerId)
-      this.touch.set(event.pointerId, { action, x: event.clientX })
+      const rect = action === 'steer' && movable ? node.getBoundingClientRect() : undefined
+      const x = rect ? rect.left + rect.width / 2 : event.clientX
+      const range = rect ? rect.width * .41 : 95 / this.preferences.dragSensitivity
+      this.touch.set(event.pointerId, { action, node, x, range })
+      node.classList.add('pressed')
       if (!this.editing && action === 'skill') this.skillPress = true
-      if (!this.editing && action === 'steer' && movable) {
-        const rect = node.getBoundingClientRect()
-        this.updateTouchTurn((event.clientX - rect.x - rect.width / 2) / (.41 * rect.width))
-      }
+      if (!this.editing && rect) this.updateTouchTurn((event.clientX - x) / range)
       if (!this.editing && (action === 'throttle' || action === 'brake')) this.onDriveTouch()
     })
     node.addEventListener('pointermove', event => {
@@ -318,10 +328,7 @@ export class Controls {
         this.layoutDirty = true
         this.locate(node, action)
       } else if (action === 'steer') {
-        const rect = node.getBoundingClientRect()
-        const mid = movable ? rect.x + rect.width / 2 : touch.x
-        const limit = movable ? rect.width * .41 : 95 / this.preferences.dragSensitivity
-        this.updateTouchTurn((event.clientX - mid) / limit)
+        this.updateTouchTurn((event.clientX - touch.x) / touch.range)
       }
     })
     node.addEventListener('lostpointercapture', event => this.releaseTouch(event.pointerId))
@@ -330,9 +337,11 @@ export class Controls {
     const touch = this.touch.get(id)
     if (!touch) return
     this.touch.delete(id)
+    if (![...this.touch.values()].some(other => other.node === touch.node)) touch.node.classList.remove('pressed')
     if (id === this.steeringPointer) {
       this.steeringPointer = undefined
       this.turn = 0
+      this.overlay.style.removeProperty('--turn')
     }
     this.saveLayout()
   }
@@ -340,6 +349,7 @@ export class Controls {
     const turn = clamp(value, -1, 1)
     if (Math.abs(this.turn) < .1 && Math.abs(turn) >= .1) this.onDriveTouch()
     this.turn = turn
+    if (this.overlay.dataset.mode === 'joystick') this.overlay.style.setProperty('--turn', turn * 55 + '%')
   }
   private acceptsInput() { return this.enabled && !this.suspended && !document.hidden }
   private samplePad() {

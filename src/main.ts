@@ -56,15 +56,21 @@ $('app').innerHTML = `
   <div id="hud" hidden aria-label="比赛状态">
     <div class="race-top"><div class="race-data"><b id="race-map"></b><small id="round"></small>
       <small id="sudden-death-countdown" class="sudden-death" hidden></small></div><div id="teams"></div>
-    <button id="pause" class="icon-button" type="button" aria-label="比赛菜单">Ⅱ</button></div>
-    <div id="notices"><div id="race-status" hidden></div><div id="out" hidden></div></div>
+    <button id="pause" class="icon-button" type="button" aria-label="比赛菜单"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h4v14H4zm8 0h4v14h-4z"/></svg></button></div>
+    <div id="notices"><div id="race-status" hidden></div><div id="race-hint" hidden></div><div id="out" hidden></div></div>
     <div id="feed" aria-live="polite"></div>
-    <canvas id="radar" width="168" height="168" aria-label="俯视小地图"></canvas>
-    <div class="vehicle"><small id="vehicle-label">当前速度</small><div class="speed-readout"><strong id="speed">000</strong><span>KM/H</span>
-      <div id="engine-readout"><b id="gear">D1</b></div></div>
-      <span id="rpm">1500 RPM</span>
-      <div class="meter"><i id="rpm-bar"></i></div><div id="skill-status" hidden><b></b><span></span></div></div>
-    <div class="telemetry"><span id="stats"></span><button id="report" type="button" title="下载性能记录">性能记录</button><button id="screen-awake" type="button" hidden aria-pressed="false">保持亮屏</button></div>
+    <canvas id="radar" width="336" height="336" aria-label="俯视小地图"></canvas>
+    <div class="vehicle">
+      <div id="skill-status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l8-6 8 6M4 10l8-6 8 6"/></svg><b></b><span></span></div>
+      <small id="vehicle-label" hidden></small>
+      <div class="speed-readout">
+        <div id="engine-readout"><b id="gear">1</b></div>
+        <strong id="speed" aria-label="时速">0</strong><span>KM/H</span>
+      </div>
+      <div class="meter"><i id="rpm-bar"></i></div>
+      <div class="engine-line"><span id="rpm">1500 RPM</span><span id="vehicle-state"></span></div>
+    </div>
+    <div class="telemetry"><button id="report" type="button" title="下载性能记录" aria-label="下载性能记录"><span id="stats"></span></button></div>
   </div>
   <div id="touch" hidden></div>
   <div id="layout-bar" hidden><b>拖动按钮调整位置</b><button type="button" id="layout-reset" class="secondary">恢复布局</button><button type="button" id="layout-done" class="primary">完成</button></div>
@@ -91,7 +97,10 @@ if (preferences.preset === 'auto') Object.assign(preferences.graphics, autoGraph
 const save = () => savePreferences(preferences)
 const controls = new Controls(preferences, $('touch'), save, () => noteDrivingInput('touch'))
 const menuPad = new MenuPad()
-const awakeButton = $<HTMLButtonElement>('screen-awake')
+const awakeButton = document.createElement('button')
+awakeButton.id = 'screen-awake'
+awakeButton.className = 'secondary'
+awakeButton.type = 'button'
 awakeButton.hidden = !touchDevice()
 const wakeLock = new MatchWakeLock(state => {
   awakeButton.dataset.state = state
@@ -552,6 +561,7 @@ function begin(next: 'solo' | 'local', arenaId: string, settings: Rules) {
   $('race-map').textContent = arena.name
   $('feed').textContent = ''
   $('teams').replaceChildren()
+  lastHud = -Infinity
   hidePanel()
   void audio?.unlock().catch(console.warn)
 }
@@ -724,9 +734,13 @@ function pause() {
   if (mode === 'menu') return
   panel(mode === 'solo' ? '比赛暂停' : '比赛菜单', `<div class="actions">
     <button id="continue" type="button" class="primary">继续比赛</button><button id="race-config" type="button" class="secondary">设置</button>
-    <button id="quit" type="button" class="quiet">离开比赛</button></div>`, 'pause')
+    <button id="quit" type="button" class="quiet">离开比赛</button></div>
+    <div class="pause-tools"><button id="pause-report" type="button" class="secondary">下载性能记录</button></div>`, 'pause')
+  if (!awakeButton.hidden) $('pause-report').after(awakeButton)
   updateTouch()
   $('continue').onclick = hidePanel
+  $('continue').focus({ preventScroll: true })
+  $('pause-report').onclick = downloadReport
   $('race-config').onclick = () => { settingsBack = true; showSettings() }
   $('quit').onclick = home
 }
@@ -983,16 +997,25 @@ function radar(riders: Rider[], target: Rider | undefined) {
   const ctx = $<HTMLCanvasElement>('radar').getContext('2d')
   if (!ctx || !frame) return
   const size = 168, center = size / 2, scale = (size - 16) / (arena.half * 2)
+  ctx.setTransform(2, 0, 0, 2, 0, 0)
   ctx.clearRect(0, 0, size, size)
-  ctx.fillStyle = 'rgba(6,15,27,.82)'
-  ctx.fillRect(0, 0, size, size)
-  ctx.strokeStyle = '#396477'
+  ctx.fillStyle = 'rgba(4, 13, 25, .84)'
+  ctx.strokeStyle = '#87bfd685'
   ctx.save()
   ctx.beginPath()
   if (arena.bowlDepth) ctx.arc(center, center, 76, 0, Math.PI * 2)
   else ctx.rect(8, 8, 152, 152)
+  ctx.fill()
   ctx.stroke()
   ctx.clip()
+  ctx.beginPath()
+  for (let i = 1; i < 6; i++) {
+    const p = 8 + i * 152 / 6
+    ctx.moveTo(8, p); ctx.lineTo(160, p)
+    ctx.moveTo(p, 8); ctx.lineTo(p, 160)
+  }
+  ctx.strokeStyle = '#699ab121'
+  ctx.stroke()
   drawArenaFeatures(ctx, arena, center, scale)
   ctx.save()
   ctx.translate(center, center)
@@ -1031,6 +1054,21 @@ function radar(riders: Rider[], target: Rider | undefined) {
     ctx.fill()
     ctx.stroke()
   }
+  if (target?.alive) {
+    ctx.save()
+    ctx.translate(center + target.x * scale, center - target.z * scale)
+    ctx.rotate(view?.camera.rotation.y ?? target.yaw)
+    const sight = ctx.createRadialGradient(0, 0, 3, 0, 0, 38)
+    sight.addColorStop(0, '#e4faff54')
+    sight.addColorStop(1, '#e4faff00')
+    ctx.fillStyle = sight
+    ctx.beginPath()
+    ctx.moveTo(0, 0)
+    ctx.lineTo(-29, -29)
+    ctx.lineTo(29, -29)
+    ctx.fill()
+    ctx.restore()
+  }
   for (const r of riders) {
     if (!r.alive || r.id === target?.id) continue
     ctx.save()
@@ -1039,36 +1077,71 @@ function radar(riders: Rider[], target: Rider | undefined) {
     ctx.fillStyle = COLORS[r.color ?? r.team]
     ctx.strokeStyle = '#08131e'
     ctx.beginPath()
-    ctx.moveTo(0, -5); ctx.lineTo(3.5, 3); ctx.lineTo(-3.5, 3)
+    ctx.moveTo(0, -5.5); ctx.lineTo(3.8, 3.5); ctx.lineTo(0, 2); ctx.lineTo(-3.8, 3.5)
     ctx.closePath()
     ctx.fill()
     ctx.stroke()
     ctx.restore()
   }
+  ctx.restore()
   if (target?.alive) {
+    ctx.save()
     ctx.translate(center + target.x * scale, center - target.z * scale)
     ctx.rotate(target.yaw)
     ctx.beginPath()
-    ctx.moveTo(0, -7)
-    ctx.lineTo(4.5, 4.5)
-    ctx.lineTo(0, 2.5)
-    ctx.lineTo(-4.5, 4.5)
+    ctx.moveTo(0, -7.5)
+    ctx.lineTo(5.4, 5.2)
+    ctx.lineTo(0, 2.6)
+    ctx.lineTo(-5.4, 5.2)
     ctx.closePath()
-    ctx.lineWidth = 1.5
-    ctx.strokeStyle = '#08131e'
-    ctx.fillStyle = COLORS[target.color ?? target.team]
+    ctx.lineJoin = 'round'
+    ctx.lineWidth = 3
+    ctx.strokeStyle = '#031222'
     ctx.stroke()
+    ctx.lineWidth = 1.35
+    ctx.strokeStyle = '#ffffff'
+    ctx.fillStyle = COLORS[target.color ?? target.team]
     ctx.fill()
+    ctx.stroke()
+    ctx.restore()
   }
-  ctx.restore()
+}
+function hudText(element: Element, text: string) {
+  if (element.textContent !== text) element.textContent = text
+}
+function updateTeams(riders: Rider[]) {
+  const teams = $('teams')
+  while (teams.childElementCount > riders.length) teams.lastElementChild!.remove()
+  for (const [index, r] of riders.entries()) {
+    let tag = teams.children[index] as HTMLElement | undefined
+    if (!tag || tag.dataset.rider !== r.id) {
+      const item = document.createElement('div')
+      item.dataset.rider = r.id
+      item.className = 'team' + (r.id === player ? ' self' : '')
+      item.style.setProperty('--team', COLORS[r.color ?? r.team])
+      item.innerHTML = '<i></i><span></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14 2 8C-2 3 4-1 8 3c4-4 10 0 6 5Z"/></svg><b></b>'
+      item.children[1].textContent = (lobby?.grouped ? `队 ${r.team + 1} · ` : '') + r.name
+      if (tag) tag.replaceWith(item)
+      else teams.append(item)
+      tag = item
+    }
+    tag.classList.toggle('eliminated', !r.alive && !r.lives)
+    tag.classList.toggle('reviving', !r.alive && r.lives > 0)
+    hudText(tag.lastElementChild!, String(r.lives))
+  }
+}
+function actionHint(action: 'throttle' | 'skill') {
+  if (getPad(preferences.padDevice)) return padLabel(preferences.pad[action])
+  if (touchDevice()) return action === 'skill' ? '技能' : '油门'
+  return preferences.keys[action][0].replace(/^Key|^Digit/, '').replace('ArrowUp', '↑')
 }
 function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   if (!frame || now - lastHud < 90) return
   lastHud = now
   const own = frame.riders.find(r => r.id === player)
   const suddenDeath = frame.phase === 'playing' && (frame.suddenDeath === true || (frame.ringStage === 2 && frame.ring <= 0))
-  $('round').textContent = '第 ' + frame.round + ' / ' + rules.rounds + ' 局'
-    + (suddenDeath ? ' · 突然死亡' : frame.ringStage ? ' · 缩圈 ' + frame.ringStage : '')
+  hudText($('round'), '第 ' + frame.round + ' / ' + rules.rounds + ' 局'
+    + (suddenDeath ? ' · 突然死亡' : frame.ringStage ? ' · 缩圈 ' + frame.ringStage : ''))
   $('round').classList.toggle('sudden-death', suddenDeath)
   const deathCountdown = $('sudden-death-countdown')
   const secondsToSuddenDeath = suddenDeathStart(rules) - frame.time
@@ -1076,19 +1149,26 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   deathCountdown.hidden = frame.phase !== 'playing' || !rules.shrinking || suddenDeath
     || secondsToSuddenDeath <= 0 || secondsToSuddenDeath > 10
   if (!deathCountdown.hidden) deathCountdown.textContent = '突然死亡 · ' + Math.ceil(secondsToSuddenDeath) + ' 秒后'
-  const text = frame.riders.map(r => `<div class="team" style="--team:${COLORS[r.color ?? r.team]};opacity:${r.alive || r.lives > 0 ? 1 : .42}">
-    <i></i><span>${lobby?.grouped ? `队 ${r.team + 1} · ` : ''}${escape(r.name)}</span><b>${r.lives}</b></div>`).join('')
-  if ($('teams').dataset.previous !== text) { $('teams').innerHTML = text; $('teams').dataset.previous = text }
+  updateTeams(frame.riders)
   const vehicleLabel = $('vehicle-label')
-  vehicleLabel.dataset.spectating = String(!own?.alive && !!target)
-  vehicleLabel.textContent = own?.alive ? '当前速度' : target ? '观战 · ' + target.name : '当前速度'
-  $('speed').textContent = String(Math.round((target?.speed ?? 0) * 3.6)).padStart(3, '0')
+  vehicleLabel.hidden = !!own?.alive || !target
+  if (!vehicleLabel.hidden) hudText(vehicleLabel, '观战 · ' + target!.name)
+  const accent = COLORS[target?.color ?? target?.team ?? 0]
+  if ($('hud').style.getPropertyValue('--accent') !== accent) $('hud').style.setProperty('--accent', accent)
+  const speed = String(Math.round((target?.speed ?? 0) * 3.6))
+  if ($('speed').textContent !== speed || !$('speed').hasAttribute('data-pad')) {
+    $('speed').dataset.pad = '0'.repeat(Math.max(0, 3 - speed.length))
+    $('speed').textContent = speed
+  }
   const motor = target && (target.powertrain ?? startPowertrain(target.speed))
-  $('gear').textContent = motor ? 'D' + motor.gear + (motor.shift > 0 ? ' ↑' : motor.shift < 0 ? ' ↓' : '') : '—'
-  $('rpm').textContent = motor ? Math.round(motor.rpm / 50) * 50 + ' RPM' : '— RPM'
+  hudText($('gear'), motor ? String(motor.gear) : '—')
+  hudText($('rpm'), motor ? Math.round(motor.rpm / 50) * 50 + ' RPM' : '— RPM')
+  const protectedFor = target ? Math.max(0, (target.protectedUntil - frame.tick) / TICK_HZ) : 0
+  hudText($('vehicle-state'), !target ? '' : protectedFor > 0 && frame.phase === 'playing' ? '保护 ' + protectedFor.toFixed(1) + ' s'
+    : !target.grounded ? '腾空' : preferences.auto && own?.alive ? '自动加速' : '')
   $('engine-readout').dataset.shift = String(Math.sign(motor?.shift ?? 0))
   const bar = $('rpm-bar')
-  bar.style.width = clamp((motor?.rpm ?? 0) / POWERTRAIN.redline * 100, 0, 100) + '%'
+  bar.style.transform = 'scaleX(' + clamp((motor?.rpm ?? 0) / POWERTRAIN.redline, 0, 1) + ')'
   bar.classList.toggle('redline', (motor?.rpm ?? 0) >= POWERTRAIN.fullLoadUpshift * .94)
   const skillHud = $('skill-status')
   const touchSkill = $('touch').querySelector<HTMLButtonElement>('.touch-skill')
@@ -1097,10 +1177,10 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   skillHud.hidden = !skill
   if (skill) {
     skillHud.style.setProperty('--skill-color', skill.color)
-    skillHud.querySelector('b')!.textContent = skill.label
+    skillHud.dataset.kind = held
+    hudText(skillHud.querySelector('b')!, skill.label)
     skillHud.classList.toggle('airborne', !own?.grounded)
-    skillHud.querySelector('span')!.textContent = !own?.grounded ? '落地后可用' : touchDevice() ? '点击技能'
-      : getPad(preferences.padDevice) ? padLabel(preferences.pad.skill) : preferences.keys.skill.map(key => key.replace(/^Key/, '')).join(' / ')
+    hudText(skillHud.querySelector('span')!, !own?.grounded ? '落地后可用' : actionHint('skill'))
   }
   if (touchSkill) {
     touchSkill.dataset.ready = String(!!held && !!own?.grounded)
@@ -1125,25 +1205,37 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
         : warning + ' · ' + Math.max(0, rules.outsideTime - own.out / TICK_HZ).toFixed(1) + ' 秒'
     }
   }
-  let notice = ''
-  if (frame.phase === 'countdown') notice = String(Math.max(1, Math.ceil(frame.phaseLeft)))
+  let notice = '', hint = ''
+  let lowSpeed = false
+  if (frame.phase === 'countdown') {
+    notice = String(Math.max(1, Math.ceil(frame.phaseLeft)))
+    if (!preferences.auto && own?.alive && !lastDrivingInput?.throttle) hint = `按住 ${actionHint('throttle')} 加速`
+  }
   else if (frame.phase === 'break') {
     const winner = frame.winner === null ? '本局平局' : teamLabel(frame.winner, frame.riders) + ' 赢得本局'
     const activity = own?.alive ? '自由驾驶' : target ? '观战' : '等待结算'
-    notice = winner + ' · ' + activity + ' ' + Math.ceil(frame.phaseLeft) + ' 秒'
+    notice = winner
+    hint = activity + ' · ' + Math.ceil(frame.phaseLeft) + ' 秒'
   }
   else if (showSuddenDeathNotice) notice = '进入突然死亡'
-  else if (own && !own.alive && own.lives) notice = '等待复活'
-  else if (own?.alive && (!arena.bowlDepth || own.grounded) && own.speed < minimumSpeed + 2) {
-    notice = '低速淘汰线 ' + rules.minimumSpeed + ' km/h · 请加速'
+  else if (own && !own.alive && own.lives) {
+    const left = Math.ceil((own.respawnAt - frame.tick) / TICK_HZ)
+    notice = left > 0 ? `${left} 秒后复活` : '等待复活'
+  } else if (own?.alive && (!arena.bowlDepth || own.grounded) && own.speed < minimumSpeed + 2
+      && (!protectedFor || (!preferences.auto && !lastDrivingInput?.throttle))) {
+    lowSpeed = true
+    notice = '低速淘汰线 ' + rules.minimumSpeed + ' km/h'
+    if (!preferences.auto && !lastDrivingInput?.throttle) notice += ' · 按住 ' + actionHint('throttle') + ' 加速'
   }
   $('race-status').hidden = !notice
-  $('race-status').textContent = notice
+  hudText($('race-status'), notice)
+  $('race-hint').hidden = !hint
+  hudText($('race-hint'), hint)
   $('race-status').dataset.phase = showSuddenDeathNotice ? 'sudden-death' : frame.phase
-  $('race-status').classList.toggle('speed-warning', notice.endsWith('请加速'))
+  $('race-status').classList.toggle('speed-warning', lowSpeed)
   const average = frameTimes.slice(-45).reduce((sum, n) => sum + n, 0) / Math.max(1, Math.min(45, frameTimes.length))
-  $('stats').textContent = (average ? Math.round(1000 / average) : '—') + ' FPS' +
-    (mode === 'local' && connection.latency !== undefined ? ' · ' + Math.round(connection.latency) + ' ms' : '')
+  hudText($('stats'), average ? Math.round(1000 / average) + ' FPS' +
+    (mode === 'local' && connection.latency !== undefined ? ' · ' + Math.round(connection.latency) + ' ms' : '') : '')
   radar(riders, target)
 }
 function downloadReport() {
