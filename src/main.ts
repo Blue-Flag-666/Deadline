@@ -1807,7 +1807,10 @@ document.addEventListener('visibilitychange', () => {
   previousRender = 0
   previousAnimation = 0
   previousCallbackMs = fastestCadenceMs = standardFrameMs
-  syncRacingActivity()
+  // A hidden tab releases all held inputs. Give the driver a chance to take over
+  // before the solo clock restarts, without pausing an authoritative room.
+  if (!document.hidden && mode === 'solo' && !dialog.open && !controls.editing && frame?.phase !== 'finished') pause()
+  else syncRacingActivity()
   if (document.hidden) {
     waitingInput = undefined
     resetLook()
