@@ -1,10 +1,12 @@
 import type { Skill } from '../shared/protocol.ts'
 
 export type Cue = 'three' | 'two' | 'one' | 'go' | 'pickupJump' | 'pickupBoost' | Skill
+  | 'contact' | 'landing' | 'outside' | 'sudden'
 
 const lengths: Record<Cue, number> = {
   three: .26, two: .26, one: .26, go: .65,
   pickupJump: .32, pickupBoost: .32, jump: .48, boost: .75,
+  contact: .32, landing: .24, outside: .31, sudden: .84,
 }
 
 export function createCue(ctx: BaseAudioContext, cue: Cue) {
@@ -42,6 +44,33 @@ export function createCue(ctx: BaseAudioContext, cue: Cue) {
   }
 
   switch (cue) {
+    case 'contact':
+      // Short scrape over the low impulse, with a quieter secondary rattle.
+      rush(.055, 3300, 1100, .22)
+      rush(.29, 1330, 230, .19)
+      tone(0, .14, 164, 48, .27, .001)
+      tone(.01, .26, 397, 308, .067)
+      tone(.054, .1, 252, 90, .082)
+      break
+    case 'landing':
+      tone(0, .17, 125, 47, .236, .001)
+      tone(.042, .17, 143, 72, .086)
+      rush(.17, 880, 200, .13)
+      break
+    case 'outside':
+      for (const start of [0, .13]) {
+        tone(start, .15, 590, 460, .11)
+        tone(start, .12, 885, 690, .045)
+      }
+      break
+    case 'sudden':
+      rush(.78, 1450, 170, .17)
+      for (const start of [0, .19]) {
+        tone(start, .46, 118, 51, .26)
+        tone(start, .6, 295, 213, .10, .018)
+        tone(start, .56, 439, 319, .071, .018)
+      }
+      break
     case 'three':
     case 'two':
     case 'one':

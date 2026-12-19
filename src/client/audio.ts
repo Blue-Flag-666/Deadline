@@ -1,5 +1,6 @@
 import { createCue, type Cue } from './cues.ts'
 import type { Art } from './art.ts'
+import type { Volumes } from './input.ts'
 import { POWERTRAIN as P } from '../config/defaults.ts'
 import { startPowertrain } from '../shared/powertrain.ts'
 import type { Rider } from '../shared/protocol.ts'
@@ -10,6 +11,11 @@ export class Audio {
   trails?: ReturnType<typeof createTrailAudio>
   private context?: AudioContext
   private master?: GainNode
+  private channels?: Record<keyof Volumes, GainNode>
+  private active = false
+  private idleTimer?: number
+  private lastContact = -Infinity
+  private lastWarning = -Infinity
   private speed?: GainNode
   private engine?: OscillatorNode
   private exhaust?: ReturnType<typeof createExhaust>
@@ -23,30 +29,65 @@ export class Audio {
   private previousPop = 0
   private popIndex = 0
   private boom?: AudioBuffer
-  private blastMix?: WaveShaperNode
   private engineBuffer?: AudioBufferSourceNode
   private noiseBuffer?: AudioBuffer
-  constructor(private art: Art) {}
+  constructor(private art: Art, private levels: Volumes) {}
+  mix() {
+    if (!this.context || !this.channels) return
+    const now = this.context.currentTime
+    for (const key of Object.keys(this.channels) as (keyof Volumes)[]) {
+      const value = key === 'volume' && !this.active ? 0 : this.levels[key]
+      this.channels[key].gain.setTargetAtTime(value, now, .012)
+    }
+  }
+  setActive(active: boolean) {
+    this.active = active
+    const ctx = this.context
+    if (!ctx) return
+    clearTimeout(this.idleTimer)
+    this.mix()
+    if (active) {
+      if (ctx.state !== 'running') void ctx.resume().catch(console.warn)
+    } else {
+      this.trails?.silence()
+      this.ride(undefined, false)
+      // Drain any one-shots quietly before parking the continuous engine loops.
+      this.idleTimer = window.setTimeout(() => {
+        if (!this.active && ctx.state === 'running') void ctx.suspend().catch(console.warn)
+      }, 2200)
+    }
+  }
+  resumeIfNeeded() {
+    if (this.active && this.context && this.context.state !== 'running') void this.context.resume().catch(console.warn)
+  }
   async unlock() {
-    if (this.context) { await this.context.resume(); return }
+    if (this.context) { this.resumeIfNeeded(); return }
     const Context = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
     if (!Context) return
     const ctx = this.context = new Context()
     this.master = ctx.createGain()
+    this.master.gain.value = 0
     this.master.connect(ctx.destination)
     this.boom = createBikeExplosion(ctx)
-    this.blastMix = ctx.createWaveShaper()
+    const blastMix = ctx.createWaveShaper()
     // Keep simultaneous blasts below the headroom reserved for driving and UI.
-    this.blastMix.curve = Float32Array.from({ length: 1025 }, (_, i) => .78 * Math.tanh((i / 512 - 1) / .78))
-    this.blastMix.connect(this.master)
-    this.trails = createTrailAudio(ctx, this.blastMix)
+    blastMix.curve = Float32Array.from({ length: 1025 }, (_, i) => .78 * Math.tanh((i / 512 - 1) / .78))
+    blastMix.connect(this.master)
+    const channel = (destination: AudioNode) => {
+      const gain = ctx.createGain()
+      gain.connect(destination)
+      return gain
+    }
+    this.channels = { volume: this.master, motorVolume: channel(this.master), wallVolume: channel(blastMix),
+      hitVolume: channel(blastMix), cueVolume: channel(this.master) }
+    this.trails = createTrailAudio(ctx, this.channels.wallVolume)
     this.speed = ctx.createGain()
     this.speed.gain.value = 0
     this.filter = ctx.createBiquadFilter()
     this.filter.type = 'lowpass'
     this.filter.frequency.value = 190
     this.coreLevel = ctx.createGain()
-    this.filter.connect(this.coreLevel).connect(this.speed).connect(this.master)
+    this.filter.connect(this.coreLevel).connect(this.speed).connect(this.channels.motorVolume)
     this.engine = ctx.createOscillator()
     this.engine.frequency.value = P.idle / 120
     // Emphasize crank speed and its third harmonic, leaving room above the motor.
@@ -76,6 +117,7 @@ export class Audio {
     this.engine.start()
     this.intake.start()
     await ctx.resume()
+    this.setActive(this.active)
     this.noiseBuffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * .7), ctx.sampleRate)
     const samples = this.noiseBuffer.getChannelData(0)
     for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() * 2 - 1) * (1 - i / samples.length) ** 4
@@ -94,13 +136,12 @@ export class Audio {
       this.intake?.stop()
     }).catch(console.warn)
   }
-  ride(rider: Rider | undefined, active: boolean, volume: number) {
+  ride(rider: Rider | undefined, active: boolean) {
     const ctx = this.context
     if (!ctx || !this.master || !this.speed || !this.engine || !this.filter
       || !this.intake || !this.intakeFilter || !this.intakeGain) return
     const now = ctx.currentTime
-    this.master.gain.setTargetAtTime(volume, now, .05)
-    if (!active || !rider) {
+    if (!this.active || !active || !rider) {
       this.speed.gain.setTargetAtTime(0, now, .055)
       this.previousId = undefined
       return
@@ -119,7 +160,7 @@ export class Audio {
     this.intakeFilter.frequency.setTargetAtTime(380 + 720 * revs, now, .042)
     this.intakeGain.gain.setTargetAtTime(.02 + revs ** 1.4 * (.14 + drive * .57 + overrun * .22 + blip * .16), now, .04)
     this.engineBuffer?.playbackRate.setTargetAtTime(.58 + revs * 1.17, now, .035)
-    if (this.previousId === rider.id && volume > 0 && ctx.state === 'running') {
+    if (this.previousId === rider.id && this.levels.volume && this.levels.motorVolume && ctx.state === 'running') {
       if (motor.backfire > this.previousPop + .025) this.transient(true, motor.shift < 0)
       if (motor.shift && Math.sign(motor.shift) !== Math.sign(this.previousShift)) this.transient(false, motor.shift < 0)
     }
@@ -129,7 +170,7 @@ export class Audio {
   }
   private transient(pop: boolean, down: boolean) {
     const ctx = this.context!
-    if (!this.noiseBuffer || !this.master) return
+    if (!this.noiseBuffer || !this.channels) return
     const now = ctx.currentTime
     const popTone = pop ? ([1, .75, 1.24, .88][this.popIndex++ % 4]) : 1
     const duration = pop ? .105 / Math.sqrt(popTone) : down ? .067 : .043
@@ -138,7 +179,7 @@ export class Audio {
     envelope.gain.exponentialRampToValueAtTime(pop ? .27 : .105, now + .002)
     envelope.gain.exponentialRampToValueAtTime(pop ? .105 : .033, now + .012)
     envelope.gain.exponentialRampToValueAtTime(.001, now + duration)
-    envelope.connect(this.master)
+    envelope.connect(this.channels.motorVolume)
     const grit = ctx.createBufferSource()
     grit.buffer = this.noiseBuffer
     const filter = ctx.createBiquadFilter()
@@ -160,9 +201,10 @@ export class Audio {
     thump.onended = () => { envelope.disconnect(); filter.disconnect() }
   }
   private readonly cues = new Map<Cue, AudioBuffer>()
-  cue(name: Cue, volume: number, delay = 0) {
+  cue(name: Cue, delay = 0, strength = 1) {
     const ctx = this.context
-    if (!ctx || ctx.state !== 'running' || !this.master || volume <= 0) return
+    const channel = name === 'contact' || name === 'landing' ? 'hitVolume' : 'cueVolume'
+    if (!this.active || !ctx || ctx.state !== 'running' || !this.channels || !this.levels.volume || !this.levels[channel]) return
     let buffer = this.cues.get(name)
     if (!buffer) {
       buffer = createCue(ctx, name)
@@ -170,16 +212,36 @@ export class Audio {
     }
     const source = ctx.createBufferSource()
     source.buffer = buffer
-    source.connect(this.master)
-    this.master.gain.setTargetAtTime(volume, ctx.currentTime, .01)
+    if (strength < 1) {
+      const gain = ctx.createGain()
+      gain.gain.value = strength
+      source.connect(gain).connect(this.channels[channel])
+      source.onended = () => gain.disconnect()
+    } else source.connect(this.channels[channel])
     source.start(ctx.currentTime + delay)
   }
+  feedback(before: Rider, rider: Rider, dt: number, usedSkill: boolean) {
+    if (!this.active || !this.context || !before.alive || !rider.alive || before.protectedUntil !== rider.protectedUntil) return
+    const now = this.context.currentTime
+    if (!before.out && rider.out && now - this.lastWarning > 1) {
+      this.lastWarning = now
+      this.cue('outside')
+    }
+    if (usedSkill || dt <= 0 || dt > .08 || now - this.lastContact < .13) return
+    const landing = !before.grounded && rider.grounded
+    // Use confirmed velocity, discounting ordinary acceleration and steering
+    // between packets. A prediction correction is not an impact.
+    const impulse = landing ? -before.vy : Math.hypot(rider.vx - before.vx, rider.vz - before.vz) - 55 * dt
+    if (impulse < (landing ? 2.5 : 4)) return
+    this.lastContact = now
+    this.cue(landing ? 'landing' : 'contact', 0, Math.min(1, .19 + impulse / (landing ? 15 : 32)))
+  }
   explode(local: boolean, distance = 0, victim?: string) {
-    if (!this.context || !this.blastMix || !this.boom) return
+    if (!this.active || !this.context || !this.channels || !this.boom) return
     const ctx = this.context
     const gain = ctx.createGain()
     gain.gain.value = local ? .62 : .32 / (1 + distance / 36)
-    gain.connect(this.blastMix)
+    gain.connect(this.channels.hitVolume)
     const source = ctx.createBufferSource()
     source.buffer = this.boom
     source.playbackRate.value = .94 + Math.random() * .12

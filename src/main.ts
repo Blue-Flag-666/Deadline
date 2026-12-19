@@ -7,7 +7,7 @@ import type { Arena } from './shared/maps.ts'
 import { clamp, drive, mix } from './shared/physics.ts'
 import { NEUTRAL } from './shared/protocol.ts'
 import type { Driver, Elimination, Frame, Input, Lobby, Rider, StartData, Trail } from './shared/protocol.ts'
-import { Controls, autoGraphics, defaults, getPad, listPads, padDeviceKey, padLabel, pressedPadCodes, readPreferences, savePreferences, touchDevice } from './client/input.ts'
+import { Controls, VOLUMES, autoGraphics, defaults, getPad, listPads, padDeviceKey, padLabel, pressedPadCodes, readPreferences, savePreferences, touchDevice } from './client/input.ts'
 import type { Action, MenuAction, Preferences, TouchAction } from './client/input.ts'
 import { MenuPad, navigateMenuByKey } from './client/menuPad.ts'
 import type { View } from './client/render.ts'
@@ -206,6 +206,7 @@ function hidePanel() {
 function soloPaused() { return document.hidden || dialog.open || controls.editing }
 function syncRacingActivity() {
   heldFrame = false
+  audio?.setActive(mode !== 'menu' && !document.hidden && frame?.phase !== 'finished' && (mode === 'local' || !soloPaused()))
   worker?.postMessage({ kind: 'pause', paused: soloPaused() })
   syncInputTimer()
 }
@@ -669,8 +670,9 @@ function accept(next: Frame, joining = false) {
     const wasCounting = frame?.phase === 'countdown' && frame.round === next.round
     if (next.phase === 'countdown' && next.phaseLeft > 0 && (!wasCounting || Math.ceil(next.phaseLeft) !== Math.ceil(frame!.phaseLeft))) {
       const seconds = Math.ceil(next.phaseLeft)
-      audio?.cue(seconds === 1 ? 'one' : seconds === 2 ? 'two' : 'three', preferences.volume)
-    } else if (wasCounting && next.phase === 'playing') audio?.cue('go', preferences.volume)
+      audio?.cue(seconds === 1 ? 'one' : seconds === 2 ? 'two' : 'three')
+    } else if (wasCounting && next.phase === 'playing') audio?.cue('go')
+    else if (!joining && next.suddenDeath && !frame?.suddenDeath) audio?.cue('sudden')
   }
   if (frame && next.round !== frame.round) {
     predicted = undefined
@@ -678,6 +680,7 @@ function accept(next: Frame, joining = false) {
     pendingAbility = 0
   }
   const previousRiders = frame?.round === next.round ? frame.riders : undefined
+  const stepSeconds = frame ? (next.tick - frame.tick) / TICK_HZ : 0
   if (joining || next.round !== frame?.round || next.phase !== frame.phase) {
     renderFrames.length = 0
     remoteRenderTick = undefined
@@ -712,7 +715,7 @@ function accept(next: Frame, joining = false) {
       view?.effects.skill(rider, use.kind)
       if (rider.id === player) {
         usedBySelf = true
-        audio?.cue(use.kind, preferences.volume)
+        audio?.cue(use.kind)
       }
     }
   }
@@ -728,11 +731,15 @@ function accept(next: Frame, joining = false) {
   if (joining || self?.alive) crash = undefined
   if (self) {
     if (!self.alive || (self.skill?.usedSeq ?? 0) >= pendingAbility) pendingAbility = 0
+    const lastSelf = previousRiders?.find(r => r.id === player)
+    if (!joining && !document.hidden && lastSelf && next.phase === 'playing') {
+      audio?.feedback(lastSelf, self, stepSeconds, usedBySelf)
+    }
     if (!joining && !document.hidden && self.alive && self.skill?.held) {
       const { held } = self.skill
       // A jump can immediately collect another ball, even of the same type.
-      if (usedBySelf || held !== previousRiders?.find(r => r.id === player)?.skill?.held) {
-        audio?.cue(held === 'jump' ? 'pickupJump' : 'pickupBoost', preferences.volume, usedBySelf ? .12 : 0)
+      if (usedBySelf || held !== lastSelf?.skill?.held) {
+        audio?.cue(held === 'jump' ? 'pickupJump' : 'pickupBoost', usedBySelf ? .12 : 0)
       }
     }
     controls.seq = Math.max(controls.seq, self.ack)
@@ -765,7 +772,7 @@ function accept(next: Frame, joining = false) {
   for (const event of next.events) {
     if (event.id <= seenEventId) continue
     seenEventId = event.id
-    if (joining || next.tick - event.tick > TICK_HZ * 2) continue
+    if (joining || document.hidden || next.tick - event.tick > TICK_HZ * 2) continue
     showElimination(event, next.riders)
     if (event.reason !== 'disconnect') {
       if (event.victim === player && !self?.alive) crash = event
@@ -797,7 +804,7 @@ function teardown() {
   $('home').hidden = false
   $('hud').hidden = true
   view?.arenaScene(ARENAS[0])
-  audio?.ride(undefined, false, preferences.volume)
+  audio?.setActive(false)
   updateTouch()
   syncInputTimer()
 }
@@ -915,6 +922,12 @@ function showSettings() {
         field.style.setProperty('--range-fill', (number() - Number(field.min)) / (Number(field.max) - Number(field.min)) * 100 + '%')
       }
     }
+    if (Object.hasOwn(VOLUMES, name)) {
+      preferences[name as keyof typeof VOLUMES] = number()
+      audio?.mix()
+      save()
+      return
+    }
     if (name === 'preset') {
       const next = preferences.preset = field.value as Preferences['preset']
       if (next !== 'custom') Object.assign(preferences.graphics, next === 'auto' ? autoGraphics() : QUALITY[next])
@@ -942,7 +955,7 @@ function showSettings() {
       preferences.graphics[name] = bool()
       if (['bloom', 'shadows', 'particles', 'dynamic'].includes(name)) markCustom()
     } else if (name === 'auto') preferences.auto = bool()
-    else if (name === 'volume' || name === 'deadzone' || name === 'mouseSensitivity' || name === 'touchLookSensitivity' || name === 'opacity' || name === 'gyroSensitivity' || name === 'gyroDeadzone' || name === 'dragSensitivity') preferences[name] = number()
+    else if (name === 'deadzone' || name === 'mouseSensitivity' || name === 'touchLookSensitivity' || name === 'opacity' || name === 'gyroSensitivity' || name === 'gyroDeadzone' || name === 'dragSensitivity') preferences[name] = number()
     else if (name === 'touchMode') preferences.touchMode = field.value as Preferences['touchMode']
     else if (name.startsWith('size-')) preferences.positions[name.slice(5) as TouchAction].size = number()
     save()
@@ -1585,8 +1598,8 @@ function animation(now: number) {
     waitingInput = undefined
   }
   const audible = frame.phase !== 'finished' && (mode === 'local' ? !connection.reconnecting : !dialog.open)
-  audio?.ride(target, audible, preferences.volume)
-  if (audible) audio?.trails?.update(riders, target, view.trailEnds, dt, view.bikeTilt)
+  audio?.ride(target, audible)
+  if (audible && (target || own)) audio?.trails?.update(riders, target ?? own, view.trailEnds, dt, view.bikeTilt)
   else audio?.trails?.silence()
   if (idle) lastHud = -Infinity
   renderHud(now, target, riders)
@@ -1703,10 +1716,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     waitingInput = undefined
     resetLook()
-    audio?.ride(undefined, false, preferences.volume)
   }
 })
-window.addEventListener('pointerdown', () => { void audio?.unlock().catch(console.warn) }, { once: true })
+// Some mobile audio sessions require a fresh gesture after an interruption.
+for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, () => audio?.resumeIfNeeded())
 void refreshRoomServer().then(() => {
   if (!roomAvailable || mode !== 'menu' || dialog.open) return
   const params = new URLSearchParams(location.search)
@@ -1715,7 +1728,7 @@ void refreshRoomServer().then(() => {
   connection.restore(invite)
 })
 const artReady = loadArt().then(art => {
-  audio = new Audio(art)
+  audio = new Audio(art, preferences)
   // Let the browser transfer the two GLBs while it parses the engine.
   for (const path of [art.bike, art.driver]) {
     if (!path) continue

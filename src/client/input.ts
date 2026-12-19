@@ -11,20 +11,23 @@ export type TouchAction = 'steer' | 'throttle' | 'brake' | 'view' | 'rear' | 'sk
 type TouchPosition = { x: number; y: number; size: number }
 export const ACTIONS: Record<Action, string> = { left: '左转', right: '右转', throttle: '油门', brake: '刹车', view: '切换视角', rear: '回头观察', skill: '使用技能' }
 export const TOUCH_LABELS: Record<TouchAction, string> = { steer: '转向', throttle: '油门', brake: '刹车', view: '视角', rear: '回头', skill: '技能' }
+export const VOLUMES = { volume: '主音量', motorVolume: '引擎与换挡', wallVolume: '光墙', hitVolume: '碰撞与爆炸', cueVolume: '比赛与技能提示' }
+export type Volumes = Record<keyof typeof VOLUMES, number>
 const TOUCH_DEFAULTS: Record<TouchAction, TouchPosition> = {
   steer: { x: 12, y: 81, size: 110 }, throttle: { x: 90, y: 79, size: 75 },
   brake: { x: 77, y: 88.5, size: 62 }, view: { x: 91, y: 52, size: 52 }, rear: { x: 81, y: 61, size: 57 },
   skill: { x: 71, y: 69, size: 54 },
 }
-export type Preferences = {
+export type Preferences = Volumes & {
   keys: Record<Action, string[]>; pad: Record<Action, string>; padMenu: Record<MenuAction, string>; padDevice: string; auto: boolean;
-  volume: number; deadzone: number; mouseSensitivity: number; name: string; color: number; preset: 'auto' | 'low' | 'medium' | 'high' | 'custom';
+  deadzone: number; mouseSensitivity: number; name: string; color: number; preset: 'auto' | 'low' | 'medium' | 'high' | 'custom';
   graphics: Graphics; touchMode: 'joystick' | 'drag' | 'gyro'; opacity: number;
   gyroSensitivity: number; gyroDeadzone: number; dragSensitivity: number; touchLookSensitivity: number;
   positions: Record<TouchAction, TouchPosition>
 }
 export function defaults(): Preferences {
   return { keys: structuredClone(DEFAULT_KEYS), pad: { ...DEFAULT_PAD }, padMenu: { ...DEFAULT_PAD_MENU }, padDevice: '', auto: false, volume: .55,
+    motorVolume: 1, wallVolume: 1, hitVolume: 1, cueVolume: 1,
     deadzone: .18, mouseSensitivity: 1, name: '车手', color: 0, preset: 'auto', graphics: { ...QUALITY.medium, dynamic: true, fps: 0,
       shake: true, backend: 'auto' }, touchMode: 'joystick', opacity: .76,
     gyroSensitivity: 1, gyroDeadzone: 3, dragSensitivity: 1, touchLookSensitivity: 1, positions: structuredClone(TOUCH_DEFAULTS) }
@@ -43,7 +46,8 @@ export function readPreferences(): Preferences {
     if (typeof saved.auto === 'boolean') prefs.auto = saved.auto
     if (saved.preset && ['auto', 'low', 'medium', 'high', 'custom'].includes(saved.preset)) prefs.preset = saved.preset
     if (saved.touchMode === 'drag' || saved.touchMode === 'gyro') prefs.touchMode = saved.touchMode
-    const ranges = { volume: [0, 1], opacity: [.15, 1], deadzone: [0, .6], mouseSensitivity: [.1, 3],
+    for (const key of Object.keys(VOLUMES) as (keyof Volumes)[]) prefs[key] = number(saved[key], prefs[key], 0, 1)
+    const ranges = { opacity: [.15, 1], deadzone: [0, .6], mouseSensitivity: [.1, 3],
       touchLookSensitivity: [.1, 3], gyroSensitivity: [.3, 3], gyroDeadzone: [0, 15], dragSensitivity: [.3, 2.5] } as const
     for (const key of Object.keys(ranges) as (keyof typeof ranges)[]) {
       const [min, max] = ranges[key]

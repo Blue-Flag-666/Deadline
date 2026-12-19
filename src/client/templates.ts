@@ -2,7 +2,7 @@ import { COLORS, DEFAULT_RULES, RULE_LIMITS } from '../config/defaults.ts'
 import type { Rules } from '../config/defaults.ts'
 import { ARENAS } from '../shared/maps.ts'
 import type { Frame, Lobby } from '../shared/protocol.ts'
-import { ACTIONS, MENU_ACTIONS, TOUCH_LABELS, padLabel } from './input.ts'
+import { ACTIONS, MENU_ACTIONS, TOUCH_LABELS, VOLUMES, padLabel } from './input.ts'
 import type { Action, MenuAction, Preferences, TouchAction } from './input.ts'
 
 export const escape = (value: unknown) => String(value).replace(/[&<>"']/g, ch =>
@@ -105,7 +105,7 @@ export function lobbyForm(arena: string, rules: Rules, bots: number, difficulty:
   </form>`
 }
 export function sliderText(name: string, value: number) {
-  if (['volume', 'scale', 'opacity', 'deadzone'].includes(name)) return Math.round(value * 100) + '%'
+  if (Object.hasOwn(VOLUMES, name) || ['scale', 'opacity', 'deadzone'].includes(name)) return Math.round(value * 100) + '%'
   if (name.endsWith('Sensitivity')) return value + '×'
   if (name.startsWith('size-')) return value + ' px'
   return value + '°'
@@ -134,7 +134,8 @@ export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
       ${toggle('dynamic', '动态分辨率', g.dynamic)}${toggle('bloom', '光墙泛光', g.bloom)}
       ${toggle('shadows', '动态阴影', g.shadows)}${toggle('particles', '完整爆炸粒子', g.particles)}
       ${toggle('shake', '镜头震动', g.shake)}
-    </div>`) + card('音量', `<div class="fields">${slider('volume', '主音量', p.volume, 0, 1, .01)}</div>`)
+    </div>`) + card('音量', `<div class="fields">${(Object.keys(VOLUMES) as (keyof typeof VOLUMES)[])
+      .map(key => slider(key, VOLUMES[key], p[key], 0, 1, .01)).join('')}</div>`)
   } else if (tab === 'input') {
     fields = card('驾驶输入', `<div class="fields">${toggle('auto', '自动加速（刹车优先）', p.auto)}
     ${slider('mouseSensitivity', '鼠标视角灵敏度', p.mouseSensitivity, .1, 3, .05)}${slider('deadzone', '手柄死区', p.deadzone, 0, .6, .01)}
