@@ -77,6 +77,7 @@ export class View {
   private readonly gpuCounter?: PerfCounter
   private gpuTimingCount = 0
   private chaseFraction = 1
+  private framingSpeed = 0
   private arena?: Arena
   private level: (Mesh | TransformNode)[] = []
   private readonly horizon: Horizon
@@ -576,6 +577,7 @@ export class View {
   arenaScene(arena: Arena) {
     this.resolutionTarget = 0
     this.chaseFraction = 1
+    this.framingSpeed = 0
     this.clearRace()
     if (this.arena === arena) {
       this.boundary?.mesh.setEnabled(false)
@@ -1253,14 +1255,16 @@ export class View {
       shake = Math.sin(performance.now() * .13) * this.shake
       this.shake *= Math.exp(-8 * dt)
     }
-    const baseFov = CAMERA.fovDegrees * Math.PI / 180
-    this.camera.fov = baseFov
+    this.camera.fov = CAMERA.fovDegrees * Math.PI / 180
     this.camera.minZ = first ? .145 : .09
     this.camera.rotation.z = 0
     const bowl = this.arena?.bowlDepth && r.grounded ? this.arena : undefined
     const grade = bowl ? Math.atan(bowlSlope(bowl, r.x, r.z, Math.sin(r.yaw), Math.cos(r.yaw))) : 0
     const bank = bowl ? Math.atan(bowlSlope(bowl, r.x, r.z, Math.cos(r.yaw), -Math.sin(r.yaw)) * Math.cos(grade)) : 0
     const surface = bowl && (grade || bank) ? Quaternion.RotationYawPitchRoll(r.yaw, -grade, bank) : undefined
+    const aspect = this.engine.getAspectRatio(this.camera)
+    const speed = clamp(r.speed / CAMERA.speedReference, 0, 1)
+    this.framingSpeed += (speed - this.framingSpeed) * (1 - Math.exp(-4 * dt))
     if (first) {
       this.chaseFraction = 1
       const bike = this.bikes.get(r.id)!
@@ -1271,13 +1275,9 @@ export class View {
       const sideLook = Math.sin(lookYaw) ** 2
       const lean = clamp(bike.body.rotation.z - bank, -.55, .55)
       const motion = this.reducedMotion.matches ? 0 : 1
-      const speed = clamp(r.speed / CAMERA.speedReference, 0, 1)
       const forward = rear ? 0 : 1 - sideLook
-      const aspect = this.engine.getAspectRatio(this.camera)
-      const minVertical = 2 * Math.atan(Math.min(aspect, 2.6) * .55)
-      this.camera.fov = Math.max(baseFov + .055, minVertical) + motion * .065 * speed * forward
       const lateral = Math.sin(lean) * .18 * forward + Math.sin(lookYaw) * .115 * sideLook
-      const pullback = .15 * lean * lean * forward
+      const pullback = (.15 * lean * lean + clamp((aspect - 1.5) * .1, 0, .09)) * forward
       this.camera.position.x += Math.cos(r.yaw) * lateral - Math.sin(r.yaw) * pullback
       this.camera.position.z -= Math.sin(r.yaw) * lateral + Math.cos(r.yaw) * pullback
       this.camera.position.y += shake + (rear ? .19 : .146 * sideLook + .073 * lean * lean * forward)
@@ -1318,7 +1318,6 @@ export class View {
         center.addInPlaceFromFloats(r.x, r.y - P.halfHeight, r.z)
         offset.applyRotationQuaternionToRef(surface, this.camera.position)
         this.camera.position.addInPlaceFromFloats(r.x, r.y - P.halfHeight, r.z)
-        surface.multiply(Quaternion.RotationYawPitchRoll(heading, elevation, 0)).toEulerAnglesToRef(this.camera.rotation)
       } else {
         this.camera.position.set(center.x - Math.sin(azimuth) * horizontal,
           center.y + Math.sin(elevation) * distance, center.z - Math.cos(azimuth) * horizontal)
@@ -1331,12 +1330,22 @@ export class View {
       // Keep a horizontal bearing even at the rail. At this distance the
       // overhead correction below places the near plane above the rail.
       Vector3.LerpToRef(center, eye, Math.max(.02, this.chaseFraction), eye)
-      if (surface) return
+      // Change the aim, never the lens or orbit radius. Ease back to the rider
+      // when the camera is close to a barrier or the road is already at eye level.
+      const lead = CAMERA.chaseLeadMin + (CAMERA.chaseLead - CAMERA.chaseLeadMin)
+        * (this.reducedMotion.matches ? .5 : this.framingSpeed)
+      const tilt = Math.min(lead, Math.atan(.29 / aspect)) * clamp(elevation / .45, 0, 1)
+        * clamp((this.chaseFraction - .4) / .6, 0, 1)
+      if (surface) {
+        surface.multiply(Quaternion.RotationYawPitchRoll(azimuth - r.yaw, elevation - tilt, 0)).toEulerAnglesToRef(this.camera.rotation)
+        return
+      }
       if (this.arena && !this.arena.bowlDepth) {
         // At a tight corner look down over the helmet instead of entering the rider.
         eye.y = Math.max(eye.y, center.y + 2.2 - CAMERA.chaseDistance * this.chaseFraction)
       }
       this.camera.setTarget(center)
+      this.camera.rotation.x -= tilt
     }
   }
   menu(dt: number) {
