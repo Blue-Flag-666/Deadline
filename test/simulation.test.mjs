@@ -397,6 +397,18 @@ test('AI scans every leg of its projected path with shared wall rules', () => {
   trail.until = match.tick + 1
   assert.deepEqual(match.botWallProbe(path, endTick), { hit: -1, close: false }, 'the wall expires before the projected rider reaches it')
 })
+test('expert lines up an off-axis ramp to collect a live airborne skill', () => {
+  const match = new Match({ arena: 'meridian', drivers: [{ ...drivers[0], bot: 3 }, drivers[1]], rules: rules({ shrinking: false }) })
+  match.phase = 'playing'
+  match.tick = 900
+  match.riders[0].protectedUntil = 0
+  match.riders[1].protectedUntil = 100_000
+  position(match.riders[0], -40, -25, 0, 25)
+  for (let i = 0; i < ticks(3) && !match.riders[0].skill?.held; i++) match.step()
+  assert.ok(match.riders[0].skill?.held)
+  assert.equal(match.riders[0].grounded, false)
+  assert.equal(match.snapshot().skillBalls.some(ball => ball.id === 'west-air'), false)
+})
 test('expert AI brakes past a light-wall tip and can seal a lane beside the arena wall', () => {
   const scenario = () => {
     const match = new Match({ arena: 'meridian', drivers: [{ ...drivers[0], bot: 3 }, drivers[1]], rules: rules({ shrinking: false }) })

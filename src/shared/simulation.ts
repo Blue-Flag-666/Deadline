@@ -133,9 +133,9 @@ export class Match {
     this.arena = arenaById(data.arena)
     this.rules = readRules(data.rules)
     this.minimumSpeed = this.rules.minimumSpeed / 3.6
-    this.botDrivers = new BotDrivers(this.arena, this.minimumSpeed,
-      (path, tick, checkSpace) => this.botWallProbe(path, tick, checkSpace))
     this.skillSpawns = (this.arena.pickupSpawns ?? []).filter(spawn => spawn.pool === 'skills').map(spawn => ({ spawn, refreshAt: 0 }))
+    this.botDrivers = new BotDrivers(this.arena, this.rules,
+      this.skillSpawns, (path, tick, checkSpace) => this.botWallProbe(path, tick, checkSpace))
     this.riders = data.drivers.map((driver, i) => this.spawn({
       ...driver, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0, vy: 0, speed: 0, grounded: true,
       lives: this.rules.lives, alive: true, out: 0, protectedUntil: 0, respawnAt: 0,
@@ -382,7 +382,11 @@ export class Match {
     const enteringSuddenDeath = suddenDeath && !this.suddenDeath
     this.suddenDeath = suddenDeath
     const outsideTicks = (suddenDeath ? SUDDEN_DEATH_OUTSIDE_TIME : this.rules.outsideTime) * TICK_HZ
-    const zone = (this.rules.shrinking || this.arena.bowlDepth) && !freeDrive ? { ring, outsideTicks } : undefined
+    const zone = (this.rules.shrinking || this.arena.bowlDepth) && !freeDrive ? {
+      ring, outsideTicks,
+      closing: ring - circle(this.arena, this.rules, seconds + 1).ring,
+      suddenIn: this.rules.shrinking && !suddenDeath ? suddenDeathStart(this.rules) - seconds : Infinity,
+    } : undefined
     this.expireTrails()
     while (this.events.length && this.tick - this.events[0].tick >= TICK_HZ * 8) this.events.shift()
     const old = this.riders

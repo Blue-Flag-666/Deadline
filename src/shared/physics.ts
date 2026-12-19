@@ -103,6 +103,11 @@ function groundUnder(arena: Arena, x: number, z: number, bottom: number) {
   }
   return surface
 }
+// Full-lock turning rate on the deck, also used when planning a tight exit.
+export function steeringRate(speed: number) {
+  const highSpeedSteer = Math.max(0, speed - P.highSpeedSteerStart) / P.highSpeedSteerRange
+  return P.turnRate * clamp(speed / 7, .16, 1) / ((1 + speed / 42) * (1 + highSpeedSteer ** 2))
+}
 export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimumSpeed = P.trailSpeed): Rider {
   if (!rider.alive) return rider
   let { x, y, z, vx, vz, vy, yaw, grounded } = rider
@@ -135,10 +140,7 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
   let wallLift = grounded ? 0 : undefined
   const speed = Math.hypot(vx, vz)
   // Widen the steering arc at high speed before applying tire scrub.
-  const highSpeedSteer = Math.max(0, speed - P.highSpeedSteerStart) / P.highSpeedSteerRange
-  const yawRate = grounded
-    ? input.steer * P.turnRate * clamp(speed / 7, .16, 1) / ((1 + speed / 42) * (1 + highSpeedSteer ** 2))
-    : input.steer * (arena.bowlDepth ? 2.6 : .55)
+  const yawRate = input.steer * (grounded ? steeringRate(speed) : arena.bowlDepth ? 2.6 : .55)
   const airResistance = P.airDrag * speed ** 2
   // Side load increases tire scrub. Tighter or faster turns dissipate more energy.
   const tireLoss = grounded ? P.corneringDrag * (speed * yawRate) ** 2 : 0
