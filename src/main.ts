@@ -1179,6 +1179,17 @@ function radar(riders: Rider[], target: Rider | undefined) {
     if (!r.alive || r.id === target?.id) continue
     ctx.save()
     ctx.translate(center + r.x * scale, center - r.z * scale)
+    if (r.team === target?.team) {
+      ctx.beginPath()
+      ctx.moveTo(-4, -10); ctx.lineTo(0, -8); ctx.lineTo(4, -10)
+      ctx.lineWidth = 4
+      ctx.strokeStyle = '#041021'
+      ctx.stroke()
+      ctx.lineWidth = 2.3
+      ctx.strokeStyle = '#bbfcff'
+      ctx.stroke()
+      ctx.lineWidth = 1
+    }
     ctx.rotate(r.yaw)
     ctx.fillStyle = COLORS[r.color ?? r.team]
     ctx.strokeStyle = '#08131e'
@@ -1215,7 +1226,7 @@ function radar(riders: Rider[], target: Rider | undefined) {
 function hudText(element: Element, text: string) {
   if (element.textContent !== text) element.textContent = text
 }
-function updateTeams(riders: Rider[]) {
+function updateTeams(riders: Rider[], target?: Rider) {
   const teams = $('teams')
   while (teams.childElementCount > riders.length) teams.lastElementChild!.remove()
   for (const [index, r] of riders.entries()) {
@@ -1233,6 +1244,7 @@ function updateTeams(riders: Rider[]) {
     }
     tag.classList.toggle('eliminated', !r.alive && !r.lives)
     tag.classList.toggle('watched', spectating && r.alive && r.id === cameraRider)
+    tag.classList.toggle('ally', target?.team === r.team && r.id !== target.id && r.id !== player)
     tag.classList.toggle('reviving', !r.alive && r.lives > 0)
     tag.classList.toggle('offline', !!lobby?.players.find(p => p.id === r.id)?.offline)
     hudText(tag.lastElementChild!, String(r.lives))
@@ -1257,7 +1269,7 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   deathCountdown.hidden = frame.phase !== 'playing' || !rules.shrinking || suddenDeath
     || secondsToSuddenDeath <= 0 || secondsToSuddenDeath > 10
   if (!deathCountdown.hidden) deathCountdown.textContent = '突然死亡 · ' + Math.ceil(secondsToSuddenDeath) + ' 秒后'
-  updateTeams(frame.riders)
+  updateTeams(frame.riders, target)
   $('instruments').hidden = !target
   const spectator = $('spectator')
   spectator.hidden = !!own?.alive || !target
@@ -1591,7 +1603,7 @@ function animation(now: number) {
   const renderTiming = view.race(riders, cameraRider, !impact && controls.first, !impact && rear, frame.ring, dt,
     frame.phase === 'playing' ? frame.tick + clamp((now - received) / inputPeriod, 0, 2) : Infinity, minimumSpeed,
     impact ? 0 : lookYaw, impact ? 0 : lookPitch,
-    local?.id, controls.enabled ? lastDrivingInput?.steer ?? 0 : 0)
+    local?.id, controls.enabled ? lastDrivingInput?.steer ?? 0 : 0, rules.friendlyFire)
   if (measuringRace) metrics.render(performance.now() - renderStart, renderTiming)
   if (waitingInput?.predictedAt !== undefined && local && predicted && predicted.ack > waitingInput.sequence) {
     metrics.input(waitingInput.source, waitingInput.at, waitingInput.predictedAt, performance.now())

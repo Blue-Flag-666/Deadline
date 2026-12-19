@@ -37,6 +37,7 @@ import type { Art } from './art.ts'
 import { cameraFraction } from './cameraCollision.ts'
 import { Horizon } from './horizon.ts'
 import { GroundLight } from './groundLight.ts'
+import { TeamMarkers } from './teamMarkers.ts'
 import { RaceEffects } from './raceEffects.ts'
 import { TrailMeshes } from './trailMeshes.ts'
 import { SHOWCASE, showcasePose, type ShowcaseJump } from './showcase.ts'
@@ -82,6 +83,7 @@ export class View {
   private level: (Mesh | TransformNode)[] = []
   private readonly horizon: Horizon
   private readonly groundLight: GroundLight
+  private teamMarkers?: TeamMarkers
   private bikes = new Map<string, Bike>()
   private readonly glowBikes = new WeakMap<AbstractMesh, Bike>()
   readonly bikeTilt = (id: string) => {
@@ -140,8 +142,9 @@ export class View {
         this.gpuCounter = gpu.gpuFrameTimeCounter
       }
     }
-    this.tails = new TrailMeshes(this.scene, team => {
-      const material = this.mat('light wall', COLORS[team % COLORS.length], NEON_LIGHT.wallEmission)
+    this.tails = new TrailMeshes(this.scene, (color, safe) => {
+      const material = this.mat('light wall', COLORS[color % COLORS.length],
+        NEON_LIGHT.wallEmission * (safe ? .62 : 1), safe ? NEON_LIGHT.allyOpacity : 1)
       material.disableLighting = true
       return material
     })
@@ -274,6 +277,7 @@ export class View {
       }
       this.glow.addExcludedMesh(this.horizon.mesh)
       this.glow.addExcludedMesh(this.groundLight.mesh)
+      if (this.teamMarkers) this.glow.addExcludedMesh(this.teamMarkers.mesh)
       this.glow.addExcludedMesh(this.effects.mesh)
       if (this.boundary) this.glow.addExcludedMesh(this.boundary.mesh)
     }
@@ -756,6 +760,7 @@ export class View {
       bike.brakeLight?.dispose()
     }
     this.tails.clear()
+    this.teamMarkers?.mesh.setEnabled(false)
     this.showcaseTime = 0
     this.showcaseSample = -SHOWCASE_TRAIL
     this.showcaseSide = 1
@@ -1107,7 +1112,8 @@ export class View {
     }
   }
   race(riders: Rider[], follow: string | undefined, first: boolean, rear: boolean, ring: number, dt: number,
-    protectionTick: number, minimumSpeed: number, lookYaw: number, lookPitch: number, localId?: string, localSteer = 0) {
+    protectionTick: number, minimumSpeed: number, lookYaw: number, lookPitch: number, localId?: string, localSteer = 0,
+    friendlyFire = true) {
     const target = riders.find(r => r.id === follow)
     for (const r of riders) {
       const bike = this.getBike(r.id, r.color ?? r.team)
@@ -1171,6 +1177,14 @@ export class View {
       }
     }
     if (target) this.track(target, first, rear, dt, lookYaw, lookPitch)
+    if (target && riders.some(r => r.id !== target.id && r.team === target.team && r.alive)) {
+      if (!this.teamMarkers) {
+        this.teamMarkers = new TeamMarkers(this.scene)
+        this.glow?.addExcludedMesh(this.teamMarkers.mesh)
+      }
+      this.teamMarkers.draw(this.camera, riders, target)
+    } else this.teamMarkers?.mesh.setEnabled(false)
+    this.tails.viewAs(friendlyFire ? undefined : target)
     const trailStart = performance.now()
     const trailUploadBytes = this.tails.drawTips(riders, protectionTick, minimumSpeed, this.trailBodyMatrix) + this.tails.flush()
     const trailUploadMs = performance.now() - trailStart

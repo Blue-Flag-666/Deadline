@@ -414,6 +414,8 @@ td button { width: 100%; text-align: left; padding: 7px }
 .team.self { border-color: var(--team); background: linear-gradient(170deg,color-mix(in srgb,var(--team) 24%,#0a1721),#081420ee) }
 .team.self i { width: 10px; height: 11px; border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 50% 75%, 0 100%) }
 .team:not(.self) i { display: none }
+.team.ally i { display: block; flex: none; width: 10px; height: 7px; background: #bbfcff;
+  clip-path: polygon(0 0, 50% 35%, 100% 0, 100% 60%, 50% 100%, 0 60%) }
 .team span { max-width: clamp(66px, 7vw, 130px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .team svg { width: 11px; flex: none; fill: var(--team); margin-left: 4px }
 .team b { color: var(--team); line-height: 1; font-size: 1.12em }
@@ -533,6 +535,8 @@ td button { width: 100%; text-align: left; padding: 7px }
   .team span { max-width: 9vw }
   .team svg { width: 9px; margin-left: 1px }
   .team.self i { width: 7px; height: 8px }
+  #teams:has(:nth-child(6)) .team span { display: none }
+  #teams:has(:nth-child(6)) .team { min-width: 24px; justify-content: center }
   #feed { max-width: 28vw }
   #notices { gap: 4px }
   #notices > div { max-width: 63vw }
@@ -540,10 +544,9 @@ td button { width: 100%; text-align: left; padding: 7px }
 @media (max-width: 745px) {
   .team svg { display: none }
   .team { padding-inline: 4px }
-  #teams:has(:nth-child(6)) .team span { display: none }
-  #teams:has(:nth-child(6)) .team { min-width: 24px; justify-content: center }
 }
 @media (max-width: 480px) {
+  .vehicle { bottom: calc(25px + env(safe-area-inset-bottom)) }
   .race-top { grid-template-columns: 1fr auto; gap: 6px }
   #teams { grid-column: 1 / -1; grid-row: 2 }
   #radar { top: calc(75px + max(8px, env(safe-area-inset-top))) }

@@ -26,7 +26,7 @@ export const CAMERA = {
   chaseMaxElevation: 85 * Math.PI / 180, chaseMaxLookUp: 30 * Math.PI / 180,
 }
 export const NEON_LIGHT = {
-  wallEmission: .92, wallEdge: .16,
+  wallEmission: .92, wallEdge: .16, allyOpacity: .28,
   bloomKernel: 24,
   teamEmission: 1.42, headlampEmission: 1.58,
   tailColor: '#a32a3e', brakeColor: '#ff6673', brakeEmission: 1.14,

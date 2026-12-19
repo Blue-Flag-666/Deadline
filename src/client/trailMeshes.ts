@@ -9,7 +9,7 @@ import { COLORS, NEON_LIGHT, PHYSICS as P } from '../config/defaults.ts'
 import type { Rider, Trail, TrailPoint } from '../shared/protocol.ts'
 const CELL = 45
 type Tile = { mesh: Mesh; slots: number[]; positions: Float32Array; allocated: number; firstChanged: number; lastChanged: number;
-  min: Vector3; max: Vector3; boundsDirty: boolean; color: number; team: number; radar?: Map<number, Path2D> }
+  min: Vector3; max: Vector3; boundsDirty: boolean; color: number; team: number; owner: string; radar?: Map<number, Path2D> }
 type Slot = { tile: Tile; index: number; owner: string }
 type WallRow = [height: number, tint: number]
 const edge = NEON_LIGHT.wallEdge
@@ -103,12 +103,14 @@ export class TrailMeshes {
   private readonly removedOwners = new Map<string, number>()
   private readonly ends = new Map<string, Trail>()
   get visibleEnds(): ReadonlyMap<string, Trail> { return this.ends }
-  private readonly tips = new Map<string, { mesh: Mesh; positions: Float32Array }>()
+  private readonly tips = new Map<string, { mesh: Mesh; positions: Float32Array; style: Pick<Trail, 'owner' | 'team' | 'color'> }>()
   private readonly tipVertex = new Vector3()
   private readonly dirty = new Set<Tile>()
+  private viewer?: string
+  private team?: number
   latest = 0
   private removed = 0
-  constructor(private scene: Scene, private material: (team: number) => Material) {
+  constructor(private scene: Scene, private material: (color: number, safe: boolean) => Material) {
     const restore = scene.getEngine().onContextRestoredObservable.add(() => {
       for (const tile of this.tiles.values()) {
         tile.allocated = 0
@@ -118,6 +120,7 @@ export class TrailMeshes {
     scene.onDisposeObservable.addOnce(() => restore.remove())
   }
   clear() {
+    this.viewer = this.team = undefined
     for (const tile of this.tiles.values()) tile.mesh.dispose()
     for (const tip of this.tips.values()) tip.mesh.dispose()
     this.tiles.clear()
@@ -151,10 +154,20 @@ export class TrailMeshes {
     tile.lastChanged = Math.max(tile.lastChanged, index)
     this.dirty.add(tile)
   }
-  private mesh(name: string, color: number, dynamic = false) {
+  private wallMaterial(wall: Pick<Trail, 'owner' | 'team' | 'color'>) {
+    return this.material(wall.color ?? wall.team, wall.team === this.team && wall.owner !== this.viewer)
+  }
+  viewAs(rider?: Rider) {
+    if (rider?.id === this.viewer && rider?.team === this.team) return
+    this.viewer = rider?.id
+    this.team = rider?.team
+    for (const tile of this.tiles.values()) tile.mesh.material = this.wallMaterial(tile)
+    for (const tip of this.tips.values()) tip.mesh.material = this.wallMaterial(tip.style)
+  }
+  private mesh(name: string, trail: Trail, dynamic = false) {
     const mesh = new Mesh(name, this.scene)
     if (dynamic) tipGeometry.applyToMesh(mesh, true)
-    mesh.material = this.material(color)
+    mesh.material = this.wallMaterial(trail)
     mesh.isPickable = false
     return mesh
   }
@@ -185,13 +198,13 @@ export class TrailMeshes {
       if (length < .00001) continue
       const x = Math.floor(a.x / CELL), z = Math.floor(a.z / CELL)
       const color = trail.color ?? trail.team
-      const key = color + ':' + x + ':' + z
+      const key = trail.owner + ':' + x + ':' + z
       let tile = this.tiles.get(key)
       if (!tile) {
-        const mesh = this.mesh('tail ' + key, color)
+        const mesh = this.mesh('tail ' + key, trail)
         mesh.setEnabled(false)
         mesh.doNotSyncBoundingInfo = true
-        tile = { mesh, color, team: trail.team, slots: [], positions: new Float32Array(stride * 8), allocated: 0, firstChanged: Infinity, lastChanged: -1,
+        tile = { mesh, color, team: trail.team, owner: trail.owner, slots: [], positions: new Float32Array(stride * 8), allocated: 0, firstChanged: Infinity, lastChanged: -1,
           min: new Vector3(x * CELL, 0, z * CELL), max: new Vector3((x + 1) * CELL, 3, (z + 1) * CELL), boundsDirty: true }
         this.tiles.set(key, tile)
       }
@@ -242,7 +255,7 @@ export class TrailMeshes {
           path.lineTo((v[i + 3] + v[top + 3]) / 2, (v[i + 5] + v[top + 5]) / 2)
         }
       }
-      const ally = !friendlyFire && target?.team === tile.team && this.segments.get(tile.slots[0])?.owner !== target.id
+      const ally = !friendlyFire && target?.team === tile.team && tile.owner !== target.id
       ctx.strokeStyle = COLORS[tile.color]
       for (const [y, path] of tile.radar) {
         ctx.globalAlpha = ally ? .2 : target && Math.abs(target.y - y) > 1.5 ? .3 : .82
@@ -266,9 +279,9 @@ export class TrailMeshes {
       Vector3.TransformCoordinatesFromFloatsToRef(0, P.trailAnchor.y, P.trailAnchor.z, matrix, vertex)
       const bridge = Math.hypot(vertex.x - b.x, vertex.y - b.y, vertex.z - b.z) <= P.trailSpacing * 3
       if (!tip) {
-        const mesh = this.mesh('trail tip ' + r.id, confirmed.color ?? confirmed.team, true)
+        const mesh = this.mesh('trail tip ' + r.id, confirmed, true)
         mesh.alwaysSelectAsActiveMesh = true
-        tip = { mesh, positions: new Float32Array(tipLayout.length) }
+        tip = { mesh, positions: new Float32Array(tipLayout.length), style: confirmed }
         this.tips.set(r.id, tip)
       }
       const span = Math.hypot(b.x - a.x, b.z - a.z)
@@ -304,6 +317,7 @@ export class TrailMeshes {
       if (tile.allocated !== positions.length) {
         allocateTile(mesh, positions)
         tile.allocated = positions.length
+        tile.boundsDirty = true
         uploadedBytes += positions.byteLength
       } else if (count > 0) {
         const range = positions.subarray(first * stride, (first + count) * stride)
@@ -312,7 +326,11 @@ export class TrailMeshes {
       }
       mesh.subMeshes[0].indexCount = slots.length * geometry.indices!.length
       if (tile.boundsDirty) {
-        mesh.setBoundingInfo(new BoundingInfo(tile.min, tile.max))
+        // Partial index buffers no longer inherit mesh bounds. Transparent
+        // sorting needs those bounds on the submesh too, including after growth.
+        const bounds = new BoundingInfo(tile.min, tile.max)
+        mesh.setBoundingInfo(bounds)
+        mesh.subMeshes[0].setBoundingInfo(bounds)
         tile.boundsDirty = false
       }
       mesh.setEnabled(true)
