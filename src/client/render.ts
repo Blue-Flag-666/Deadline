@@ -34,6 +34,8 @@ import type { Elimination, Rider, Skill, SkillBall, Trail } from '../shared/prot
 import { bodyAngles, clamp, trailPoint } from '../shared/physics.ts'
 import type { Art } from './art.ts'
 import { cameraFraction } from './cameraCollision.ts'
+import { Horizon } from './horizon.ts'
+import { GroundLight } from './groundLight.ts'
 import { TrailMeshes } from './trailMeshes.ts'
 import { SHOWCASE, showcasePose, type ShowcaseJump } from './showcase.ts'
 
@@ -76,6 +78,8 @@ export class View {
   private chaseFraction = 1
   private arena?: Arena
   private level: (Mesh | TransformNode)[] = []
+  private readonly horizon: Horizon
+  private readonly groundLight: GroundLight
   private bikes = new Map<string, Bike>()
   readonly bikeTilt = (id: string) => {
     const rotation = this.bikes.get(id)?.body.rotation
@@ -119,6 +123,8 @@ export class View {
     this.graphics = { ...graphics }
     this.art = art
     this.scene = new Scene(engine)
+    this.horizon = new Horizon(this.scene)
+    this.groundLight = new GroundLight(this.scene)
     this.instrumentation = new SceneInstrumentation(this.scene)
     if (measureGpu && engine.getCaps().timerQuery) {
       if (engine.isWebGPU) {
@@ -254,6 +260,8 @@ export class View {
     if (graphics.bloom && !this.glow) {
       this.glow = new GlowLayer('emissive bleed', this.scene, { mainTextureRatio: .42, blurKernelSize: NEON_LIGHT.bloomKernel })
       this.glow.intensity = .55
+      this.glow.addExcludedMesh(this.horizon.mesh)
+      this.glow.addExcludedMesh(this.groundLight.mesh)
       if (this.boundary) this.glow.addExcludedMesh(this.boundary.mesh)
     }
     if (!graphics.bloom && this.glow) { this.glow.dispose(); this.glow = undefined }
@@ -316,6 +324,7 @@ export class View {
       for (const y of [102, 161, 220, 252]) ctx.fillRect(0, y, 128, 2)
       texture.hasAlpha = true
       texture.uScale = 32
+      texture.wrapU = Texture.WRAP_ADDRESSMODE
       texture.wrapV = Texture.CLAMP_ADDRESSMODE
       texture.update()
       material.diffuseTexture = this.boundaryTexture = texture
@@ -430,6 +439,61 @@ export class View {
     paint.isPickable = false
     return paint
   }
+  private barrierPanels(port: boolean, repeats: number) {
+    const material = this.mat('impact panels ' + repeats, port ? '#ffc680' : '#7edcff')
+    if (material.emissiveTexture) return material
+    const texture = new DynamicTexture('impact panels', { width: 512, height: 128 }, this.scene, true)
+    const ctx = texture.getContext()
+    const wash = ctx.createLinearGradient(0, 0, 0, 128)
+    wash.addColorStop(0, port ? '#493b37' : '#25465f')
+    wash.addColorStop(.18, port ? '#272b38' : '#14283e')
+    wash.addColorStop(1, '#080f1e')
+    ctx.fillStyle = wash
+    ctx.fillRect(0, 0, 512, 128)
+    for (let x = 0; x < 512; x += 128) {
+      ctx.fillStyle = '#050c18'
+      ctx.fillRect(x, 0, 4, 128)
+      ctx.fillRect(x + 10, 95, 108, 8)
+      ctx.fillStyle = '#668daa70'
+      ctx.fillRect(x + 4, 9, 1, 97)
+      ctx.fillRect(x + 10, 95, 108, 1)
+      for (const edge of [12, 115]) ctx.fillRect(x + edge, 18, 3, 3)
+    }
+    ctx.fillStyle = '#030a12'
+    ctx.fillRect(0, 111, 512, 13)
+    ctx.fillStyle = port ? '#ffb762' : '#72cbed'
+    ctx.fillRect(19, 115, 61, 4)
+    ctx.fillRect(432, 115, 61, 4)
+    ctx.strokeStyle = port ? '#f5ac65' : '#66a9c7'
+    ctx.lineWidth = 6
+    for (const side of [-1, 1]) for (let n = 0; n < 3; n++) {
+      const x = 256 + side * (143 + n * 22)
+      ctx.beginPath()
+      ctx.moveTo(x, 34)
+      ctx.lineTo(x + side * 14, 55)
+      ctx.lineTo(x, 76)
+      ctx.stroke()
+    }
+    texture.wrapU = Texture.WRAP_ADDRESSMODE
+    texture.uScale = repeats
+    texture.level = .85
+    texture.update()
+    material.disableLighting = true
+    material.emissiveTexture = texture
+    return material
+  }
+  private panelBox(x: number, y: number, z: number, w: number, h: number, d: number, mat: StandardMaterial) {
+    const mesh = this.box('barrier', x, y, z, w, h, d, mat)
+    // Keep arrows upright on all four faces, independent of box UV orientation.
+    const positions = mesh.getVerticesData('position')!, normals = mesh.getVerticesData('normal')!
+    const uvs: number[] = []
+    for (let i = 0; i < positions.length; i += 3) {
+      if (normals[i + 1]) uvs.push(.37, .7)
+      else uvs.push(.5 + positions[i] * normals[i + 2] / w - positions[i + 2] * normals[i] / d, .5 + positions[i + 1] / h)
+    }
+    mesh.setVerticesData('uv', uvs)
+    return mesh
+  }
   private bowlDeck(arena: Arena) {
     const flat = arena.bowlFlat ?? 0, arc = bowlArcRadius(arena)
     const sweep = Math.asin((arena.half - flat) / arc)
@@ -513,9 +577,16 @@ export class View {
   }
   arenaScene(arena: Arena) {
     this.resolutionTarget = 0
-    const revision = ++this.levelRevision
     this.chaseFraction = 1
+    this.clearRace()
+    if (this.arena === arena) {
+      this.boundary?.mesh.setEnabled(false)
+      this.boundaryWall?.setEnabled(false)
+      return
+    }
+    const revision = ++this.levelRevision
     this.arena = arena
+    this.horizon.setArena(arena.id, this.art.theme.fog)
     this.scene.fogDensity = arena.bowlDepth ? .00155 : .0037
     this.arenaModelSource = 'builtin'
     this.arenaModel?.dispose()
@@ -523,7 +594,6 @@ export class View {
     if (this.boundary) this.glow?.removeExcludedMesh(this.boundary.mesh)
     for (const mesh of this.level) mesh.dispose()
     this.level = []
-    this.clearRace()
     this.boundary = this.zoneLine(arena)
     this.boundaryRadius = -1
     this.boundaryWall = this.zoneWall(arena)
@@ -535,30 +605,41 @@ export class View {
     const isPort = arena.id === 'relay'
     const mat = this.mat('deck ' + arena.id, this.art.theme.floor)
     if (!mat.diffuseTexture) {
-      const texture = new DynamicTexture('deck grid', 512, this.scene, true)
+      const texture = new DynamicTexture('deck grid', 1024, this.scene, true)
       const ctx = texture.getContext()
       ctx.fillStyle = this.art.theme.floor
-      ctx.fillRect(0, 0, 512, 512)
-      for (let y = 0; y < 512; y += 64) for (let x = 0; x < 512; x += 64) {
-        ctx.fillStyle = (x / 64 + y / 64) % 2 ? '#7794ad0a' : '#02060e1a'
-        ctx.fillRect(x, y, 64, 64)
-        ctx.fillStyle = '#90aabb23'
-        ctx.fillRect(x + 6, y + 6, 9, 2)
-        ctx.fillRect(x + 6, y + 6, 2, 9)
+      ctx.fillRect(0, 0, 1024, 1024)
+      for (let y = 0; y < 1024; y += 128) for (let x = 0; x < 1024; x += 128) {
+        const sheen = ctx.createLinearGradient(x, y, x + 78, y + 128)
+        sheen.addColorStop(0, (x / 128 + y / 128) % 2 ? '#6d93af10' : '#486a800e')
+        sheen.addColorStop(1, '#030b181a')
+        ctx.fillStyle = sheen
+        ctx.fillRect(x, y, 128, 128)
+        ctx.strokeStyle = '#030b18b0'
+        ctx.lineWidth = 2
+        ctx.strokeRect(x + 1, y + 1, 126, 126)
+        ctx.strokeStyle = isPort ? '#96a9ac28' : '#658ca839'
+        ctx.lineWidth = 1
+        ctx.strokeRect(x + 2.5, y + 2.5, 123, 123)
+        ctx.fillStyle = '#9fbcd042'
+        for (const offset of [8, 119]) {
+          ctx.fillRect(x + offset, y + 8, 1.5, 1.5)
+          ctx.fillRect(x + offset, y + 119, 1.5, 1.5)
+        }
+        if (!(x % 256) && !(y % 256)) {
+          ctx.fillStyle = isPort ? '#f3bb7c8a' : '#8ccbe979'
+          ctx.fillRect(x + 8, y + 8, 13, 2)
+          ctx.fillRect(x + 8, y + 8, 2, 13)
+          for (let mark = 0; mark < 3; mark++) ctx.fillRect(x + 100 + mark * 5, y + 2, 2, 4)
+        }
       }
-      ctx.strokeStyle = isPort ? '#66849438' : '#548ba940'
-      ctx.lineWidth = 1.5
-      for (let i = 64; i < 512; i += 64) {
-        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke()
-      }
-      ctx.strokeStyle = isPort ? '#ba98704a' : '#6dabc759'
-      ctx.lineWidth = 3
-      ctx.strokeRect(1.5, 1.5, 509, 509)
-      texture.uScale = texture.vScale = 6
+      texture.wrapU = texture.wrapV = Texture.WRAP_ADDRESSMODE
+      texture.uScale = texture.vScale = 4
       texture.anisotropicFilteringLevel = 8
       texture.update()
-      mat.diffuseColor.setAll(.22)
-      mat.specularColor.setAll(0)
+      mat.diffuseColor.setAll(.49)
+      mat.specularColor.set(.012, .018, .025)
+      mat.specularPower = 16
       mat.diffuseTexture = texture
     }
     const half = arena.half
@@ -571,18 +652,19 @@ export class View {
     const trim = this.mat('lane lights', this.art.theme.trim, .83)
     const lit = this.mat('marker', '#2cb4dd', .92)
     const service = this.mat('deck guidance', isPort ? '#96734f' : '#527687', .38)
-    const rampPaint = this.mat('ramp paint', isPort ? '#bc9a73' : '#71a4b9', .18)
-    rampPaint.disableLighting = true
+    const rampPaint = this.mat('ramp paint', isPort ? '#ffb568' : '#87dbff', .79)
+    const perimeter = this.barrierPanels(isPort, 16)
+    const fascia = this.barrierPanels(isPort, 1)
     const deadLight = this.mat('skyline light', '#266681', .67)
     const pad = this.mat('industrial', isPort ? '#36414b' : '#253c51')
     this.level.push(this.box('platform', 0, -1.85, 0, half * 2.04, 3.6, half * 2.04, foundation))
     const scenery = isPort ? this.portScenery(half, foundation, rail, service) : []
     const collisionScenery: Mesh[] = []
-    const joints = this.mat('deck joints', isPort ? '#30434b' : '#2d4c59', .06)
+    const joints = this.mat('deck joints', isPort ? '#24303a' : '#18364c', .06)
     for (let i = -7; i <= 7; i++) {
       const offset = i * half / 8
-      scenery.push(this.box('deck joint', offset, .011, 0, .09, .018, half * 1.99, joints))
-      scenery.push(this.box('deck joint', 0, .011, offset, half * 1.99, .018, .09, joints))
+      scenery.push(this.box('deck joint', offset, .011, 0, .058, .018, half * 1.99, joints))
+      scenery.push(this.box('deck joint', 0, .011, offset, half * 1.99, .018, .058, joints))
     }
     const step = half / 18
     for (let i = -18; i <= 18; i += 3) {
@@ -592,8 +674,8 @@ export class View {
       }
     }
     for (const side of [-1, 1]) {
-      scenery.push(this.box('barrier', half * side, .57, 0, 1.1, 1.2, half * 2, rail))
-      scenery.push(this.box('barrier', 0, .57, half * side, half * 2, 1.2, 1.1, rail))
+      scenery.push(this.panelBox(half * side, .57, 0, 1.1, 1.2, half * 2, perimeter))
+      scenery.push(this.panelBox(0, .57, half * side, half * 2, 1.2, 1.1, perimeter))
       scenery.push(this.box('track outline', half * side, 1.2, 0, .24, .1, half * 2, trim))
       scenery.push(this.box('track outline', 0, 1.2, half * side, half * 2, .1, .24, trim))
       scenery.push(this.box('inner edge', (half - 3) * side, .012, 0, .11, .023, half * 1.94, trim))
@@ -615,7 +697,7 @@ export class View {
       }
     }
     for (const o of arena.obstacles) {
-      collisionScenery.push(this.box('island', o.x, o.h / 2, o.z, o.w, o.h, o.d, pad))
+      collisionScenery.push(this.panelBox(o.x, o.h / 2, o.z, o.w, o.h, o.d, fascia))
       collisionScenery.push(this.box('island lights', o.x, o.h + .04, o.z, o.w + .16, .13, o.d + .16, trim))
       collisionScenery.push(this.box('island cap', o.x, o.h + .09, o.z, o.w - .33, .09, o.d - .33, rail))
     }
@@ -1118,6 +1200,7 @@ export class View {
       bike.yaw = r.yaw
     }
     if (this.arena) {
+      this.groundLight.update(riders, this.arena)
       const visible = ring < this.arena.ring - .08 && ring > 0
       this.boundary?.mesh.setEnabled(visible)
       this.boundaryWall?.setEnabled(visible)
@@ -1289,6 +1372,7 @@ export class View {
     }
     this.tails.drawTips(riders, 0, 0, this.trailBodyMatrix)
     this.tails.flush()
+    if (this.arena) this.groundLight.update(riders, this.arena)
 
     if (jump) {
       this.showcaseJumpPulse(jump, t)
