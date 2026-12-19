@@ -6,7 +6,7 @@ export const NEUTRAL: Input = { steer: 0, throttle: 0, brake: 0, auto: false, se
 export type Driver = { id: string; name: string; team: number; color?: number; bot?: number }
 export type Skill = keyof typeof SKILL_BALL.types
 export type SkillBall = { id: string; skill: Skill }
-type SkillState = { held?: Skill; usedSeq?: number }
+type SkillState = { held?: Skill; usedSeq?: number; lastUse?: { seq: number; kind: Skill } }
 export type Rider = Driver & Point & { yaw: number; vx: number; vz: number; vy: number; speed: number;
   grounded: boolean; lives: number; alive: boolean; out: number; protectedUntil: number;
   respawnAt: number; ack: number; kills: number; powertrain?: Powertrain; skill?: SkillState }

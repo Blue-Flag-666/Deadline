@@ -1,17 +1,20 @@
+import { createCue, type Cue } from './cues.ts'
 import type { Art } from './art.ts'
 import { POWERTRAIN as P } from '../config/defaults.ts'
 import { startPowertrain } from '../shared/powertrain.ts'
 import type { Rider } from '../shared/protocol.ts'
 import { createExhaust } from './exhaust.ts'
+import { createBikeExplosion } from './explosion.ts'
+import { createTrailAudio } from './trailAudio.ts'
 export class Audio {
+  trails?: ReturnType<typeof createTrailAudio>
   private context?: AudioContext
   private master?: GainNode
   private speed?: GainNode
   private engine?: OscillatorNode
-  private undertone?: OscillatorNode
   private exhaust?: ReturnType<typeof createExhaust>
   private coreLevel?: GainNode
-  private intake?: OscillatorNode
+  private intake?: AudioBufferSourceNode
   private filter?: BiquadFilterNode
   private intakeFilter?: BiquadFilterNode
   private intakeGain?: GainNode
@@ -20,6 +23,7 @@ export class Audio {
   private previousPop = 0
   private popIndex = 0
   private boom?: AudioBuffer
+  private blastMix?: WaveShaperNode
   private engineBuffer?: AudioBufferSourceNode
   private noiseBuffer?: AudioBuffer
   constructor(private art: Art) {}
@@ -30,6 +34,12 @@ export class Audio {
     const ctx = this.context = new Context()
     this.master = ctx.createGain()
     this.master.connect(ctx.destination)
+    this.boom = createBikeExplosion(ctx)
+    this.blastMix = ctx.createWaveShaper()
+    // Keep simultaneous blasts below the headroom reserved for driving and UI.
+    this.blastMix.curve = Float32Array.from({ length: 1025 }, (_, i) => .78 * Math.tanh((i / 512 - 1) / .78))
+    this.blastMix.connect(this.master)
+    this.trails = createTrailAudio(ctx, this.blastMix)
     this.speed = ctx.createGain()
     this.speed.gain.value = 0
     this.filter = ctx.createBiquadFilter()
@@ -38,26 +48,32 @@ export class Audio {
     this.coreLevel = ctx.createGain()
     this.filter.connect(this.coreLevel).connect(this.speed).connect(this.master)
     this.engine = ctx.createOscillator()
-    // Separate the rotating engine's harmonics from the pressure pulses in the exhaust.
-    this.engine.setPeriodicWave(ctx.createPeriodicWave(new Float32Array(10),
-      new Float32Array([0, .29, 1, .56, .34, .15, .12, .05, .025, .012])))
-    this.undertone = ctx.createOscillator()
-    this.undertone.type = 'triangle'
+    this.engine.frequency.value = P.idle / 120
+    // Emphasize crank speed and its third harmonic, leaving room above the motor.
+    const harmonics = new Float32Array([0, .12, 1, .13, .17, .15, .68, .12, .18, .08, .14, .07, .10, .05, .06, .04, .05])
+    this.engine.setPeriodicWave(ctx.createPeriodicWave(new Float32Array(harmonics.length), harmonics))
     this.engine.connect(this.filter)
-    const undertoneLevel = ctx.createGain()
-    undertoneLevel.gain.value = .36
-    this.undertone.connect(undertoneLevel).connect(this.filter)
-    this.exhaust = createExhaust(ctx, this.speed)
-    this.intake = ctx.createOscillator()
-    this.intake.type = 'triangle'
+    const air = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate)
+    const airSamples = air.getChannelData(0)
+    for (let i = 0; i < airSamples.length; i++) airSamples[i] = Math.random() * 2 - 1
+    this.intake = ctx.createBufferSource()
+    this.intake.buffer = air
+    this.intake.loop = true
+    // Slow fluctuations in combustion pressure break up sustained notes at full load.
+    const flutter = ctx.createBiquadFilter()
+    flutter.type = 'lowpass'
+    flutter.frequency.value = 42
+    const variation = ctx.createGain()
+    variation.gain.value = 1650
+    this.intake.connect(flutter).connect(variation).connect(this.engine.detune)
+    this.exhaust = createExhaust(ctx, this.speed, variation)
     this.intakeFilter = ctx.createBiquadFilter()
     this.intakeFilter.type = 'bandpass'
-    this.intakeFilter.Q.value = .66
+    this.intakeFilter.Q.value = .85
     this.intakeGain = ctx.createGain()
     this.intakeGain.gain.value = 0
     this.intake.connect(this.intakeFilter).connect(this.intakeGain).connect(this.speed)
     this.engine.start()
-    this.undertone.start()
     this.intake.start()
     await ctx.resume()
     this.noiseBuffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * .7), ctx.sampleRate)
@@ -72,16 +88,15 @@ export class Audio {
       source.loop = true
       source.connect(this.speed)
       source.start()
-      this.engine?.disconnect()
-      this.undertone?.disconnect()
+      this.engine?.stop()
       this.exhaust?.mute()
       this.exhaust = undefined
-      this.intake?.disconnect()
+      this.intake?.stop()
     }).catch(console.warn)
   }
   ride(rider: Rider | undefined, active: boolean, volume: number) {
     const ctx = this.context
-    if (!ctx || !this.master || !this.speed || !this.engine || !this.undertone || !this.filter
+    if (!ctx || !this.master || !this.speed || !this.engine || !this.filter
       || !this.intake || !this.intakeFilter || !this.intakeGain) return
     const now = ctx.currentTime
     this.master.gain.setTargetAtTime(volume, now, .05)
@@ -92,22 +107,21 @@ export class Audio {
     }
     const motor = rider.powertrain ?? startPowertrain(rider.speed)
     const revs = Math.min(1, Math.max(0, (motor.rpm - P.idle) / (P.redline - P.idle)))
-    const shaft = motor.rpm / 40
-    const drive = motor.shift > 0 ? .27 : motor.load
-    const overrun = (1 - drive) * revs
-    this.speed.gain.setTargetAtTime(.052 + drive * .085 + revs * .027 + overrun * .014, now, motor.shift ? .022 : .06)
-    this.engine.frequency.setTargetAtTime(shaft, now, .024)
-    this.undertone.frequency.setTargetAtTime(shaft * .99, now, .032)
-    this.filter.frequency.setTargetAtTime(205 + revs * 410 + drive * (115 + 790 * revs ** 1.4), now, .042)
-    this.coreLevel?.gain.setTargetAtTime(.58 + .27 * drive + .29 * revs, now, .04)
+    const shiftCut = Math.max(0, motor.shift) / P.upshiftTime
+    const drive = motor.load * (1 - .90 * shiftCut ** .45)
+    const overrun = (1 - motor.load) * revs
+    const blip = Math.max(0, -motor.shift) / P.downshiftTime
+    this.speed.gain.setTargetAtTime(.066 + drive * .083 + revs * .034 + overrun * .031 + blip * .035, now, motor.shift ? .018 : .055)
+    this.engine.frequency.setTargetAtTime(motor.rpm / 120, now, motor.shift ? .015 : .027)
+    this.filter.frequency.setTargetAtTime(190 + revs * 280 + drive * (90 + 1700 * revs ** 1.6), now, .04)
+    this.coreLevel?.gain.setTargetAtTime(.44 + .12 * drive - .11 * revs - .16 * overrun, now, .04)
     this.exhaust?.tune(motor.rpm, revs, drive, now)
-    this.intake.frequency.setTargetAtTime(shaft * 2.44, now, .028)
-    this.intakeFilter.frequency.setTargetAtTime(425 + 1010 * revs, now, .042)
-    this.intakeGain.gain.setTargetAtTime(revs ** 1.75 * (.033 + drive * .30), now, .04)
+    this.intakeFilter.frequency.setTargetAtTime(380 + 720 * revs, now, .042)
+    this.intakeGain.gain.setTargetAtTime(.02 + revs ** 1.4 * (.14 + drive * .57 + overrun * .22 + blip * .16), now, .04)
     this.engineBuffer?.playbackRate.setTargetAtTime(.58 + revs * 1.17, now, .035)
     if (this.previousId === rider.id && volume > 0 && ctx.state === 'running') {
       if (motor.backfire > this.previousPop + .025) this.transient(true, motor.shift < 0)
-      else if (motor.shift && Math.sign(motor.shift) !== Math.sign(this.previousShift)) this.transient(false, motor.shift < 0)
+      if (motor.shift && Math.sign(motor.shift) !== Math.sign(this.previousShift)) this.transient(false, motor.shift < 0)
     }
     this.previousId = rider.id
     this.previousPop = motor.backfire
@@ -117,84 +131,63 @@ export class Audio {
     const ctx = this.context!
     if (!this.noiseBuffer || !this.master) return
     const now = ctx.currentTime
-    const popTone = pop ? ([1, .88, 1.14, .95][this.popIndex++ % 4]) : 1
-    const duration = pop ? .12 / Math.sqrt(popTone) : .055
+    const popTone = pop ? ([1, .75, 1.24, .88][this.popIndex++ % 4]) : 1
+    const duration = pop ? .105 / Math.sqrt(popTone) : down ? .067 : .043
     const envelope = ctx.createGain()
     envelope.gain.setValueAtTime(.001, now)
-    envelope.gain.exponentialRampToValueAtTime(pop ? .32 : .13, now + .004)
+    envelope.gain.exponentialRampToValueAtTime(pop ? .27 : .105, now + .002)
+    envelope.gain.exponentialRampToValueAtTime(pop ? .105 : .033, now + .012)
     envelope.gain.exponentialRampToValueAtTime(.001, now + duration)
     envelope.connect(this.master)
     const grit = ctx.createBufferSource()
     grit.buffer = this.noiseBuffer
     const filter = ctx.createBiquadFilter()
-    filter.type = pop ? 'bandpass' : 'lowpass'
-    filter.Q.value = pop ? .68 : 0
-    filter.frequency.setValueAtTime(pop ? 570 * popTone : 680, now)
-    filter.frequency.exponentialRampToValueAtTime(pop ? 155 * popTone : 180, now + duration)
+    filter.type = 'bandpass'
+    filter.Q.value = pop ? .75 : 1.1
+    filter.frequency.setValueAtTime(pop ? 1030 * popTone : down ? 1250 : 2350, now)
+    filter.frequency.exponentialRampToValueAtTime(pop ? 210 * popTone : 410, now + duration * .55)
     grit.connect(filter).connect(envelope)
-    grit.start(now, 0, duration)
+    grit.start(now, Math.random() * .045, duration)
     const thump = ctx.createOscillator()
     thump.type = 'triangle'
-    thump.frequency.setValueAtTime(pop ? 110 * popTone : down ? 84 : 63, now)
-    thump.frequency.exponentialRampToValueAtTime(pop ? 47 * popTone : down ? 126 : 42, now + duration)
-    thump.connect(envelope)
+    thump.frequency.setValueAtTime(pop ? 240 * popTone : down ? 95 : 160, now)
+    thump.frequency.exponentialRampToValueAtTime(pop ? 58 * popTone : down ? 150 : 65, now + duration * .58)
+    const body = ctx.createGain()
+    body.gain.value = pop ? .81 : .51
+    thump.connect(body).connect(envelope)
     thump.start(now)
     thump.stop(now + duration)
     thump.onended = () => { envelope.disconnect(); filter.disconnect() }
   }
-  countdown(go: boolean, volume: number) {
-    this.chime(go ? [740, 988] : [560], go ? .125 : .09, volume)
-  }
-  skillPickup(volume: number) {
-    this.chime([880, 1175, 1568], .13, volume, .16)
-  }
-  private chime(frequencies: number[], duration: number, volume: number, level = .22) {
+  private readonly cues = new Map<Cue, AudioBuffer>()
+  cue(name: Cue, volume: number, delay = 0) {
     const ctx = this.context
-    const master = this.master
-    if (!ctx || ctx.state !== 'running' || !master || volume <= 0) return
-    const now = ctx.currentTime
-    master.gain.setTargetAtTime(volume, now, .01)
-    frequencies.forEach((frequency, i) => {
-      const start = now + i * .085
-      const tone = ctx.createOscillator()
-      const envelope = ctx.createGain()
-      tone.type = 'triangle'
-      tone.frequency.value = frequency
-      envelope.gain.setValueAtTime(.001, start)
-      envelope.gain.exponentialRampToValueAtTime(level, start + .009)
-      envelope.gain.exponentialRampToValueAtTime(.001, start + duration)
-      tone.connect(envelope).connect(master)
-      tone.start(start)
-      tone.stop(start + duration)
-      tone.onended = () => envelope.disconnect()
-    })
+    if (!ctx || ctx.state !== 'running' || !this.master || volume <= 0) return
+    let buffer = this.cues.get(name)
+    if (!buffer) {
+      buffer = createCue(ctx, name)
+      this.cues.set(name, buffer)
+    }
+    const source = ctx.createBufferSource()
+    source.buffer = buffer
+    source.connect(this.master)
+    this.master.gain.setTargetAtTime(volume, ctx.currentTime, .01)
+    source.start(ctx.currentTime + delay)
   }
-  explode(local: boolean) {
-    if (!this.context || !this.master || !this.noiseBuffer) return
+  explode(local: boolean, distance = 0, victim?: string) {
+    if (!this.context || !this.blastMix || !this.boom) return
     const ctx = this.context
     const gain = ctx.createGain()
-    gain.gain.value = local ? .46 : .20
-    gain.connect(this.master)
+    gain.gain.value = local ? .62 : .32 / (1 + distance / 36)
+    gain.connect(this.blastMix)
     const source = ctx.createBufferSource()
-    source.buffer = this.boom ?? this.noiseBuffer
-    if (this.boom) source.connect(gain)
-    else {
-      const filter = ctx.createBiquadFilter()
-      filter.type = 'lowpass'
-      filter.frequency.setValueAtTime(1150, ctx.currentTime)
-      filter.frequency.exponentialRampToValueAtTime(70, ctx.currentTime + .36)
-      source.connect(filter).connect(gain)
-      const bass = ctx.createOscillator()
-      const decay = ctx.createGain()
-      bass.frequency.setValueAtTime(92, ctx.currentTime)
-      bass.frequency.exponentialRampToValueAtTime(28, ctx.currentTime + .28)
-      decay.gain.setValueAtTime(.63, ctx.currentTime)
-      decay.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + .32)
-      bass.connect(decay).connect(gain)
-      bass.start()
-      bass.stop(ctx.currentTime + .33)
-    }
-    source.start()
+    source.buffer = this.boom
+    source.playbackRate.value = .94 + Math.random() * .12
+    source.connect(gain)
+    // Schedule both transients on the same sample, including on slow frames.
+    const at = ctx.currentTime + 128 / ctx.sampleRate
+    if (victim !== undefined) this.trails?.onExplosion(victim, local, at)
+    source.start(at)
     source.onended = () => gain.disconnect()
   }
 }

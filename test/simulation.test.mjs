@@ -150,15 +150,18 @@ test('jump routes collect skill balls, replicate held skills, and refresh after 
   const airborne = drive(rider, action, flatArena)
   assert(airborne.vy >= SKILL_BALL.jumpSpeed && !airborne.grounded)
   assert.equal(airborne.skill.held, undefined)
+  assert.deepEqual(airborne.skill.lastUse, { seq: 9, kind: 'jump' })
   assert(drive(airborne, action, flatArena).vy < airborne.vy)
   let apex = airborne
   while (apex.vy > 0) apex = drive(apex, NEUTRAL, flatArena)
   assert(apex.y - rider.y > 4, 'the skill reaches at least four metres above the launch point')
   const failedAirJump = drive({ ...airborne, skill: { held: 'jump' } }, action, flatArena)
   assert.equal(failedAirJump.skill.held, 'jump')
+  assert.equal(failedAirJump.skill.lastUse, undefined)
   const airBoost = drive({ ...airborne, skill: { held: 'boost', usedSeq: 9 } },
     { ...NEUTRAL, seq: 10, ability: 'activate:10', steer: -1, brake: 1 }, flatArena)
   assert.equal(airBoost.skill.held, 'boost')
+  assert.equal(airBoost.skill.lastUse, undefined)
   assert.notEqual(airBoost.yaw, airborne.yaw)
   assert.deepEqual([airBoost.vx, airBoost.vz], [airborne.vx, airborne.vz])
   {
@@ -167,6 +170,7 @@ test('jump routes collect skill balls, replicate held skills, and refresh after 
     const gainKmh = (boosted.speed - drive(motor, NEUTRAL, flatArena).speed) * 3.6
     assert(Math.abs(gainKmh - SKILL_BALL.boostKmh) < .3, 'one tick applies the full speed impulse')
     assert.equal(boosted.skill.held, undefined)
+    assert.deepEqual(boosted.skill.lastUse, { seq: 9, kind: 'boost' })
     assert.equal(drive(boosted, action, flatArena).speed, drive(boosted, NEUTRAL, flatArena).speed)
   }
 })

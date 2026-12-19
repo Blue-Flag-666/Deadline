@@ -102,6 +102,7 @@ export class TrailMeshes {
   private readonly owners = new Map<string, Set<number>>()
   private readonly removedOwners = new Map<string, number>()
   private readonly ends = new Map<string, Trail>()
+  get visibleEnds(): ReadonlyMap<string, Trail> { return this.ends }
   private readonly tips = new Map<string, { mesh: Mesh; positions: Float32Array }>()
   private readonly tipVertex = new Vector3()
   private readonly dirty = new Set<Tile>()

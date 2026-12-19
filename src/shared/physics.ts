@@ -126,7 +126,10 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
           vz = Math.cos(yaw) * boost
         }
       }
-      skill = { usedSeq, held: jump || boostReady ? undefined : held }
+      // A rejected input is acknowledged too. Keep the last success across snapshots.
+      skill = held && (jump || boostReady)
+        ? { usedSeq, lastUse: { seq: usedSeq, kind: held } }
+        : { ...skill, usedSeq }
     }
   }
   let wallLift = grounded ? 0 : undefined

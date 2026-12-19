@@ -77,6 +77,11 @@ export class View {
   private arena?: Arena
   private level: (Mesh | TransformNode)[] = []
   private bikes = new Map<string, Bike>()
+  readonly bikeTilt = (id: string) => {
+    const rotation = this.bikes.get(id)?.body.rotation
+    // Vertical component of the bike's up vector, independent of heading.
+    return rotation ? Math.acos(Math.cos(rotation.x) * Math.cos(rotation.z)) : 0
+  }
   private readonly trailBodyMatrix = (id: string) => this.bikes.get(id)!.body.computeWorldMatrix(true)
   private tails: TrailMeshes
   private materials = new Map<string, StandardMaterial>()
@@ -965,6 +970,7 @@ export class View {
       Quaternion.FromUnitVectorsToRef(Vector3.LeftHandedForwardReadOnly, direction, pivot.rotationQuaternion!)
     }
   }
+  get trailEnds() { return this.tails.visibleEnds }
   trailUpdate(trails: Trail[], removedThrough: number, full: boolean, removedOwners?: Record<string, number>) {
     this.tails.update(trails, removedThrough, full, removedOwners)
   }

@@ -1,7 +1,7 @@
-// Pressure pulses over a 720-degree cycle with uneven firing intervals.
+// Four pressure pulses over a 720-degree cycle, with slightly different strengths.
 // The rapid rise and longer decay excite the exhaust rather than set its tone.
 function firingWave(ctx: BaseAudioContext) {
-  const events = [[0, 1], [.375, .72], [.625, .90], [.75, .62]]
+  const events = [[0, 1], [.25, .80], [.5, .92], [.75, .72]]
   const samples = Array.from({ length: 256 }, (_, index) => {
     const phase = index / 256
     return events.reduce((sum, [start, pressure]) => {
@@ -20,10 +20,11 @@ function firingWave(ctx: BaseAudioContext) {
   return ctx.createPeriodicWave(real, imaginary)
 }
 
-export function createExhaust(ctx: BaseAudioContext, destination: AudioNode) {
+export function createExhaust(ctx: BaseAudioContext, destination: AudioNode, flutter: AudioNode) {
   const pulse = ctx.createOscillator()
   pulse.setPeriodicWave(firingWave(ctx))
   pulse.frequency.value = 12.5
+  flutter.connect(pulse.detune)
   const pressure = ctx.createGain()
   const mix = ctx.createGain()
   const dry = ctx.createGain()
@@ -32,7 +33,7 @@ export function createExhaust(ctx: BaseAudioContext, destination: AudioNode) {
   pressure.connect(dry).connect(mix)
 
   // Body and outlet resonances stay at fixed pitches as engine speed changes.
-  for (const [frequency, q, level] of [[110, 2.2, 1.52], [152, 2.6, .99], [292, 1.6, .56]]) {
+  for (const [frequency, q, level] of [[105, 1.85, 1.48], [168, 2.05, 1.06], [292, 1.5, .56]]) {
     const mode = ctx.createBiquadFilter()
     mode.type = 'bandpass'
     mode.frequency.value = frequency
@@ -43,7 +44,7 @@ export function createExhaust(ctx: BaseAudioContext, destination: AudioNode) {
   }
 
   const reflection = ctx.createDelay(.04)
-  reflection.delayTime.value = .0085
+  reflection.delayTime.value = .0058
   const damping = ctx.createBiquadFilter()
   damping.type = 'lowpass'
   damping.frequency.value = 510
@@ -70,9 +71,9 @@ export function createExhaust(ctx: BaseAudioContext, destination: AudioNode) {
     tune(rpm: number, revs: number, load: number, at: number) {
       const coast = (1 - load) * revs
       pulse.frequency.setTargetAtTime(rpm / 120, at, .027)
-      pressure.gain.setTargetAtTime(.76 + load * .94 + coast * .72, at, .035)
-      outlet.frequency.setTargetAtTime(245 + revs * 270 + load * (100 + revs * 690), at, .041)
-      output.gain.setTargetAtTime(1.12 - revs * (.66 + .27 * load) + coast * .29, at, .045)
+      pressure.gain.setTargetAtTime(.70 + load * .77 + coast * .62, at, .035)
+      outlet.frequency.setTargetAtTime(205 + revs * 245 + load * (75 + revs * 680), at, .041)
+      output.gain.setTargetAtTime((.93 - revs * (.32 + .25 * load) + coast * .28) * (1 - .74 * revs), at, .045)
     },
     mute() { output.disconnect(); pulse.stop() },
   }

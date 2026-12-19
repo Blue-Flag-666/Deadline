@@ -458,6 +458,7 @@ const connection = new Connection(message => {
 })
 
 function begin(next: 'solo' | 'local', arenaId: string, settings: Rules) {
+  audio?.trails?.silence()
   mode = next
   arena = arenaById(arenaId)
   rules = readRules(settings)
@@ -541,18 +542,21 @@ function showElimination(event: Elimination, riders: Rider[]) {
 
 function accept(next: Frame, joining = false) {
   if (frame && next.tick < frame.tick && !joining) return
+  if (joining) audio?.trails?.silence()
+  if (next.phase === 'countdown' && !document.hidden) audio?.trails?.ready()
   if (!document.hidden) {
     const wasCounting = frame?.phase === 'countdown' && frame.round === next.round
     if (next.phase === 'countdown' && next.phaseLeft > 0 && (!wasCounting || Math.ceil(next.phaseLeft) !== Math.ceil(frame!.phaseLeft))) {
-      audio?.countdown(false, preferences.volume)
-    } else if (wasCounting && next.phase === 'playing') audio?.countdown(true, preferences.volume)
+      const seconds = Math.ceil(next.phaseLeft)
+      audio?.cue(seconds === 1 ? 'one' : seconds === 2 ? 'two' : 'three', preferences.volume)
+    } else if (wasCounting && next.phase === 'playing') audio?.cue('go', preferences.volume)
   }
   if (frame && next.round !== frame.round) {
     predicted = undefined
     inputQueue = []
     pendingAbility = 0
   }
-  const previousSkill = frame?.riders.find(r => r.id === player)?.skill?.held
+  const previousSkill = frame?.round === next.round ? frame.riders.find(r => r.id === player)?.skill : undefined
   if (joining || next.round !== frame?.round || next.phase !== frame.phase) {
     renderFrames.length = 0
     remoteRenderTick = undefined
@@ -579,8 +583,14 @@ function accept(next: Frame, joining = false) {
   const self = next.riders.find(r => r.id === player)
   if (self) {
     if (!self.alive || (self.skill?.usedSeq ?? 0) >= pendingAbility) pendingAbility = 0
-    if (!joining && !document.hidden && self.skill?.held && self.skill.held !== previousSkill) {
-      audio?.skillPickup(preferences.volume)
+    if (!joining && !document.hidden && self.alive && self.skill) {
+      const { lastUse, held } = self.skill
+      const released = lastUse && lastUse.seq > (previousSkill?.lastUse?.seq ?? 0)
+      if (released) audio?.cue(lastUse.kind, preferences.volume)
+      // A jump can immediately collect another ball, even of the same type.
+      if (held && (released || held !== previousSkill?.held)) {
+        audio?.cue(held === 'jump' ? 'pickupJump' : 'pickupBoost', preferences.volume, released ? .12 : 0)
+      }
     }
     controls.seq = Math.max(controls.seq, self.ack)
     inputQueue = inputQueue.filter(input => input.seq > self.ack)
@@ -616,13 +626,17 @@ function accept(next: Frame, joining = false) {
     showElimination(event, next.riders)
     if (event.reason !== 'disconnect') {
       view?.explode(event, event.victim === player)
-      audio?.explode(event.victim === player)
+      const listener = next.riders.find(r => r.id === cameraRider) ?? self
+      const hit = event.position
+      const distance = listener ? Math.hypot(hit.x - listener.x, hit.y - listener.y, hit.z - listener.z) : 0
+      audio?.explode(event.victim === player, distance, event.victim)
     }
   }
   if (next.phase === 'finished' && !resultShown) result()
   if (phaseChanged) syncInputTimer()
 }
 function teardown() {
+  audio?.trails?.silence()
   resetLook()
   pendingStart = undefined
   mode = 'menu'
@@ -1283,7 +1297,10 @@ function animation(now: number) {
       toRender: renderedAt - waitingInput.predictedAt })
     waitingInput = undefined
   }
-  audio?.ride(target, frame.phase !== 'finished' && (!dialog.open || mode === 'local'), preferences.volume)
+  const audible = frame.phase !== 'finished' && (!dialog.open || mode === 'local')
+  audio?.ride(target, audible, preferences.volume)
+  if (audible) audio?.trails?.update(riders, target, view.trailEnds, dt, view.bikeTilt)
+  else audio?.trails?.silence()
   renderHud(now, target, riders)
 }
 
@@ -1383,6 +1400,7 @@ document.addEventListener('pointerlockchange', () => {
 window.addEventListener('resize', () => view?.resize())
 window.addEventListener('blur', () => { waitingInput = undefined; resetLook() })
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) audio?.trails?.silence()
   previousRender = 0
   previousAnimation = 0
   previousCallbackMs = fastestCadenceMs = standardFrameMs
