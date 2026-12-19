@@ -122,6 +122,16 @@ export class Controls {
     private onSave: () => void,
     private onDriveTouch: () => void,
   ) {
+    // WebKit can emit a native pinch gesture over a scrollable dialog.
+    document.addEventListener('gesturestart', event => {
+      if (navigator.maxTouchPoints > 0) event.preventDefault()
+    }, { passive: false })
+    document.addEventListener('contextmenu', event => {
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return
+      if (event.pointerType === 'touch' || (!event.pointerType && matchMedia('(pointer: coarse)').matches)) {
+        event.preventDefault()
+      }
+    })
     window.addEventListener('keydown', event => {
       if (this.capture) { event.preventDefault(); this.capture(event); return }
       if (!this.enabled || this.suspended || (event.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName))) return

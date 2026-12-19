@@ -24,8 +24,22 @@
 * { box-sizing: border-box }
 [hidden] { display: none !important }
 html, body, #app { margin: 0; width: 100%; height: 100%; overflow: hidden }
-body { overscroll-behavior: none }
+/* Keep native menu scrolling without handing repeated taps to browser zoom. */
+html, body, #app, dialog {
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  touch-action: pan-x pan-y;
+}
+#home, #hud, #layout-bar, dialog::backdrop { touch-action: none }
 button, input, select { font: inherit }
+@media (any-pointer: coarse) {
+  #app { -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent }
+  /* Smaller controls cause iOS to zoom the page when the keyboard opens. */
+  input:not([type=range]):not([type=checkbox]), select, textarea {
+    font-size: 16px;
+    -webkit-touch-callout: default;
+  }
+}
 button { cursor: pointer }
 button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, [data-pad-focus]:focus {
   outline: 2px solid var(--cyan); outline-offset: 4px;
