@@ -971,6 +971,9 @@ export class View {
     }
   }
   get trailEnds() { return this.tails.visibleEnds }
+  drawRadarTrails(ctx: CanvasRenderingContext2D, target: Rider | undefined, friendlyFire: boolean) {
+    this.tails.drawRadar(ctx, target, friendlyFire)
+  }
   trailUpdate(trails: Trail[], removedThrough: number, full: boolean, removedOwners?: Record<string, number>) {
     this.tails.update(trails, removedThrough, full, removedOwners)
   }

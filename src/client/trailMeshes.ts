@@ -5,11 +5,11 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh'
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
 import type { Scene } from '@babylonjs/core/scene'
 import type { Material } from '@babylonjs/core/Materials/material'
-import { NEON_LIGHT, PHYSICS as P } from '../config/defaults.ts'
+import { COLORS, NEON_LIGHT, PHYSICS as P } from '../config/defaults.ts'
 import type { Rider, Trail, TrailPoint } from '../shared/protocol.ts'
 const CELL = 45
 type Tile = { mesh: Mesh; slots: number[]; positions: Float32Array; allocated: number; firstChanged: number; lastChanged: number;
-  min: Vector3; max: Vector3; boundsDirty: boolean }
+  min: Vector3; max: Vector3; boundsDirty: boolean; color: number; team: number; radar?: Map<number, Path2D> }
 type Slot = { tile: Tile; index: number; owner: string }
 type WallRow = [height: number, tint: number]
 const edge = NEON_LIGHT.wallEdge
@@ -130,6 +130,7 @@ export class TrailMeshes {
     this.latest = this.removed = 0
   }
   private removeSegment(id: number, { tile, index, owner }: Slot) {
+    tile.radar = undefined
     const last = tile.slots.pop()!
     if (last !== id) {
       const previous = tile.slots.length
@@ -190,7 +191,7 @@ export class TrailMeshes {
         const mesh = this.mesh('tail ' + key, color)
         mesh.setEnabled(false)
         mesh.doNotSyncBoundingInfo = true
-        tile = { mesh, slots: [], positions: new Float32Array(stride * 8), allocated: 0, firstChanged: Infinity, lastChanged: -1,
+        tile = { mesh, color, team: trail.team, slots: [], positions: new Float32Array(stride * 8), allocated: 0, firstChanged: Infinity, lastChanged: -1,
           min: new Vector3(x * CELL, 0, z * CELL), max: new Vector3((x + 1) * CELL, 3, (z + 1) * CELL), boundsDirty: true }
         this.tiles.set(key, tile)
       }
@@ -215,12 +216,38 @@ export class TrailMeshes {
         tile.boundsDirty = true
       }
       tile.slots.push(trail.id)
+      tile.radar = undefined
       this.segments.set(trail.id, { tile, index, owner: trail.owner })
       this.ends.set(trail.owner, trail)
       let owned = this.owners.get(trail.owner)
       if (!owned) this.owners.set(trail.owner, owned = new Set())
       owned.add(trail.id)
       this.markChanged(tile, index)
+    }
+  }
+  drawRadar(ctx: CanvasRenderingContext2D, target: Rider | undefined, friendlyFire: boolean) {
+    for (const tile of this.tiles.values()) {
+      if (!tile.slots.length) continue
+      if (!tile.radar) {
+        // Project the midline of each rendered quad. Cache unchanged tiles by
+        // metre of elevation so a jump only changes opacity, not the paths.
+        tile.radar = new Map()
+        const v = tile.positions
+        for (let i = 0; i < tile.slots.length * stride; i += stride) {
+          const top = i + stride - 6
+          const y = Math.round((v[i + 1] + v[i + 4] + v[top + 1] + v[top + 4]) / 4)
+          let path = tile.radar.get(y)
+          if (!path) tile.radar.set(y, path = new Path2D())
+          path.moveTo((v[i] + v[top]) / 2, (v[i + 2] + v[top + 2]) / 2)
+          path.lineTo((v[i + 3] + v[top + 3]) / 2, (v[i + 5] + v[top + 5]) / 2)
+        }
+      }
+      const ally = !friendlyFire && target?.team === tile.team && this.segments.get(tile.slots[0])?.owner !== target.id
+      ctx.strokeStyle = COLORS[tile.color]
+      for (const [y, path] of tile.radar) {
+        ctx.globalAlpha = ally ? .2 : target && Math.abs(target.y - y) > 1.5 ? .3 : .82
+        ctx.stroke(path)
+      }
     }
   }
   // Keep the wheel fitting on the presented pose while only the bridge follows new samples.

@@ -991,6 +991,13 @@ function radar(riders: Rider[], target: Rider | undefined) {
   ctx.stroke()
   ctx.clip()
   drawArenaFeatures(ctx, arena, center, scale)
+  ctx.save()
+  ctx.translate(center, center)
+  ctx.scale(scale, -scale)
+  ctx.lineWidth = 1.6 / scale
+  ctx.lineCap = 'round'
+  view?.drawRadarTrails(ctx, target, rules.friendlyFire)
+  ctx.restore()
   if (frame.ring < arena.ring) {
     const x = center + arena.center.x * scale, y = center - arena.center.z * scale
     const radius = frame.ring * scale
@@ -1009,12 +1016,31 @@ function radar(riders: Rider[], target: Rider | undefined) {
       ctx.stroke()
     }
   }
+  for (const ball of frame.skillBalls ?? []) {
+    const spawn = arena.pickupSpawns?.find(item => item.id === ball.id)
+    if (!spawn) continue
+    const x = center + spawn.position.x * scale, y = center - spawn.position.z * scale
+    ctx.fillStyle = SKILL_BALL.types[ball.skill].color
+    ctx.strokeStyle = '#08131e'
+    ctx.beginPath()
+    ctx.moveTo(x, y - 4); ctx.lineTo(x + 3, y); ctx.lineTo(x, y + 4); ctx.lineTo(x - 3, y)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+  }
   for (const r of riders) {
     if (!r.alive || r.id === target?.id) continue
+    ctx.save()
+    ctx.translate(center + r.x * scale, center - r.z * scale)
+    ctx.rotate(r.yaw)
     ctx.fillStyle = COLORS[r.color ?? r.team]
+    ctx.strokeStyle = '#08131e'
     ctx.beginPath()
-    ctx.arc(center + r.x * scale, center - r.z * scale, 2.5, 0, Math.PI * 2)
+    ctx.moveTo(0, -5); ctx.lineTo(3.5, 3); ctx.lineTo(-3.5, 3)
+    ctx.closePath()
     ctx.fill()
+    ctx.stroke()
+    ctx.restore()
   }
   if (target?.alive) {
     ctx.translate(center + target.x * scale, center - target.z * scale)
@@ -1069,19 +1095,32 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   if (skill) {
     skillHud.style.setProperty('--skill-color', skill.color)
     skillHud.querySelector('b')!.textContent = skill.label
-    skillHud.querySelector('span')!.textContent = held === 'jump' && !own?.grounded ? '落地后可用' : touchDevice() ? '点击技能'
+    skillHud.classList.toggle('airborne', !own?.grounded)
+    skillHud.querySelector('span')!.textContent = !own?.grounded ? '落地后可用' : touchDevice() ? '点击技能'
       : getPad(preferences.padDevice) ? padLabel(preferences.pad.skill) : preferences.keys.skill.map(key => key.replace(/^Key/, '')).join(' / ')
   }
   if (touchSkill) {
-    touchSkill.dataset.ready = String(!!held && (held !== 'jump' || !!own?.grounded))
+    touchSkill.dataset.ready = String(!!held && !!own?.grounded)
     if (skill) touchSkill.style.setProperty('--skill-color', skill.color)
   }
   const outsideWarning = $('out')
-  outsideWarning.hidden = !own?.alive || !own.out
-  if (own?.alive && own.out) {
-    const warning = arena.bowlDepth && Math.hypot(own.x, own.z) > arena.half ? '飞出场地 · 转向返回' : '离开安全区'
-    outsideWarning.textContent = suddenDeath ? warning
-      : warning + ' · ' + Math.max(0, rules.outsideTime - own.out / TICK_HZ).toFixed(1) + ' 秒'
+  outsideWarning.hidden = true
+  if (own?.alive && frame.phase === 'playing' && (own.out || frame.ringStage)) {
+    const dx = arena.center.x - own.x, dz = arena.center.z - own.z
+    const distance = Math.hypot(dx, dz)
+    const closing = frame.ringStage === 2 ? rules.shrinkSpeed
+      : !suddenDeath && rules.shrinkDuration ? (arena.ring - arena.target) / rules.shrinkDuration : 0
+    const approach = closing - (dx * own.vx + dz * own.vz) / Math.max(distance, .01)
+    const approaching = approach > 0 && frame.ring - distance < approach * .7
+    if (own.out || approaching) {
+      const offDeck = arena.bowlDepth && Math.hypot(own.x, own.z) > arena.half
+      const warning = offDeck ? '飞出场地' : own.out ? '离开安全区' : '接近安全区边缘'
+      outsideWarning.hidden = false
+      outsideWarning.classList.toggle('return', frame.ring > 0)
+      outsideWarning.style.setProperty('--bearing', (Math.atan2(dx, dz) - (view?.camera.rotation.y ?? own.yaw)) + 'rad')
+      outsideWarning.textContent = !own.out || suddenDeath ? warning
+        : warning + ' · ' + Math.max(0, rules.outsideTime - own.out / TICK_HZ).toFixed(1) + ' 秒'
+    }
   }
   let notice = ''
   if (frame.phase === 'countdown') notice = String(Math.max(1, Math.ceil(frame.phaseLeft)))
@@ -1129,7 +1168,7 @@ function downloadReport() {
       p95PredictionToRenderMs: percentile(samples.map(sample => sample.toRender)),
     }
   }
-  const result = { recordedAt: new Date().toISOString(), browser: navigator.userAgent,
+  const result = { recordedAt: new Date().toISOString(), build: import.meta.env.VITE_BUILD_HASH, browser: navigator.userAgent,
     screen: [screen.width, screen.height], devicePixelRatio, backend: view?.engine.name,
     gpu: view?.adapterInfo(), renderSize: [view?.engine.getRenderWidth(), view?.engine.getRenderHeight()],
     viewport: [innerWidth, innerHeight],

@@ -344,6 +344,8 @@ td button { width: 100%; text-align: left; padding: 7px }
 #race-status[data-phase="countdown"] { font: 800 clamp(44px, 7vw, 86px)/1 var(--mono) }
 #race-status[data-phase="sudden-death"] { font-size: clamp(27px, 5vw, 62px) }
 #race-status.speed-warning, #out { font-size: clamp(15px, 1.7vw, 21px) }
+#out.return::before { content: ''; display: inline-block; width: .92em; height: 1em; margin-right: .5em;
+  background: #b6e3ff; clip-path: polygon(50% 0, 100% 100%, 50% 75%, 0 100%); transform: rotate(var(--bearing)); vertical-align: -.08em }
 #feed { position: absolute; top: calc(max(var(--edge), env(safe-area-inset-top)) + 50px); right: max(var(--edge), env(safe-area-inset-right)); display: grid; justify-items: end; gap: 4px; max-width: 42vw }
 .feed-entry { display: flex; align-items: center; gap: 6px; padding: 4px 8px; max-width: 100%; min-width: 0;
   background: #08131de8; border: 1px solid #355265; border-radius: 3px; font-size: clamp(11px, 1.25vw, 14px) }
@@ -359,6 +361,8 @@ td button { width: 100%; text-align: left; padding: 7px }
 .vehicle span { color: #b4c7d1; font: 10px var(--mono) }
 #skill-status:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px;
   padding-top: 4px; border-top: 1px solid #304556; color: var(--skill-color); font-size: 12px }
+#skill-status.airborne b { opacity: .65 }
+#skill-status span { font: 600 12px var(--ui); color: #e1f4ff }
 #engine-readout { margin-left: auto; padding-left: 6px }
 #engine-readout b { font: 700 clamp(13px, 1.6vw, 19px) var(--mono); color: #bcdae4 }
 #engine-readout[data-shift="1"] b { color: var(--cyan) }
