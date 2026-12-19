@@ -45,9 +45,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
   outline: 2px solid var(--cyan); outline-offset: 4px;
 }
 button:disabled { cursor: default; opacity: .47 }
-.color-picker { display: flex; align-items: center; gap: 8px }
-.color-picker select { flex: 1; min-width: 0 }
-.color-picker i { flex: 0 0 15px; height: 15px; border-radius: 50%; background: var(--driver-color); box-shadow: 0 0 9px var(--driver-color) }
+.color-picker { display: grid; grid-template-columns: repeat(8, minmax(0,1fr)); gap: 5px; font-size: 14px; color: #dce9f1 }
+.color-picker span { grid-column: 1 / -1 }
+.color-picker b { color: #9eb8c8; font-weight: 500; margin-left: 6px; font-size: 12px }
+.color-picker input { appearance: none; cursor: pointer; margin: 0; width: 100%; height: 40px; border-radius: 8px;
+  border: 1px solid transparent; background: radial-gradient(circle, var(--swatch) 0 9px, transparent 10px) }
+.color-picker input:checked { border-color: var(--swatch); background-color: #e4f5ff14; box-shadow: inset 0 0 10px #d7effc12 }
+.color-picker input:disabled { opacity: .2; cursor: default }
+.color-picker input:enabled:hover { background-color: #d7effc14 }
 #world { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; opacity: 0 }
 #world.render-ready { opacity: 1 }
 #home { position: fixed; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr); isolation: isolate }
@@ -169,7 +174,7 @@ h3 { font-size: 15px }
 .icon-button { width: 42px; height: 38px; padding: 0; background: #142735; border: 1px solid #36566a; font: 21px var(--mono) }
 label { font-size: 12px; color: #bed1db }
 .field { display: flex; flex-direction: column; gap: 7px; min-width: 0 }
-input:not([type=range]):not([type=checkbox]), select {
+input:not([type=range],[type=checkbox],[type=radio]), select {
   min-width: 0; width: 100%; color: #e7f7fb; background: #08131d; border: 1px solid #375367; border-radius: 3px; padding: 9px;
 }
 input[type=checkbox], input[type=range] { accent-color: var(--cyan) }
@@ -178,11 +183,15 @@ input:invalid { border-color: #ff7194 !important }
 .toggle input { margin: 0; width: 18px; height: 18px }
 .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; margin: 12px 0 }
 .fields output { display: block; color: #e9f5fa; font: 11px var(--mono) }
-.arena-preview { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; gap: 15px;
-  margin: 10px 0 14px; padding: 9px; border: 1px solid #345163; background: #0a1320; border-radius: 4px }
-.arena-preview canvas { display: block; width: 100%; height: auto; border: 1px solid #274355 }
+.arena-preview { display: grid; grid-template-columns: min(40%, 158px) minmax(0, 1fr); align-items: center; gap: 14px;
+  padding: 12px; border: 1px solid #b2defc26; background: linear-gradient(120deg, #15324877, #2c435130); border-radius: 12px }
+.arena-preview canvas { display: block; width: 100%; height: auto; border: 1px solid #49758c66; border-radius: 7px }
+.arena-picker { display: grid; grid-template-columns: 36px 1fr 36px; align-items: center }
+.arena-picker button { font: 24px/40px var(--mono); color: var(--cyan); padding: 0; background: #a6dfff0d }
+.arena-picker select { appearance: none; text-align: center; padding-inline: 0; font-size: 18px; font-weight: 720; cursor: pointer; background: transparent; border: 0 }
+.arena-picker option { background: #101b29 }
 .arena-info { min-width: 0 }
-.arena-info p { margin: 8px 0; color: #c1d4df; font-size: 12px; line-height: 1.5 }
+.arena-info p { margin: 8px 0; color: #c1d4df; font-size: 12px; line-height: 1.5; text-wrap: balance }
 .arena-legend { display: flex; flex-wrap: wrap; gap: 5px 14px; color: #9eb5c2; font-size: 11px }
 .arena-legend span { display: inline-flex; align-items: center; gap: 5px }
 .arena-legend span::before { content: ''; width: 8px; height: 8px; background: #4d6475; border-radius: 1px }
@@ -221,11 +230,11 @@ summary { cursor: pointer; color: var(--cyan); font-size: 13px }
 .settings-card select:hover, .settings-card input[type="number"]:hover { border-color: #aadbec7b }
 .settings-card button.secondary, .settings-card td button { background: #c3e8fb12; border-color: #c3e8fb22 }
 .settings-card button.secondary:hover, .settings-card td button:hover { filter: none; background: #c3e8fb22; border-color: #c3e8fb39 }
-.settings-card .toggle input { appearance: none; flex: 0 0 38px; width: 38px; height: 22px; border-radius: 20px;
+.toggle input { appearance: none; flex: 0 0 38px; width: 38px; height: 22px; border-radius: 20px;
   border: 1px solid #a3b9c7a0; background: radial-gradient(circle, #c1d4df 0 5px, transparent 6px) 2px center / 16px 16px no-repeat; cursor: pointer }
-.settings-card .toggle input:checked { border-color: #8bebf2;
+.toggle input:checked { border-color: #8bebf2;
   background: radial-gradient(circle, #133846 0 5px, transparent 6px) right 2px center / 16px 16px no-repeat #8bebf2 }
-.settings-card .toggle input:hover { border-color: #cbf8ff }
+.toggle input:hover { border-color: #cbf8ff }
 .settings-slider { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: baseline; column-gap: 8px }
 .settings-slider output { grid-column: 2; grid-row: 1; color: #e1f6fb; background: #0710186b; padding: 3px 6px; border-radius: 4px;
   font: 650 12px/1.25 var(--mono) }
@@ -252,8 +261,55 @@ summary { cursor: pointer; color: var(--cyan); font-size: 13px }
 table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13px }
 th, td { padding: 6px; border-bottom: 1px solid #294453; text-align: left }
 td button { width: 100%; text-align: left; padding: 7px }
-.room-segment { display: flex; justify-content: space-between; align-items: center; padding: 14px 0; border-block: 1px solid #294453; margin: 16px 0 }
-.lan-intro { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.6 }
+#panel:is([data-kind=solo],[data-kind=room],[data-kind=lan]) {
+  --inset: clamp(16px, 2.6vw, 30px);
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  padding: var(--inset); border-radius: 18px; border: 1px solid #c9ebff30;
+  background: radial-gradient(ellipse at 10% 0%, #193546, transparent 65%), #0b1420;
+  max-height: calc(100dvh - 26px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  max-width: calc(100vw - 26px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  scroll-padding-bottom: 76px; font-weight: 550;
+}
+#panel:is([data-kind=solo],[data-kind=room]) { width: 870px }
+#panel:is([data-kind=solo],[data-kind=room],[data-kind=lan]) :is(button,input,select,.toggle) { border-radius: 8px }
+#panel:is([data-kind=solo],[data-kind=room],[data-kind=lan]) label { font-size: 14px; color: #dce9f1 }
+#panel:is([data-kind=solo],[data-kind=room],[data-kind=lan]) h2 { font-size: clamp(21px, 3vw, 30px); overflow-wrap: anywhere }
+#panel:is([data-kind=solo],[data-kind=room],[data-kind=lan]) .icon-button { flex: none; background: #d3edf40c; border-color: #deeff322 }
+#match-form, .room-overview { display: grid; grid-template-columns: 1.12fr 1fr; gap: 18px 24px; align-items: center }
+#match-form > *, .room-overview > * { min-width: 0 }
+.match-fields { margin: 0; gap: 14px }
+.match-fields > :first-child, .match-rules, #match-form .actions { grid-column: 1 / -1 }
+.match-rules { margin: 0; padding-block: 15px }
+.match-rules summary { font-size: 15px; font-weight: 650 }
+#rules-summary { margin-left: 14px; font-size: 13px; color: #bed1dc; font-weight: 500 }
+.rule-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%,166px),1fr)); margin-top: 18px }
+#match-form .actions { position: sticky; bottom: calc(-1 * var(--inset)); margin: -12px 0 calc(-1 * var(--inset));
+  padding: 12px 0 var(--inset); background: linear-gradient(transparent,#0b1420 16px); align-items: center }
+#match-form .primary { min-width: min(180px, 54%); display: flex; justify-content: space-between; gap: 12px }
+#match-form :is(button,input,select,summary) { scroll-margin-block: 10px }
+.room-segment, #join-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 14px }
+.room-segment { align-items: center; padding: 16px 0; border-block: 1px solid #294453; margin: 16px 0 }
+.room-segment p { margin: 0; color: #bed1dc; font-size: 14px }
+#join-form button, .room-segment button { font-size: 14px; min-height: 42px }
+.room-overview { align-items: start }
+#panel-content > .color-picker { max-width: 400px; margin: 14px 0 20px }
+.players b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.players :is(small,select) { flex: none }
+@media (max-width: 760px) {
+  #match-form, .room-overview { grid-template-columns: minmax(0,1fr); gap: 14px }
+  .arena-preview { grid-template-columns: min(30%,130px) minmax(0,1fr); gap: 9px; padding: 9px }
+  .arena-picker { grid-template-columns: 30px 1fr 30px }
+  #rules-summary { margin-left: 5px; font-size: 12px }
+  #match-form .actions button { padding-inline: 10px; font-size: 14px }
+}
+@media (max-height: 530px) and (min-width: 640px) {
+  #panel:is([data-kind=solo],[data-kind=room]) { --inset: 14px }
+  #match-form { grid-template-columns: 1.12fr 1fr; gap: 10px 16px }
+  #panel:is([data-kind=solo],[data-kind=room]) .panel-top { margin-bottom: 8px }
+  .arena-preview { grid-template-columns: 34% 1fr; padding: 8px; gap: 9px }
+  .match-rules { padding-block: 8px }
+  .match-fields { gap: 6px }
+}
 .invite { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: 12px; align-items: center; margin-bottom: 12px }
 .invite canvas { width: 120px; height: 120px; border-radius: 3px }
 .invite p { font-size: 13px; color: var(--muted); margin: 0 0 8px }

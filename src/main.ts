@@ -16,7 +16,7 @@ import { loadArt } from './client/art.ts'
 import { Audio } from './client/audio.ts'
 import { Connection } from './client/network.ts'
 import { MatchWakeLock } from './client/wakeLock.ts'
-import { arenaPreview, colorPicker, escape, lobbyForm, selected, settings } from './client/templates.ts'
+import { arenaPreview, colorPicker, escape, lobbyForm, selected, settings, sliderText } from './client/templates.ts'
 import { siteRoot } from './client/site.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -211,10 +211,12 @@ function readForm(form: HTMLFormElement) {
     bots: Number(fields.get('bots')), difficulty: Number(fields.get('difficulty')), grouped: fields.has('grouped') }
 }
 function connectColorPicker(onChange: (color: number) => void) {
-  const picker = $<HTMLSelectElement>('driver-color')
-  if (!picker) return
-  picker.oninput = () => $('driver-color-preview').style.setProperty('--driver-color', COLORS[Number(picker.value)])
-  picker.onchange = () => onChange(Number(picker.value))
+  for (const radio of dialog.querySelectorAll<HTMLInputElement>('input[name=color]')) {
+    radio.onchange = () => {
+      $('color-name').textContent = radio.getAttribute('aria-label')
+      onChange(Number(radio.value))
+    }
+  }
 }
 function connectArenaPreview(initial: string) {
   const diagram = $<HTMLCanvasElement>('arena-preview')
@@ -231,23 +233,50 @@ function connectArenaPreview(initial: string) {
     const size = diagram.width, inset = 10, span = size - inset * 2
     ctx.fillStyle = '#0a1826'
     ctx.fillRect(0, 0, size, size)
-    if (map.bowlDepth) {
-      drawArenaFeatures(ctx, map, size / 2, span / (map.half * 2))
-      return
+    ctx.lineWidth = 2
+    if (!map.bowlDepth) {
+      ctx.strokeStyle = '#1e374a'
+      ctx.beginPath()
+      for (let i = 1; i < 8; i++) {
+        const p = inset + i * span / 8
+        ctx.moveTo(p, inset); ctx.lineTo(p, size - inset)
+        ctx.moveTo(inset, p); ctx.lineTo(size - inset, p)
+      }
+      ctx.stroke()
+      ctx.strokeStyle = '#557f96'
+      ctx.strokeRect(inset, inset, span, span)
     }
-    ctx.strokeStyle = '#1e374a'
-    ctx.beginPath()
-    for (let i = 1; i < 8; i++) {
-      const p = inset + i * span / 8
-      ctx.moveTo(p, inset); ctx.lineTo(p, size - inset)
-      ctx.moveTo(inset, p); ctx.lineTo(size - inset, p)
+    const scale = span / (map.half * 2)
+    drawArenaFeatures(ctx, map, size / 2, scale)
+    for (const spawn of map.spawns) {
+      ctx.save()
+      ctx.translate(size / 2 + spawn.x * scale, size / 2 - spawn.z * scale)
+      ctx.rotate(spawn.yaw)
+      ctx.fillStyle = ctx.shadowColor = '#79ecff'
+      ctx.shadowBlur = 8
+      ctx.beginPath()
+      ctx.moveTo(0, -8); ctx.lineTo(6, 6); ctx.lineTo(0, 3); ctx.lineTo(-6, 6)
+      ctx.fill()
+      ctx.restore()
     }
-    ctx.stroke()
-    ctx.strokeStyle = '#557f96'
-    ctx.strokeRect(inset, inset, span, span)
-    drawArenaFeatures(ctx, map, size / 2, span / (map.half * 2))
   }
-  if (select) select.oninput = update
+  if (select) {
+    select.oninput = update
+    for (const button of dialog.querySelectorAll<HTMLButtonElement>('[data-cycle]')) {
+      button.onclick = () => {
+        select.selectedIndex = (select.selectedIndex + Number(button.dataset.cycle) + select.length) % select.length
+        update()
+      }
+    }
+  }
+  update()
+}
+function connectRules(form: HTMLFormElement) {
+  const update = () => {
+    const value = (key: string) => (form.elements.namedItem('rule-' + key) as HTMLInputElement).value
+    $('rules-summary').textContent = `${value('lives')} 条命 · ${value('rounds')} 局 · 尾流 ${value('trailTime')} 秒`
+  }
+  form.oninput = update
   update()
 }
 function offerBenchmarkPreset(form: HTMLFormElement) {
@@ -277,16 +306,38 @@ function offerBenchmarkPreset(form: HTMLFormElement) {
   }
   form.querySelector('.actions')?.prepend(button)
 }
+const SOLO_SETUP = 'deadline/solo/v1'
+function soloSetup() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SOLO_SETUP) ?? 'null')
+    if (saved && ARENAS.some(map => map.id === saved.arena) && Number.isInteger(saved.bots)
+        && saved.bots >= 1 && saved.bots <= 7 && [1, 2, 3].includes(saved.difficulty)) {
+      return { arena: saved.arena, bots: saved.bots, difficulty: saved.difficulty, rules: readRules(saved.rules) }
+    }
+  } catch { /* unavailable storage or obsolete rules */ }
+  return { ...DEFAULT_SOLO, rules: DEFAULT_RULES }
+}
 function setupSolo() {
-  panel('单机对战', lobbyForm(DEFAULT_SOLO.arena, DEFAULT_RULES, DEFAULT_SOLO.bots, DEFAULT_SOLO.difficulty, false, '开始比赛', false, true, preferences.color), 'solo')
-  connectArenaPreview(DEFAULT_SOLO.arena)
+  const setup = soloSetup()
+  panel('单人游戏', lobbyForm(setup.arena, setup.rules, setup.bots, setup.difficulty, false, '开始比赛', false, true, preferences.color), 'solo')
+  connectArenaPreview(setup.arena)
   connectColorPicker(color => { preferences.color = color; save() })
   const form = $<HTMLFormElement>('match-form')
+  connectRules(form)
+  dialog.scrollTop = 0
   offerBenchmarkPreset(form)
+  $('reset-solo').onclick = () => {
+    try { localStorage.removeItem(SOLO_SETUP) } catch { /* private browsing */ }
+    setupSolo()
+  }
+  form.querySelector<HTMLButtonElement>('[type=submit]')?.focus({ preventScroll: true })
   form.onsubmit = event => {
     event.preventDefault()
     const settings = readForm(event.currentTarget as HTMLFormElement)
-    const color = Number($<HTMLSelectElement>('driver-color').value)
+    if (!new URLSearchParams(location.search).has('benchmark')) {
+      try { localStorage.setItem(SOLO_SETUP, JSON.stringify(settings)) } catch { /* private browsing */ }
+    }
+    const color = Number(form.querySelector<HTMLInputElement>('input[name=color]:checked')!.value)
     const botColors = COLORS.map((_, i) => i).filter(i => i !== color)
     const drivers: Driver[] = [{ id: 'me', name: preferences.name, team: 0, color },
       ...Array.from({ length: settings.bots }, (_, i) => ({ id: 'bot-' + i, name: 'AI ' + (i + 1), team: i + 1, color: botColors[i], bot: settings.difficulty }))]
@@ -321,12 +372,12 @@ function openLanes() {
   }
   const code = new URLSearchParams(location.search).get('peer') ?? ''
   panel('局域网联机', `
-    <p class="lan-intro">房主浏览器运行比赛。请连接同一网络，并保持房主页面在前台。</p>
     <label class="field"><span>车手昵称</span><input id="driver-name" type="text" maxlength="20" value="${escape(preferences.name)}"></label>
-    <section class="room-segment"><h3>创建房间</h3><button id="create-room" class="primary" type="button">开房 <span aria-hidden="true">↗</span></button></section>
-    <form id="join-form"><h3>加入房间</h3><div class="fields">
-      <label class="field"><span>房间码或邀请链接</span><input id="room-code" required autocapitalize="off" spellcheck="false" value="${escape(code)}"></label>
-    </div><button class="secondary" type="submit">加入</button></form>`, 'lan')
+    <section class="room-segment"><p>连接同一网络，房主需保持页面在前台。</p><button id="create-room" class="secondary" type="button">创建房间</button></section>
+    <form id="join-form"><label class="field"><span>房间码或邀请链接</span><input id="room-code" required autocapitalize="off" spellcheck="false" value="${escape(code)}"></label>
+      <button class="primary" type="submit">加入房间</button></form>`, 'lan')
+  if (code) $('join-form').querySelector('button')?.focus()
+  else $('create-room').focus()
   const open = (kind: 'create' | 'join') => {
     void audio?.unlock().catch(console.warn)
     preferences.name = $<HTMLInputElement>('driver-name').value.trim() || '车手'
@@ -363,24 +414,24 @@ function showLobby() {
   const data = lobby
   const host = data.host === player
   const own = data.players.find(driver => driver.id === player)
-  const focusedColor = document.activeElement?.id === 'driver-color'
+  const focusedColor = document.activeElement?.matches('input[name=color]')
   const previousForm = $<HTMLFormElement>('match-form')
   const savedForm = host && currentPanel === 'room' && previousForm?.dataset.room === data.code ? previousForm : undefined
   const focusedSetting = savedForm?.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined
   const scrollTop = dialog.scrollTop
   const invite = new URL('?peer=' + code, siteRoot).href
   panel('房间 ' + code.toUpperCase(), `
-    <div class="invite"><div><p>让同一网络的玩家打开邀请地址。</p><output id="invite-link" aria-label="邀请地址">${escape(invite)}</output>
+    <div class="room-overview"><div class="invite"><div><p>扫码加入 · ${data.players.length} / 8 名车手</p><output id="invite-link" aria-label="邀请地址">${escape(invite)}</output>
     <button type="button" id="copy" class="secondary">复制链接</button></div><canvas id="qr" aria-label="扫描加入房间"></canvas></div>
     <div class="players">${data.players.map(p => `<div><i style="--team:${COLORS[p.color ?? p.team]}"></i><b>${escape(p.name)}</b>${p.id === data.host ? '<small>房主</small>' : ''}${data.grouped && (host || p.id === player) ?
-      `<select data-player="${escape(p.id)}" aria-label="队伍">${COLORS.map((_, i) => `<option value="${i}" ${selected(i, p.team)}>队伍 ${i + 1}</option>`).join('')}</select>` : ''}</div>`).join('')}</div>
+      `<select data-player="${escape(p.id)}" aria-label="${escape(p.name)}的队伍">${COLORS.map((_, i) => `<option value="${i}" ${selected(i, p.team)}>队伍 ${i + 1}</option>`).join('')}</select>` : data.grouped ? `<small>队伍 ${p.team + 1}</small>` : ''}</div>`).join('')}</div></div>
     ${own ? colorPicker(own.color ?? own.team, data.players.filter(p => p.id !== player).map(p => p.color ?? p.team)) : ''}
     ${host ? lobbyForm(data.arena, readRules(data.rules), data.bots, data.difficulty, data.grouped, '开始比赛', true, false)
       : `${arenaPreview(data.arena)}<p>等待房主开始比赛</p>`}`, 'room')
   if (savedForm) $<HTMLFormElement>('match-form').replaceWith(savedForm)
   connectArenaPreview(data.arena)
   connectColorPicker(color => { preferences.color = color; save(); connection.send({ kind: 'color', color }) })
-  if (focusedColor) $('driver-color')?.focus()
+  if (focusedColor) dialog.querySelector<HTMLInputElement>('input[name=color]:checked')?.focus()
   drawInviteQr(invite)
   $('copy').onclick = async () => {
     try { await navigator.clipboard.writeText(invite); toast('已复制邀请链接') }
@@ -393,6 +444,9 @@ function showLobby() {
   if (form) {
     form.dataset.room = data.code
     if (!savedForm) offerBenchmarkPreset(form)
+    connectRules(form)
+    const grouped = form.elements.namedItem('grouped') as HTMLInputElement
+    grouped.onchange = () => connection.send({ kind: 'configure', grouped: grouped.checked })
     const apply = () => connection.send({ kind: 'configure', ...readForm(form) })
     $('apply-room').onclick = () => { if (form.reportValidity()) apply() }
     form.onsubmit = event => { event.preventDefault(); connection.send({ kind: 'start', settings: readForm(form) }) }
@@ -750,7 +804,7 @@ function showSettings() {
     const number = () => Number(field.value)
     const output = field.parentElement?.querySelector('output')
     if (output) {
-      output.textContent = field.value
+      output.textContent = sliderText(name, number())
       if (field instanceof HTMLInputElement && field.type === 'range') {
         field.style.setProperty('--range-fill', (number() - Number(field.min)) / (Number(field.max) - Number(field.min)) * 100 + '%')
       }

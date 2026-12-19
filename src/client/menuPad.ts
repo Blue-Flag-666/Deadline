@@ -4,7 +4,7 @@ import { clamp } from '../shared/physics.ts'
 
 function menuControls(scope: HTMLElement) {
   return Array.from(scope.querySelectorAll<HTMLElement>('button, input, select, a[href], summary'))
-    .filter(element => element.getClientRects().length && !element.matches(':disabled,[type=hidden],[tabindex="-1"]'))
+    .filter(element => element.getClientRects().length && !element.matches(':disabled,[type=hidden],[tabindex="-1"],input[type=radio]:not(:checked)'))
 }
 
 function currentMenuControl(controls: HTMLElement[]) {
@@ -33,7 +33,7 @@ export function navigateMenuByKey(event: KeyboardEvent, scope: HTMLElement) {
   const current = currentMenuControl(controls)
   const active = current ?? controls[0]
   if (!active || (confirm && !canConfirm(active))) return
-  if (horizontal && (current instanceof HTMLSelectElement || (current instanceof HTMLInputElement && !canConfirm(current)))) return
+  if (horizontal && (current instanceof HTMLSelectElement || (current instanceof HTMLInputElement && (current.type === 'radio' || !canConfirm(current))))) return
 
   event.preventDefault()
   if (confirm) {
@@ -97,6 +97,13 @@ export class MenuPad {
     if (nudge) {
       const step = direction === 'up' || direction === 'left' ? -1 : 1
       if (direction === 'left' || direction === 'right') {
+        if (active instanceof HTMLInputElement && active.type === 'radio') {
+          const options = Array.from(scope.querySelectorAll<HTMLInputElement>('input[type=radio]:enabled')).filter(input => input.name === active.name)
+          const next = nextControl(options, active, step)
+          focus(next)
+          next.click()
+          return
+        }
         if (active instanceof HTMLSelectElement) {
           const options = Array.from(active.options).filter(option => !option.disabled)
           const selected = options.findIndex(option => option.selected)

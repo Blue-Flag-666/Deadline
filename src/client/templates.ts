@@ -20,19 +20,25 @@ function ruleFields(rules: Rules) {
     const [min, max, step] = RULE_LIMITS[key]
     return `<label class="field"><span>${titles[key]}</span><input type="number" name="rule-${key}" value="${rules[key]}" min="${min}" max="${max}" step="${step === 1 ? 1 : 'any'}" data-pad-step="${step}" required></label>`
   }
-  return `<details><summary>对战规则</summary><div class="fields rule-fields">${(Object.keys(DEFAULT_RULES) as (keyof Rules)[]).map(field).join('')}</div></details>`
+  return `<details class="match-rules"><summary>对战规则 <span id="rules-summary"></span></summary>
+    <div class="fields rule-fields">${(Object.keys(DEFAULT_RULES) as (keyof Rules)[]).map(field).join('')}</div></details>`
 }
 export function colorPicker(color: number, occupied: number[] = []) {
   const names = ['冰蓝', '绯红', '金黄', '紫罗兰', '翡翠绿', '橙焰', '浅蓝', '玫粉']
-  return `<label class="field"><span>车手颜色</span><span class="color-picker"><i id="driver-color-preview" aria-hidden="true" style="--driver-color:${COLORS[color]}"></i>
-    <select name="color" id="driver-color">${COLORS.map((_, i) => `<option value="${i}" ${selected(i, color)} ${occupied.includes(i) ? 'disabled' : ''}>${names[i]}</option>`).join('')}</select></span></label>`
+  return `<div class="color-picker" role="radiogroup" aria-label="车手颜色">
+    <span>车手颜色 <b id="color-name">${names[color]}</b></span>
+    ${COLORS.map((hex, i) => `<input type="radio" name="color" style="--swatch:${hex}" value="${i}"
+      aria-label="${names[i]}" title="${names[i]}${occupied.includes(i) ? ' · 已占用' : ''}"
+      ${checked(i === color)} ${occupied.includes(i) ? 'disabled' : ''}>`).join('')}</div>`
 }
 export function arenaPreview(arena: string, editable = false) {
   const map = ARENAS.find(item => item.id === arena) ?? ARENAS[0]
   const choice = editable
-    ? `<label class="field"><span>赛场</span><select name="arena">${ARENAS.map(a => `<option value="${a.id}" ${selected(a.id, arena)}>${escape(a.name)}</option>`).join('')}</select></label>`
+    ? `<div class="arena-picker"><button type="button" data-cycle="-1" aria-label="上一张赛场">‹</button>
+      <select name="arena" aria-label="赛场">${ARENAS.map(a => `<option value="${a.id}" ${selected(a.id, arena)}>${escape(a.name)}</option>`).join('')}</select>
+      <button type="button" data-cycle="1" aria-label="下一张赛场">›</button></div>`
     : `<h3>${escape(map.name)}</h3>`
-  return `<div class="arena-preview"><canvas id="arena-preview" width="224" height="224" aria-label="${escape(map.name)}俯视图"></canvas>
+  return `<div class="arena-preview"><canvas id="arena-preview" width="336" height="336" aria-label="${escape(map.name)}俯视图"></canvas>
     <div class="arena-info">${choice}<p id="arena-description"></p>
     <div class="arena-legend" aria-hidden="true"><span class="arena-island">障碍</span><span class="arena-ramp">坡道</span></div></div></div>`
 }
@@ -40,15 +46,21 @@ export function lobbyForm(arena: string, rules: Rules, bots: number, difficulty:
   button: string, host: boolean, solo: boolean, color = 0) {
   return `<form id="match-form">
     ${arenaPreview(arena, true)}
-    <div class="fields">
+    <div class="fields match-fields">
       ${solo ? colorPicker(color) : ''}
       ${solo ? '' : `<label class="toggle"><span>多人组队</span><input type="checkbox" name="grouped" ${checked(grouped)}></label>`}
       <label class="field"><span>AI 数量</span><input name="bots" type="number" min="${solo ? 1 : 0}" max="7" step="1" value="${bots}" required></label>
       <label class="field"><span>AI 难度</span><select name="difficulty">${['入门', '标准', '专家'].map((s, i) => `<option value="${i + 1}" ${selected(difficulty, i + 1)}>${s}</option>`).join('')}</select></label>
     </div>
     ${ruleFields(rules)}
-    <div class="actions">${host ? '<button type="button" id="apply-room" class="secondary">保存房间设置</button>' : ''}<button class="primary" type="submit">${button} <span aria-hidden="true">↗</span></button></div>
+    <div class="actions">${host ? '<button type="button" id="apply-room" class="secondary">同步设置</button>' : '<button type="button" id="reset-solo" class="quiet">恢复默认</button>'}<button class="primary" type="submit">${button} <span aria-hidden="true">→</span></button></div>
   </form>`
+}
+export function sliderText(name: string, value: number) {
+  if (['volume', 'scale', 'opacity', 'deadzone'].includes(name)) return Math.round(value * 100) + '%'
+  if (name.endsWith('Sensitivity')) return value + '×'
+  if (name.startsWith('size-')) return value + ' px'
+  return value + '°'
 }
 export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
   const tabs = `<nav class="settings-nav" aria-label="设置分类">${Object.entries({ graphics: '画质与音量', input: '键盘与手柄', touch: '触屏与陀螺仪' }).map(([id, name]) =>
@@ -56,7 +68,7 @@ export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
   const card = (title: string, contents: string) => `<section class="settings-card"><h3>${title}</h3>${contents}</section>`
   const toggle = (name: string, text: string, value: boolean) => `<label class="toggle"><span>${text}</span><input name="${name}" type="checkbox" ${checked(value)}></label>`
   const slider = (name: string, text: string, value: number, lo: number, hi: number, step: number) =>
-    `<label class="field settings-slider"><span>${text}</span><input name="${name}" type="range" value="${value}" min="${lo}" max="${hi}" step="${step}" style="--range-fill:${(value - lo) / (hi - lo) * 100}%"><output>${value}</output></label>`
+    `<label class="field settings-slider"><span>${text}</span><input name="${name}" type="range" value="${value}" min="${lo}" max="${hi}" step="${step}" style="--range-fill:${(value - lo) / (hi - lo) * 100}%"><output>${sliderText(name, value)}</output></label>`
   const choices = (name: string, text: string, value: unknown, values: Record<string, string>) =>
     `<label class="field"><span>${text}</span><select name="${name}">${Object.entries(values).map(([id, label]) =>
       `<option value="${id}" ${selected(String(value), id)}>${label}</option>`).join('')}</select></label>`
