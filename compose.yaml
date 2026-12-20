@@ -1,0 +1,32 @@
+services:
+  game:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    restart: unless-stopped
+    environment:
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-https://sites.b-f.fun}"
+      MAX_ROOMS: "${MAX_ROOMS:-16}"
+      ROOM_CODE: "${ROOM_CODE:-}"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - game
+    environment:
+      DOMAIN: "${DOMAIN:?Set DOMAIN to the public game server hostname}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./server/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  caddy_data:
+  caddy_config:

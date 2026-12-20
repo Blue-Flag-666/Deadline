@@ -1,9 +1,9 @@
 import { SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE } from '../shared/wire.ts'
 import { ROOM_ICE } from '../config/defaults.ts'
+import { randomRoomCode } from '../shared/roomCode.ts'
 import { candidateStage, DirectPeer, observeFamily, type PeerSignal } from './directPeer.ts'
 import { siteRoot } from './site.ts'
 
-export const browserRoomCode = /^[a-f0-9]{16}$/i
 export const ROOM_FULL = 4003
 export const ROOM_UNAVAILABLE = 4004
 
@@ -151,7 +151,7 @@ export function joinBrowserRoom(code: string, onPublicAttempt?: (ipv6: boolean) 
 }
 
 export function hostBrowserRoom() {
-  const code = randomCode(8)
+  const code = randomRoomCode()
   const hostKey = randomCode(16)
   const worker = new Worker(new URL('./room.worker.ts', import.meta.url), { type: 'module' })
   const peers = new Map<string, { link: DirectPeer; close: (shutdown?: boolean) => void }>()

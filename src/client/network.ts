@@ -1,13 +1,16 @@
 import { PHYSICS } from '../config/defaults.ts'
 import type { Driver, Frame, Input } from '../shared/protocol.ts'
-import { SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE, packInput,
+import { COMPACT_FRAME_PROTOCOL, SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE, packInput,
   riderIdentity, TrailAssembly, unpackFrame, unpackRosterFrame } from '../shared/wire.ts'
-import { browserRoomCode, hostBrowserRoom, joinBrowserRoom, ROOM_FULL, ROOM_UNAVAILABLE, type RoomSocket } from './browser-room.ts'
-const BROWSER_SEAT = 'deadline/browser-seat/v1'
+import { hostBrowserRoom, joinBrowserRoom, ROOM_FULL, ROOM_UNAVAILABLE, type RoomSocket } from './browser-room.ts'
+import { roomCodePattern } from '../shared/roomCode.ts'
+import { serverAddress, SERVER_ADDRESS_KEY } from './serverAddress.ts'
+const ROOM_SEAT = 'deadline/room-seat/v2'
 
 export class Connection {
-  socket?: RoomSocket
-  browserCode?: string
+  socket?: RoomSocket | (WebSocket & { family?: string })
+  roomCode?: string
+  server?: string
   private retry?: number
   private reconnectDeadline?: number
   private token?: { code: string; token: string }
@@ -24,52 +27,66 @@ export class Connection {
     private onStatus: (status: string) => void,
     private onLatency: (latency: number) => void,
   ) {}
-  restore(invite: string | null) {
-    let saved: { code?: string; token?: string; browserCode?: string } | null
-    try { saved = JSON.parse(sessionStorage.getItem(BROWSER_SEAT) ?? 'null') }
+  restore(invite: { code: string; server?: string }) {
+    let saved: { code?: string; token?: string; server?: string } | null
+    try { saved = JSON.parse(sessionStorage.getItem(ROOM_SEAT) ?? 'null') }
     catch { return }
-    if (!saved?.code || !saved.token || typeof RTCPeerConnection !== 'function') return
-    if (!saved.browserCode || !browserRoomCode.test(saved.browserCode) || (invite && invite.toLowerCase() !== saved.browserCode)) return
-    this.browserCode = saved.browserCode
+    if (!saved?.code || !saved.token || !roomCodePattern.test(saved.code)) return
+    if ((invite.code || invite.server !== undefined) &&
+        (invite.code.toUpperCase() !== saved.code || invite.server !== saved.server)) return
+    if (!saved.server && typeof RTCPeerConnection !== 'function') return
+    // A resume token is bound to the stored endpoint, never an invitation URL.
+    if (saved.server) {
+      try { this.server = serverAddress(saved.server, location.protocol === 'https:') }
+      catch { return }
+    }
+    this.roomCode = saved.code
     this.token = { code: saved.code, token: saved.token }
     this.closing = false
     this.startReconnectWindow()
     this.connect()
   }
-  open(first: { kind: 'create' | 'join'; code?: string; name: string; color?: number }) {
+  open(first: { kind: 'create' | 'join'; code?: string; name: string; color?: number }, server?: string) {
     this.close()
-    if (typeof RTCPeerConnection !== 'function') throw new Error('此浏览器暂不支持 WebRTC 联机')
+    if ((first.kind === 'join' || first.code) && !roomCodePattern.test(first.code ?? '')) throw new Error('房间号需要 6 位英文字母或数字')
+    if (server === undefined && typeof RTCPeerConnection !== 'function') throw new Error('此浏览器不支持 P2P，请选择独立服务器')
     this.closing = false
     this.previous = first
-    if (first.kind === 'create') {
+    if (server !== undefined) {
+      this.server = serverAddress(server, location.protocol === 'https:')
+      this.roomCode = first.code
+      this.connect()
+    } else if (first.kind === 'create') {
       const host = hostBrowserRoom()
-      this.browserCode = host.code
+      this.roomCode = host.code
       this.connect(host.socket)
-    } else {
-      if (!first.code || !browserRoomCode.test(first.code)) throw new Error('请粘贴邀请链接，或输入 16 位浏览器房间码')
-      this.browserCode = first.code.toLowerCase()
-      this.previous = { ...first, code: first.code.slice(0, 6).toUpperCase() }
+    } else if (first.code) {
+      this.roomCode = first.code
       this.connect()
     }
   }
   private connect(host?: RoomSocket) {
-    if (!this.browserCode) return
+    if (!this.roomCode && !this.server) return
     this.compactInput = false
-    const socket = this.socket = host ?? joinBrowserRoom(this.browserCode, ipv6 => {
+    const socket = this.socket = this.server ? new WebSocket(this.server, COMPACT_FRAME_PROTOCOL) : host ?? joinBrowserRoom(this.roomCode!, ipv6 => {
       if (!this.reconnecting) this.onStatus(ipv6 ? '正在使用 IPv6 重试…' : '正在尝试跨网直连…')
     })
     this.onStatus(this.lostAt ? '正在重连…' : '正在连接…')
+    const timeout = this.server ? window.setTimeout(() => socket.close(), 12_000) : undefined
     const assembly = new TrailAssembly()
     let drivers: Driver[] = []
     socket.addEventListener('open', () => {
+      if (this.socket !== socket) return
       const first = this.token ? { kind: 'resume', ...this.token } : this.previous!
       this.send({ ...first, rosterFrames: true, trailBatches: true, packedTrails: !host })
     })
     socket.addEventListener('message', (event: Event) => {
       if (this.socket !== socket) return
-      const data = JSON.parse(String((event as MessageEvent).data))
+      let data
+      try { data = JSON.parse(String((event as MessageEvent).data)) } catch { socket.close(); return }
+      if (!data || typeof data.kind !== 'string') { socket.close(); return }
       if (data.kind === 'route') {
-        if (!host && (data.family === 'IPv6' || data.family === 'IPv4')) socket.family = data.family
+        if (!this.server && !host && (data.family === 'IPv6' || data.family === 'IPv4')) this.socket.family = data.family
         return
       }
       if (data.kind === 'trail-batch') {
@@ -83,10 +100,17 @@ export class Connection {
         else if (data.trailCount) this.onStatus('已连接')
       }
       if (data.kind === 'joined') {
+        clearTimeout(timeout)
+        if (typeof data.lobby?.code !== 'string' || !roomCodePattern.test(data.lobby.code)
+            || (this.roomCode && data.lobby.code !== this.roomCode)) { socket.close(); return }
+        this.roomCode = data.lobby.code
+        if (this.server) {
+          try { localStorage.setItem(SERVER_ADDRESS_KEY, this.server) } catch { /* private browsing */ }
+        }
         this.compactInput = data.compactInput === true
         this.token = { code: data.lobby.code, token: data.token }
         try {
-          if (!host) sessionStorage.setItem(BROWSER_SEAT, JSON.stringify({ ...this.token, browserCode: this.browserCode }))
+          if (!host) sessionStorage.setItem(ROOM_SEAT, JSON.stringify({ ...this.token, server: this.server }))
         } catch { /* private browsing */ }
         if (!data.lobby.active) this.ready()
       }
@@ -112,10 +136,11 @@ export class Connection {
       this.onMessage(data)
     })
     socket.addEventListener('close', (event: Event) => {
+      clearTimeout(timeout)
       if (this.closing || this.socket !== socket) return
       const code = (event as CloseEvent).code
       if (code === SERVER_SHUTDOWN_CLOSE_CODE || (host && this.token)) {
-        this.expire('房主已关闭服务，房间已结束')
+        this.expire(this.server ? '独立服务器已关闭，房间已结束' : '房主已关闭服务，房间已结束')
         return
       }
       if (code === SEAT_REPLACED_CLOSE_CODE) {
@@ -124,8 +149,9 @@ export class Connection {
       }
       this.latency = undefined
       if (!this.token) {
-        this.onStatus(code === ROOM_FULL ? '房间已满，最多容纳 8 名车手'
-          : code === ROOM_UNAVAILABLE ? '房间不存在或房主离线，请核对房间码'
+        this.onStatus(this.server ? '无法连接独立服务器，请检查地址、端口和证书'
+          : code === ROOM_FULL ? '房间已满，最多容纳 8 名车手'
+          : code === ROOM_UNAVAILABLE ? '房间不存在或房主离线，请核对房间号'
           : host ? '无法开房，请检查网页连接后重试' : '无法直连房主。请尝试切换网络，或连接同一 Wi-Fi 后重试')
         return
       }
@@ -142,7 +168,7 @@ export class Connection {
   private startReconnectWindow() {
     this.lostAt = performance.now()
     clearTimeout(this.reconnectDeadline)
-    this.reconnectDeadline = window.setTimeout(() => this.expire('房主离线，重连时间已过'), PHYSICS.reconnectMs)
+    this.reconnectDeadline = window.setTimeout(() => this.expire('连接中断，重连时间已过'), PHYSICS.reconnectMs)
   }
   private expire(message: string) {
     this.close()
@@ -165,8 +191,9 @@ export class Connection {
     this.socket = undefined
     this.token = undefined
     this.latency = undefined
-    try { sessionStorage.removeItem(BROWSER_SEAT) } catch { /* private browsing */ }
-    this.browserCode = undefined
+    try { sessionStorage.removeItem(ROOM_SEAT) } catch { /* private browsing */ }
+    this.roomCode = undefined
+    this.server = undefined
   }
 }
 

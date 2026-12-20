@@ -16,6 +16,7 @@ import { RaceMetrics, type InputSource } from './client/raceMetrics.ts'
 import { loadArt } from './client/art.ts'
 import { Audio } from './client/audio.ts'
 import { Connection } from './client/network.ts'
+import { roomInvite, SERVER_ADDRESS_KEY } from './client/serverAddress.ts'
 import { MatchWakeLock } from './client/wakeLock.ts'
 import { bindDisplay, prepareOffline, refreshDisplay } from './client/display.ts'
 import { colorPicker, escape, guestBrief, liveTable, lobbyForm, roomRoster, scoreTable, settings, sliderText } from './client/templates.ts'
@@ -143,8 +144,6 @@ let mode: 'menu' | 'solo' | 'local' = 'menu'
 let arena = ARENAS[0]
 let rules: Rules = { ...DEFAULT_RULES }
 let minimumSpeed = rules.minimumSpeed / 3.6
-let roomAvailable = false
-let roomCheck: Promise<void> | undefined
 let lobby: Lobby | undefined
 let player = 'me'
 let frame: Frame | undefined
@@ -192,7 +191,7 @@ function toast(message: string) {
 }
 function status(text: string) {
   if (currentPanel === 'lan') {
-    for (const button of dialog.querySelectorAll<HTMLButtonElement>('#panel-content button')) {
+    for (const button of dialog.querySelectorAll<HTMLButtonElement | HTMLInputElement>('#panel-content :is(button,input)')) {
       button.disabled = connection.joining || connection.reconnecting
     }
   }
@@ -447,47 +446,71 @@ async function solo(start: StartData) {
   finally { if (submit) submit.disabled = false }
 }
 function openLanes() {
-  if (!roomAvailable) {
-    void refreshRoomServer().then(() => {
-      if (mode === 'menu' && !dialog.open) {
-        if (roomAvailable) openLanes()
-        else toast('联机服务无法访问，请检查网络后重试')
-      }
-    })
-    return
-  }
-  const code = new URLSearchParams(location.search).get('peer') ?? ''
+  const invite = roomInvite(new URLSearchParams(location.search))
   panel('多人联机', `
+    <div class="room-modes" role="group" aria-label="联机方式">
+      <button type="button" id="peer-mode">玩家直连 · P2P</button>
+      <button type="button" id="server-mode">独立服务器</button>
+    </div>
     <label class="field"><span>车手昵称</span><input id="driver-name" type="text" maxlength="20" value="${escape(preferences.name)}"></label>
-    <section class="room-segment"><p>局域网内直接连接，跨网时优先尝试 IPv6。房主请保持页面在前台。</p><button id="create-room" class="secondary" type="button">创建房间</button></section>
-    <form id="join-form"><label class="field"><span>房间码或邀请链接</span><input id="room-code" required autocapitalize="off" spellcheck="false" value="${escape(code)}"></label>
-      <button class="primary" type="submit">加入房间</button></form>
-    <p class="room-note">直连可能向对方透露公网 IP。请只和信任的玩家联机。</p>`, 'lan')
-  if (code) $('join-form').querySelector('button')?.focus()
+    <label class="field" id="server-field" hidden><span>服务器地址</span><input id="server-address" type="text" inputmode="url" maxlength="512"
+      placeholder="wss://game.example.com/ws" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+    <form id="join-form">
+      <label class="field"><span>房间号或邀请链接</span><input id="room-code" required autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="2048"></label>
+      <p id="room-help"></p>
+      <div class="room-actions"><button id="create-room" class="secondary" type="button">创建房间</button>
+      <button class="primary" type="submit">加入房间</button></div>
+    </form>
+    <p class="room-note" id="room-note"></p>`, 'lan')
+  const address = $<HTMLInputElement>('server-address')
+  const room = $<HTMLInputElement>('room-code')
+  let dedicated = false
+  function choose(server: boolean) {
+    dedicated = server
+    $('peer-mode').setAttribute('aria-pressed', String(!server))
+    $('server-mode').setAttribute('aria-pressed', String(server))
+    $('server-field').hidden = !server
+    room.placeholder = server ? '自定义 6 位字母或数字，创建时留空随机生成' : '输入 6 位房间号或粘贴邀请链接'
+    $('room-help').textContent = server ? '房间号在当前服务器内有效，创建者离开后比赛可继续。'
+      : '局域网内直接连接，跨网时优先尝试 IPv6。房主请保持页面在前台。'
+    $('room-note').textContent = server ? '请只连接信任的服务器。支持域名、IPv4 和 [IPv6]:端口。'
+      : '直连可能向对方透露公网 IP。请只和信任的玩家联机。'
+    $('status').hidden = true
+  }
+  function fill(link: ReturnType<typeof roomInvite>) {
+    room.value = link.code
+    if (link.server !== undefined) address.value = link.server
+    choose(link.server !== undefined)
+  }
+  try { address.value = localStorage.getItem(SERVER_ADDRESS_KEY) ?? '' } catch { /* private browsing */ }
+  fill(invite)
+  $('peer-mode').onclick = () => choose(false)
+  $('server-mode').onclick = () => { choose(true); address.focus() }
+  room.oninput = () => {
+    if (!room.value.includes('://')) {
+      if (/^[a-z0-9]{6}$/i.test(room.value)) room.value = room.value.toUpperCase()
+      return
+    }
+    try {
+      const link = roomInvite(new URL(room.value.trim()).searchParams)
+      if (link.code) fill(link)
+    } catch { /* incomplete URL */ }
+  }
+  if (invite.code) $('join-form').querySelector<HTMLButtonElement>('button[type=submit]')?.focus()
   else $('create-room').focus()
   const open = (kind: 'create' | 'join') => {
     void audio?.unlock().catch(console.warn)
     preferences.name = $<HTMLInputElement>('driver-name').value.trim() || '车手'
     save()
-    let code = kind === 'join' ? $<HTMLInputElement>('room-code').value.trim() : undefined
-    if (code) {
-      try { code = new URL(code).searchParams.get('peer') ?? code } catch { /* room code */ }
-      code = code.replace(/[\s-]+/g, '')
-    }
+    const code = kind === 'join' || dedicated ? room.value.trim() : undefined
     const first = { kind, ...(code ? { code: code.toUpperCase() } : {}), name: preferences.name, color: preferences.color }
-    try { connection.open(first) } catch (error) { status((error as Error).message) }
+    try { connection.open(first, dedicated ? address.value : undefined) } catch (error) { status((error as Error).message) }
   }
   $('create-room').onclick = () => open('create')
   $<HTMLFormElement>('join-form').onsubmit = event => {
     event.preventDefault()
     open('join')
   }
-}
-function refreshRoomServer() {
-  return roomCheck ??= fetch(new URL('api/server', siteRoot), { cache: 'no-store' }).then(async response => {
-    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return
-    roomAvailable = (await response.json()).roomTransport === 'browser'
-  }).catch(() => {}).finally(() => { roomCheck = undefined })
 }
 function drawInviteQr(link: string) {
   const qr = $<HTMLCanvasElement>('qr')
@@ -497,7 +520,7 @@ function drawInviteQr(link: string) {
   }).catch(console.warn)
 }
 function showLobby() {
-  const code = connection.browserCode
+  const code = connection.roomCode
   if (!lobby || !code) return
   const data = lobby
   const host = data.host === player
@@ -505,17 +528,20 @@ function showLobby() {
   const active = document.activeElement as HTMLElement | null
   const focusedColor = active?.matches('input[name=color]')
   const focusedTeam = active?.dataset.player
-  const fresh = currentPanel !== 'room' || $('room-roster')?.dataset.code !== code
+  const fresh = currentPanel !== 'room' || $('room-roster')?.dataset.code !== code || !!$('match-form') !== host
   $('status').hidden = true
   if (fresh) {
-    const invite = new URL('?peer=' + code, siteRoot).href
-    panel('联机房间', `
+    const server = connection.server
+    const params = new URLSearchParams(server ? { server, room: code } : { peer: code })
+    const invite = new URL('?' + params, siteRoot).href
+    panel(server ? '独立服务器' : '联机房间', `
+      ${server ? `<div class="server-name">${escape(server)}</div>` : ''}
       <div class="room-overview"><div class="room-share">
-        <div class="invite"><canvas id="qr" aria-label="扫描加入房间"></canvas><div><p>房间码 · 扫码加入</p>
-        <strong>${code.toUpperCase().match(/.{4}/g)!.join(' ')}</strong>
+        <div class="invite"><canvas id="qr" aria-label="扫描加入房间"></canvas><div><p>房间号 · 扫码加入</p>
+        <strong>${code}</strong>
         <output id="invite-link" aria-label="邀请地址" hidden>${escape(invite)}</output>
         <div><button type="button" id="copy" class="secondary">复制链接</button>
-        <button type="button" id="copy-code" class="quiet">复制房间码</button></div></div></div>
+        <button type="button" id="copy-code" class="quiet">复制房间号</button></div></div></div>
         <div id="room-color"></div></div><div id="room-roster" data-code="${code}"></div></div>
       ${host ? lobbyForm(data.arena, readRules(data.rules), data.bots, data.difficulty, data.grouped, '开始比赛', true, false)
         : '<div id="guest-settings"></div>'}`, 'room')
@@ -533,7 +559,7 @@ function showLobby() {
       }
     }
     copy('copy', invite)
-    copy('copy-code', code.toUpperCase())
+    copy('copy-code', code)
     if (host) {
       const form = $<HTMLFormElement>('match-form')
       connectArenaPreview(data.arena)
@@ -575,13 +601,25 @@ function showLobby() {
 }
 const connection = new Connection(message => {
   switch (message.kind) {
-    case 'joined': player = message.id; lobby = message.lobby; if (!lobby!.active) showLobby(); break
+    case 'joined': {
+      // Consume the invitation so a later room in this tab can resume on refresh.
+      const url = new URL(location.href)
+      if (url.searchParams.has('peer') || url.searchParams.has('server')) {
+        for (const key of ['peer', 'room', 'server']) url.searchParams.delete(key)
+        history.replaceState(history.state, '', url)
+      }
+      player = message.id
+      lobby = message.lobby
+      if (!lobby!.active) showLobby()
+      break
+    }
     case 'lobby': {
+      const previousHost = lobby?.host
       lobby = message.lobby
       if (!lobby!.active) {
         pendingStart = undefined
         if (mode !== 'menu') returnToLobby(); else showLobby()
-      }
+      } else if (currentPanel === 'result' && previousHost !== player && lobby!.host === player) result()
       break
     }
     case 'started': {
@@ -882,10 +920,10 @@ function returnToLobby() { teardown(); showLobby() }
 function pause() {
   if (mode === 'menu') return
   panel(mode === 'solo' ? '比赛暂停' : '比赛菜单', `
-    <div class="match-caption">${escape(arena.name)} · 第 ${frame?.round ?? 1} / ${rules.rounds} 局${mode === 'local' ? ' · 联机比赛继续进行' : ''}</div>
+    <div class="match-caption">${escape(arena.name)} · 第 ${Number(frame?.round ?? 1)} / ${rules.rounds} 局${mode === 'local' ? ' · 联机比赛继续进行' : ''}</div>
     <div class="actions">
     <button id="continue" type="button" class="primary">继续比赛</button><button id="race-config" type="button" class="secondary">设置</button>
-    <button id="quit" type="button" class="quiet">${mode === 'local' && lobby?.host === player ? '解散房间' : '离开比赛'}</button></div>
+    <button id="quit" type="button" class="quiet">${mode === 'local' && !connection.server && lobby?.host === player ? '解散房间' : '离开比赛'}</button></div>
     <div class="pause-tools"><button id="pause-board" type="button" class="secondary">战况</button>
       <button id="pause-report" type="button" class="secondary">下载性能记录</button></div>`, 'pause')
   if (!awakeButton.hidden) $('pause-report').after(awakeButton)
@@ -945,14 +983,14 @@ function result() {
   const host = mode === 'local' && lobby?.host === player
   const restart = mode === 'solo' ? soloMatch : undefined
   const grouped = !!lobby?.grouped
-  panel(title, `<div class="match-caption">${escape(arena.name)} · ${grouped ? '组队对战' : '自由混战'} · 共 ${frame.round} 局</div>
+  panel(title, `<div class="match-caption">${escape(arena.name)} · ${grouped ? '组队对战' : '自由混战'} · 共 ${Number(frame.round)} 局</div>
     ${scoreTable(frame, player, grouped)}
     <div class="actions">
       ${restart || host ? `<button id="rematch" type="button" class="primary">${restart ? '再来一场' : '返回房间'}</button>`
         : '<span class="guest-wait">等待房主返回房间</span>'}
       ${restart ? '<button id="change-match" type="button" class="secondary">调整规则</button>' : ''}
       <button id="result-report" type="button" class="secondary">下载性能记录</button>
-      <button id="back-home" type="button" class="quiet">${host ? '解散房间' : '返回主菜单'}</button>
+      <button id="back-home" type="button" class="quiet">${host && !connection.server ? '解散房间' : '返回主菜单'}</button>
     </div>`, 'result')
   updateTouch()
   dialog.scrollTop = 0
@@ -1334,7 +1372,7 @@ function updateBoard() {
   if (!frame) return
   const inMenu = currentPanel === 'standings'
   const caption = `第 ${frame.round} / ${rules.rounds} 局${mode === 'local' && inMenu ? ' · 联机比赛继续进行' : ''}`
-  const html = `<div class="match-caption">${caption}</div>${liveTable(frame, player, lobby)}`
+  const html = `<div class="match-caption">${escape(caption)}</div>${liveTable(frame, player, lobby)}`
   if (lastBoard === html) return
   const host = inMenu ? $('menu-board') : liveBoard
   host.innerHTML = html
@@ -1882,13 +1920,9 @@ document.addEventListener('visibilitychange', () => {
 })
 // Some mobile audio sessions require a fresh gesture after an interruption.
 for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, () => audio?.resumeIfNeeded())
-void refreshRoomServer().then(() => {
-  if (!roomAvailable || mode !== 'menu' || dialog.open) return
-  const params = new URLSearchParams(location.search)
-  const invite = params.get('peer')
-  if (invite) openLanes()
-  connection.restore(invite)
-})
+const initialInvite = roomInvite(new URLSearchParams(location.search))
+if (initialInvite.code || initialInvite.server !== undefined) openLanes()
+connection.restore(initialInvite)
 const artReady = loadArt().then(art => {
   audio = new Audio(art, preferences)
   // Let the browser transfer the two GLBs while it parses the engine.

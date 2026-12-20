@@ -6,7 +6,7 @@ let rooms: ReturnType<typeof createRoomRuntime> | undefined
 self.onmessage = ({ data: options, ports: [port] }: MessageEvent) => {
   if (!port) return
   const local = typeof options?.code === 'string'
-  rooms ??= createRoomRuntime({ roomCode: options.code.slice(0, 6).toUpperCase() })
+  rooms ??= createRoomRuntime({ roomCode: options.code })
   const handlers = new Map<string, (message?: string) => void>()
   let queued = 0
   let buffered = 0

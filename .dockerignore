@@ -1,0 +1,9 @@
+*
+!package.json
+!server
+server/*
+!server/index.mjs
+!src
+src/*
+!src/config
+!src/shared

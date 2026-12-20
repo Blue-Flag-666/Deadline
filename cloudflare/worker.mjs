@@ -1,5 +1,5 @@
 const base = '/deadline'
-const roomPath = /^\/deadline\/api\/signal\/([0-9a-f]{16})$/
+const roomPath = /^\/deadline\/api\/signal\/([a-zA-Z0-9]{6})$/
 
 // Cloudflare routes the handshake and ICE candidates. Match traffic stays peer-to-peer.
 export class RoomSignal {
@@ -59,15 +59,13 @@ export default {
       return Response.redirect(url, 308)
     }
     if (!url.pathname.startsWith(base + '/')) return new Response('Not found', { status: 404 })
-    if (url.pathname === base + '/api/server') {
-      return Response.json({ roomTransport: 'browser' }, { headers: { 'Cache-Control': 'no-store' } })
-    }
     const signal = roomPath.exec(url.pathname)
     if (signal) {
       if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('WebSocket required', { status: 426 })
       if (request.headers.get('Origin') !== url.origin) return new Response('Forbidden', { status: 403 })
-      return env.ROOM_SIGNAL.getByName(signal[1]).fetch(request)
+      return env.ROOM_SIGNAL.getByName(signal[1].toUpperCase()).fetch(request)
     }
+    if (url.pathname.startsWith(base + '/api/')) return new Response('Not found', { status: 404 })
     url.pathname = url.pathname.slice(base.length)
     if (url.pathname === '/') url.pathname = '/index.html'
     if (url.pathname.endsWith('.glb') && !request.headers.has('Range') && ['GET', 'HEAD'].includes(request.method)) {

@@ -21,10 +21,10 @@ export function liveTable(frame: Frame, player: string, lobby?: Lobby) {
     const offline = lobby?.players.some(p => p.id === r.id && p.offline)
     const state = offline ? '重连中' : r.alive ? '在场' : r.lives ? '复活中' : '已淘汰'
     return `<tr class="${r.id === player ? 'own-score' : ''}">
-      ${grouped ? `<td>${r.team + 1} 队</td>` : ''}
+      ${grouped ? `<td>${Number(r.team) + 1} 队</td>` : ''}
       <th scope="row">${scoreDriver(r, player)}</th>
       <td class="${offline ? 'pending' : r.alive ? 'racing' : ''}">${state}</td>
-      <td>${r.lives}</td><td>${r.kills}</td><td>${frame.scores[r.team]}</td></tr>`
+      <td>${Number(r.lives)}</td><td>${Number(r.kills)}</td><td>${Number(frame.scores[r.team])}</td></tr>`
   }).join('')
   return `<table class="live-table"><thead><tr>${grouped ? '<th>队伍</th>' : ''}<th class="names">车手</th>
     <th>状态</th><th>生命</th><th>击杀</th><th>胜局</th></tr></thead><tbody>${rows}</tbody></table>`
@@ -38,10 +38,10 @@ export function scoreTable(frame: Frame, player: string, grouped: boolean) {
     const members = frame.riders.filter(rider => rider.team === Number(team))
     const local = members.some(rider => rider.id === player)
     const names = members.map(rider => scoreDriver(rider, player)).join('')
-    const kills = members.reduce((sum, rider) => sum + rider.kills, 0)
+    const kills = members.reduce((sum, rider) => sum + Number(rider.kills), 0)
     return `<tr class="${local ? 'own-score' : ''}"><td class="score-rank${rank === 1 ? ' leader' : ''}">${rank}</td>
       <th scope="row">${grouped ? `<strong>队伍 ${Number(team) + 1}</strong>` : ''}<div class="score-members">${names}</div></th>
-      <td>${kills}</td><td>${points}</td></tr>`
+      <td>${kills}</td><td>${Number(points)}</td></tr>`
   }).join('')
   return `<table class="scores"><thead><tr><th>名次</th><th>${grouped ? '队伍' : '车手'}</th><th>击杀</th><th>胜局</th></tr></thead>
     <tbody>${rows}</tbody></table>`
@@ -62,7 +62,7 @@ export function roomRoster(room: Lobby, player: string) {
     const team = !room.grouped ? '' : room.host === player || you
       ? `<select data-player="${escape(p.id)}" aria-label="${name}的队伍">${COLORS.map((_, i) =>
         `<option value="${i}" ${selected(i, p.team)}>队伍 ${i + 1}</option>`).join('')}</select>`
-      : `<small class="seat-team">队伍 ${p.team + 1}</small>`
+      : `<small class="seat-team">队伍 ${Number(p.team) + 1}</small>`
     return `<div style="--team:${COLORS[p.color ?? p.team]}" class="${you ? 'own-seat' : ''} ${p.offline ? 'offline' : ''}">
       <i></i><b title="${name}">${name}</b>${role ? `<small>${role}</small>` : ''}${team}</div>`
   }).join('')
@@ -117,7 +117,7 @@ export function lobbyForm(arena: string, rules: Rules, bots: number, difficulty:
     <div class="fields match-fields">
       ${solo ? colorPicker(color) : ''}
       ${solo ? '' : `<label class="toggle"><span>多人组队</span><input type="checkbox" name="grouped" ${checked(grouped)}></label>`}
-      <label class="field"><span>AI 数量</span><input name="bots" type="number" min="${solo ? 1 : 0}" max="7" step="1" value="${bots}" required></label>
+      <label class="field"><span>AI 数量</span><input name="bots" type="number" min="${solo ? 1 : 0}" max="7" step="1" value="${Number(bots)}" required></label>
       <label class="field"><span>AI 难度</span><select name="difficulty">${difficulties.map((s, i) => `<option value="${i + 1}" ${selected(difficulty, i + 1)}>${s}</option>`).join('')}</select></label>
     </div>
     ${ruleFields(rules)}

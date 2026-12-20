@@ -12,6 +12,7 @@ const entry = new URL(process.env.DEADLINE_STATIC_TEST_URL ?? 'https://sites.b-f
 if (!entry.pathname.endsWith('/')) entry.pathname += '/'
 const entryUrl = entry.href
 const browserRoom = process.env.DEADLINE_BROWSER_ROOM_TEST === '1'
+const server = process.env.DEADLINE_GAME_SERVER
 const profile = await mkdtemp(join(tmpdir(), 'deadline-chrome-'))
 async function reservePort() {
   for (;;) {
@@ -219,15 +220,18 @@ try {
     assert.deepEqual(actual, ['vector', 'rider'].map(name => new URL('art/models/' + name + '.glb', entryUrl).pathname))
   }
   await checkModels()
-  if (browserRoom) {
+  if (browserRoom || server) {
     await evaluate("document.querySelector('#lan').click(); true")
     await eventually(() => evaluate("!!document.querySelector('#create-room')"), 'browser room controls')
+    if (server) await evaluate(`document.querySelector('#server-mode').click(); document.querySelector('#server-address').value=${JSON.stringify(server)}; true`)
     await evaluate("document.querySelector('#create-room').click(); true")
     const invite = await eventually(() => evaluate("document.querySelector('#invite-link')?.value"), 'browser host creates room').catch(async error => {
       console.error('Host room', await evaluate("document.querySelector('#status')?.textContent"), errors)
       throw error
     })
-    assert.match(invite, /\/deadline\/\?peer=[0-9a-f]{16}$/)
+    const params = new URL(invite).searchParams
+    assert.match(params.get(server ? 'room' : 'peer'), /^[0-9A-Z]{6}$/)
+    assert.equal(params.has('server'), !!server)
     const device = await (await fetch(debug + '/json/new?about:blank', { method: 'PUT' })).json()
     secondSocket = new WebSocket(device.webSocketDebuggerUrl)
     await once(secondSocket, 'open')
@@ -235,22 +239,30 @@ try {
     await guest.send('Runtime.enable')
     await guest.send('Page.enable')
     await guest.send('Page.navigate', { url: invite })
-    await eventually(() => guest.evaluate("document.querySelector('#room-code')?.value.length === 16"), 'invite prefills browser room')
+    await eventually(() => guest.evaluate("document.querySelector('#room-code')?.value.length === 6"), 'invite prefills browser room')
+    if (server) assert.equal(await guest.evaluate("document.querySelector('#server-address').value"), params.get('server'))
     await guest.evaluate("document.querySelector('#driver-name').value='Guest'; document.querySelector('#join-form').requestSubmit(); true")
     await eventually(() => evaluate("document.querySelectorAll('.players > div').length === 2"), 'guest joins browser room')
+    if (server) await evaluate("document.querySelector('[name=rule-rounds]').value='1'; true")
     await evaluate("document.querySelector('#match-form').requestSubmit(); true")
     await eventually(() => guest.evaluate("document.querySelector('#hud')?.hidden === false"), 'browser host starts race')
     await guest.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87 })
-    await eventually(() => guest.evaluate("Number(document.querySelector('#speed').textContent) > 72"), 'guest drives through WebRTC')
-    await eventually(() => guest.evaluate("/ms$/.test(document.querySelector('#stats').textContent)"), 'WebRTC RTT')
+    await eventually(() => guest.evaluate("Number(document.querySelector('#speed').textContent) > 72"), 'guest drives')
+    await eventually(() => guest.evaluate("/ms$/.test(document.querySelector('#stats').textContent)"), 'room RTT')
     await guest.send('Page.reload')
     await eventually(() => guest.evaluate("document.querySelector('#hud')?.hidden === false"), 'browser room seat restored after reload')
     await send('Page.bringToFront')
     await evaluate("document.querySelector('#pause').click(); document.querySelector('#quit').click(); true")
-    await eventually(() => guest.evaluate("document.querySelector('#hud')?.hidden === true"), 'host closes browser room')
+    if (server) {
+      await guest.send('Page.bringToFront')
+      await eventually(() => guest.evaluate("!!document.querySelector('#rematch')"), 'remaining player can reset the room')
+      await guest.evaluate("document.querySelector('#rematch').click(); true")
+      await eventually(() => guest.evaluate("!!document.querySelector('#match-form')"), 'room ownership transferred')
+      await guest.evaluate("document.querySelector('#close-panel').click(); true")
+    } else await eventually(() => guest.evaluate("document.querySelector('#hud')?.hidden === true"), 'host closes browser room')
     assert.deepEqual(errors, [])
     assert.deepEqual(guest.errors, [])
-    console.log('Browser room smoke passed: create, invite, WebRTC race, seat resume and host close.')
+    console.log(server ? 'Dedicated server smoke passed with seat recovery and host transfer.' : 'P2P room smoke passed.')
   } else if (duration) {
     console.log('Renderer', await evaluate("[document.querySelector('#world').dataset.runtime,JSON.parse(document.querySelector('#world').dataset.gpu)]"))
     await benchmark(send, evaluate)

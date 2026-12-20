@@ -1,5 +1,6 @@
 import { ARENAS } from './maps.ts'
 import { Match } from './simulation.ts'
+import { randomRoomCode, roomCodePattern } from './roomCode.ts'
 import { COMPACT_FRAME_PROTOCOL, packFrame, packRosterFrame, SEAT_REPLACED_CLOSE_CODE, splitFrame, TRAILS_PER_BATCH, unpackInput } from './wire.ts'
 import { COLORS, DEFAULT_ROOM, PHYSICS, TICK_HZ, SNAPSHOT_HZ, PEER_SNAPSHOT_HZ, readRules } from '../config/defaults.ts'
 
@@ -19,7 +20,10 @@ function settings(room, data) {
 }
 
 export function createRoomRuntime(options = {}) {
-  const { defaults = DEFAULT_ROOM, configure = {}, setTimerPrecision = () => {}, roomCode = '' } = options
+  const { defaults = DEFAULT_ROOM, configure = {}, setTimerPrecision = () => {},
+    dedicated = false, maxRooms = Infinity } = options
+  const roomCode = (options.roomCode ?? '').trim().toUpperCase()
+  if (roomCode && !roomCodePattern.test(roomCode)) throw new Error('ROOM_CODE 需要 6 位英文字母或数字')
   const defaultRoom = { ...defaults }
   settings(defaultRoom, configure)
   const rooms = new Map()
@@ -60,7 +64,9 @@ export function createRoomRuntime(options = {}) {
     room.players.delete(seat.driver.id)
     room.match?.withdraw(seat.driver.id)
     if (!room.players.size) { rooms.delete(room.code); return }
-    if (seat.driver.id === room.host) room.host = room.players.keys().next().value
+    if (seat.driver.id === room.host) {
+      room.host = [...room.players.values()].find(p => p.client)?.driver.id ?? room.players.keys().next().value
+    }
     announce(room)
   }
   function connect(client) {
@@ -69,7 +75,7 @@ export function createRoomRuntime(options = {}) {
       if (shuttingDown) return
       try {
         const data = JSON.parse(buffer.toString())
-        if (data.kind === 'create' && !client.local) throw new Error('只有房主可以创建房间')
+        if (data.kind === 'create' && !client.local && !dedicated) throw new Error('只有房主可以创建房间')
         const { room, seat } = client
         if (data.kind === 'ping') { send(client, { kind: 'pong', at: data.at }); return }
         if (data.kind === 'create' || data.kind === 'join' || data.kind === 'resume') {
@@ -84,23 +90,32 @@ export function createRoomRuntime(options = {}) {
             attach(existing, existingSeat, client)
             return
           }
-          let target = rooms.get(String(data.code).toUpperCase())
-          if (data.kind === 'create') {
-            let code
-            if (roomCode && rooms.has(roomCode)) throw new Error('房间已经创建')
-            do { code = roomCode || randomHex(3).toUpperCase() } while (rooms.has(code))
+          const raw = data.code ?? ''
+          if (typeof raw !== 'string' || (raw && !roomCodePattern.test(raw))) throw new Error('房间号需要 6 位英文字母或数字')
+          const requested = raw.toUpperCase()
+          const name = typeof data.name === 'string' ? data.name.trim().slice(0, 20) : ''
+          if (dedicated && roomCode && requested !== roomCode) throw new Error('此服务器使用固定房间号，请向服主确认')
+          let target = rooms.get(requested)
+          // A fixed server room opens on first join and is reclaimed when empty.
+          if (data.kind === 'create' || (dedicated && roomCode && !target)) {
+            let code = roomCode || requested
+            if (code && rooms.has(code)) throw new Error('房间号已被占用，请换一个或直接加入')
+            if (rooms.size >= maxRooms) throw new Error('服务器房间已满，请稍后再试')
+            if (!code) {
+              do { code = randomRoomCode() } while (rooms.has(code))
+            }
             target = { ...defaultRoom, code, players: new Map() }
             settings(target, data)
             rooms.set(code, target)
           }
-          if (!target) throw new Error('房间不存在，请检查房间码')
+          if (!target) throw new Error('房间不存在，请检查房间号')
           if (target.match) throw new Error('比赛已开始，请等待房主返回房间')
           if (target.players.size >= 8) throw new Error('房间已满，最多容纳 8 名车手')
           const id = randomHex(6)
           const position = [...Array(8).keys()].find(team => ![...target.players.values()].some(p => p.driver.team === team)) ?? 0
           const usedColors = new Set([...target.players.values()].map(p => p.driver.color))
           const color = validColor(data.color) && !usedColors.has(data.color) ? data.color : colorSlots.find(index => !usedColors.has(index))
-          const nextSeat = { driver: { id, name: String(data.name ?? '').trim().slice(0, 20) || '车手', team: position, color },
+          const nextSeat = { driver: { id, name: name || '车手', team: position, color },
             token: randomHex(24), lastTrail: 0, lastEvent: 0 }
           target.host ??= id
           target.players.set(id, nextSeat)

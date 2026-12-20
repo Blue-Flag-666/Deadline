@@ -1,7 +1,46 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import test from 'node:test'
+import WebSocket from 'ws'
+import { createDeadlineServer } from '../server/index.mjs'
 import { candidateStage } from '../src/client/directPeer.ts'
-import { packRosterFrame, splitFrame, TrailAssembly, TRAILS_PER_BATCH, unpackRosterFrame } from '../src/shared/wire.ts'
+import { serverAddress } from '../src/client/serverAddress.ts'
+import { COMPACT_FRAME_PROTOCOL, packRosterFrame, splitFrame, TrailAssembly, TRAILS_PER_BATCH, unpackRosterFrame } from '../src/shared/wire.ts'
+
+async function dedicated(t, options) {
+  const { server, close } = createDeadlineServer(options)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(close)
+  const address = serverAddress('127.0.0.1:' + server.address().port, false)
+  return async (kind, code) => {
+    const ws = new WebSocket(address, COMPACT_FRAME_PROTOCOL)
+    await once(ws, 'open')
+    const reply = once(ws, 'message')
+    ws.send(JSON.stringify({ kind, code }))
+    return JSON.parse((await reply)[0])
+  }
+}
+
+test('dedicated rooms isolate custom and generated six-character codes', { timeout: 5000 }, async t => {
+  const enter = await dedicated(t, { maxRooms: 2 })
+  assert.equal((await enter('create', '00abc9')).lobby.code, '00ABC9')
+  assert.equal((await enter('create', '00ABC9')).kind, 'error')
+  assert.equal((await enter('join', '00ABC9')).lobby.players.length, 2)
+  assert.equal((await enter('create', '123456abcdef1234')).kind, 'error')
+  const other = await enter('create')
+  assert.match(other.lobby.code, /^[A-Z0-9]{6}$/)
+  assert.equal(other.lobby.players.length, 1)
+  assert.equal((await enter('create')).kind, 'error')
+})
+
+test('a fixed server opens its configured room on first join', { timeout: 5000 }, async t => {
+  const enter = await dedicated(t, { roomCode: '001234' })
+  assert.equal((await enter('create', '123456')).kind, 'error')
+  const owner = await enter('join', '001234')
+  assert.equal(owner.lobby.host, owner.id)
+  assert.equal((await enter('join', '001234')).lobby.players.length, 2)
+})
 
 test('rooms prefer LAN then IPv6 and isolate IPv6 retries from IPv4 and relay candidates', () => {
   const stage = (ip, type = 'host', retry = false) => candidateStage(`candidate:1 1 udp 2113937151 ${ip} 43210 typ ${type}`, retry)
