@@ -308,6 +308,7 @@ td button { width: 100%; text-align: left; padding: 7px }
 .room-segment, #join-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 14px }
 .room-segment { align-items: center; padding: 16px 0; border-block: 1px solid #294453; margin: 16px 0 }
 .room-segment p { margin: 0; color: #bed1dc; font-size: 14px }
+.room-note { margin: 12px 0 0; color: #a9bfcd; font-size: 13px; line-height: 1.5 }
 #join-form button, .room-segment button { font-size: 14px; min-height: 42px }
 .room-overview { align-items: start; grid-template-columns: minmax(333px, .74fr) 1fr; margin-bottom: 19px }
 .room-share { display: grid; gap: 12px }

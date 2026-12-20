@@ -1,4 +1,6 @@
 import { SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE } from '../shared/wire.ts'
+import { ROOM_ICE } from '../config/defaults.ts'
+import { candidateStage, DirectPeer, type PeerSignal } from './directPeer.ts'
 import { siteRoot } from './site.ts'
 
 export const browserRoomCode = /^[a-f0-9]{16}$/i
@@ -24,38 +26,15 @@ export class RoomSocket extends EventTarget {
   }
 }
 
-type Signal = { type: 'ready' | 'guest' | 'offer' | 'answer' | 'unavailable' | 'full'; id?: string; sdp?: string }
+type Signal = ({ type: 'ready' | 'guest' | 'unavailable' | 'full'; trickle?: boolean } | PeerSignal) & { id?: string }
 const matchChannel = 'deadline'
 const randomCode = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, '0')).join('')
 function signalSocket(code: string, hostKey?: string) {
   const url = new URL('api/signal/' + code, siteRoot)
   url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
   if (hostKey) url.searchParams.set('host', hostKey)
+  else url.searchParams.set('ice', '1')
   return new WebSocket(url)
-}
-
-function localDescription(sdp: string) {
-  return sdp.split(/\r?\n/).filter(line => {
-    if (!line.startsWith('a=candidate:')) return true
-    const fields = line.split(/ +/)
-    const address = fields[4] ?? ''
-    return fields[7] === 'host' && /^(?:[\w-]+\.local$|10\.|127\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|f[cd][0-9a-f]{2}:|fe[89ab][0-9a-f]:|::1$)/i.test(address)
-  }).join('\r\n')
-}
-
-async function gather(peer: RTCPeerConnection, description: RTCSessionDescriptionInit) {
-  await peer.setLocalDescription(description)
-  if (peer.iceGatheringState !== 'complete') {
-    await new Promise<void>(resolve => {
-      const finish = () => { clearTimeout(timer); peer.removeEventListener('icegatheringstatechange', changed); resolve() }
-      const changed = () => { if (peer.iceGatheringState === 'complete') finish() }
-      const timer = window.setTimeout(finish, 3500)
-      peer.addEventListener('icegatheringstatechange', changed)
-      changed()
-    })
-  }
-  if (!peer.localDescription?.sdp) throw new Error('无法交换局域网连接信息')
-  return localDescription(peer.localDescription.sdp)
 }
 
 function peerState(peer: RTCPeerConnection, close: () => void) {
@@ -88,34 +67,42 @@ function receiveChannel(channel: RTCDataChannel, receive: (text: string) => void
   }
 }
 
-export function joinBrowserRoom(code: string) {
+export function joinBrowserRoom(code: string, onPublicAttempt?: () => void) {
   const signaling = signalSocket(code)
-  const peer = new RTCPeerConnection({ iceServers: [] })
+  let link: DirectPeer | undefined
   let channel: RTCDataChannel | undefined
-  let acceptedOffer = false
   const socket = new RoomSocket(text => {
     if (channel?.readyState !== 'open' || channel.bufferedAmount > 96_000) return
     try { sendChannel(channel, text) } catch { socket.close() }
-  }, () => { clearTimeout(timeout); signaling.close(); peer.close() })
-  const timeout = window.setTimeout(() => socket.close(), 10_000)
-  peerState(peer, () => socket.close())
+  }, () => { clearTimeout(timeout); signaling.close(); link?.finish(); link?.rtc.close() })
+  const timeout = window.setTimeout(() => socket.close(), ROOM_ICE.connectTimeoutMs)
   signaling.onclose = () => { if (socket.readyState === WebSocket.CONNECTING) socket.close() }
   signaling.onmessage = async ({ data }) => {
+    if (socket.readyState !== WebSocket.CONNECTING) return
     const signal = JSON.parse(data) as Signal
     if (signal.type === 'full') { socket.close(ROOM_FULL); return }
     if (signal.type === 'unavailable') { socket.close(ROOM_UNAVAILABLE); return }
-    if (signal.type !== 'offer' || !signal.sdp || acceptedOffer) return
-    acceptedOffer = true
+    if (signal.type === 'ice') { link?.add(signal.candidate); return }
+    if (signal.type !== 'offer' || !signal.sdp || link) return
     try {
-      await peer.setRemoteDescription({ type: 'offer', sdp: localDescription(signal.sdp) })
-      const sdp = await gather(peer, await peer.createAnswer())
-      if (signaling.readyState === WebSocket.OPEN) signaling.send(JSON.stringify({ type: 'answer', sdp }))
+      link = new DirectPeer(signal.trickle === true, message => {
+        if (signaling.readyState !== WebSocket.OPEN) return
+        signaling.send(JSON.stringify(message))
+        if (onPublicAttempt && message.type === 'ice' && candidateStage(message.candidate) > 0) {
+          onPublicAttempt()
+          onPublicAttempt = undefined
+        }
+      })
+      peerState(link.rtc, () => socket.close())
+      link.rtc.ondatachannel = receive
+      await link.accept('offer', signal.sdp)
+      await link.publish('answer')
     } catch { socket.close() }
   }
-  peer.ondatachannel = ({ channel: next }) => {
+  function receive({ channel: next }: RTCDataChannelEvent) {
     if (channel || next.label !== matchChannel) { next.close(); return }
     channel = next
-    channel.onopen = () => { clearTimeout(timeout); socket.open(); signaling.close() }
+    channel.onopen = () => { clearTimeout(timeout); link?.finish(); socket.open(); signaling.close() }
     channel.onclose = () => socket.close()
     receiveChannel(channel, text => {
       if (text.startsWith('!')) socket.close(Number(text.slice(1)))
@@ -129,7 +116,7 @@ export function hostBrowserRoom() {
   const code = randomCode(8)
   const hostKey = randomCode(16)
   const worker = new Worker(new URL('./room.worker.ts', import.meta.url), { type: 'module' })
-  const peers = new Map<string, { peer: RTCPeerConnection; close: (shutdown?: boolean) => void }>()
+  const peers = new Map<string, { link: DirectPeer; close: (shutdown?: boolean) => void }>()
   const own = new MessageChannel()
   let signaling: WebSocket
   let retry = 0
@@ -153,9 +140,10 @@ export function hostBrowserRoom() {
       if (signal.type === 'ready') { clearTimeout(delay); socket.open(); return }
       if (!signal.id) return
       const { id } = signal
+      if (signal.type === 'ice') { peers.get(id)?.link.add(signal.candidate); return }
       if (signal.type === 'answer' && signal.sdp) {
         const pending = peers.get(id)
-        try { await pending?.peer.setRemoteDescription({ type: 'answer', sdp: localDescription(signal.sdp) }) }
+        try { await pending?.link.accept('answer', signal.sdp) }
         catch { pending?.close() }
         return
       }
@@ -165,12 +153,16 @@ export function hostBrowserRoom() {
         return
       }
       const endpoint = signaling
-      const peer = new RTCPeerConnection({ iceServers: [] })
+      const link = new DirectPeer(signal.trickle === true, message => {
+        if (endpoint.readyState === WebSocket.OPEN && peers.has(id)) endpoint.send(JSON.stringify({ ...message, id }))
+      })
+      const peer = link.rtc
       const channel = peer.createDataChannel(matchChannel)
       let port: MessagePort | undefined
       const close = (shutdown = false) => {
         if (!peers.delete(id)) return
         clearTimeout(timeout)
+        link.finish()
         if (shutdown && channel.readyState === 'open') {
           try { channel.send('!' + SERVER_SHUTDOWN_CLOSE_CODE) } catch { /* peer already gone */ }
           window.setTimeout(() => peer.close(), 250)
@@ -178,14 +170,15 @@ export function hostBrowserRoom() {
         port?.postMessage({ close: true })
         port?.close()
       }
-      const timeout = window.setTimeout(close, 10_000)
-      peers.set(id, { peer, close })
+      const timeout = window.setTimeout(close, ROOM_ICE.connectTimeoutMs)
+      peers.set(id, { link, close })
       peerState(peer, close)
       channel.onclose = () => close()
       channel.onopen = () => {
         clearTimeout(timeout)
-        const link = new MessageChannel()
-        port = link.port1
+        link.finish()
+        const bridge = new MessageChannel()
+        port = bridge.port1
         port.onmessage = ({ data: outgoing }) => {
           if (outgoing.close) {
             if (outgoing.close === SEAT_REPLACED_CLOSE_CODE && channel.readyState === 'open') {
@@ -200,14 +193,10 @@ export function hostBrowserRoom() {
         }
         channel.bufferedAmountLowThreshold = 16_000
         channel.onbufferedamountlow = () => port?.postMessage({ buffered: channel.bufferedAmount, received: 0 })
-        worker.postMessage('connect', [link.port2])
+        worker.postMessage('connect', [bridge.port2])
       }
       receiveChannel(channel, text => { if (!text.startsWith('!')) port?.postMessage(text) }, close, 16_384)
-      try {
-        const sdp = await gather(peer, await peer.createOffer())
-        if (endpoint.readyState !== WebSocket.OPEN || !peers.has(id)) { close(); return }
-        endpoint.send(JSON.stringify({ type: 'offer', id, sdp }))
-      } catch { close() }
+      try { await link.publish('offer') } catch { close() }
     }
   }
   own.port1.onmessage = ({ data }) => {

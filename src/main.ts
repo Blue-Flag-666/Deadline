@@ -42,7 +42,7 @@ $('app').innerHTML = `
         </h1>
         <nav aria-label="游戏模式">
           <button id="solo" class="menu" type="button" data-menu-highlight><strong>单人游戏</strong><span class="menu-arrow" aria-hidden="true">→</span></button>
-          <button id="lan" class="menu" type="button"><strong>局域网联机</strong><span class="menu-arrow" aria-hidden="true">→</span></button>
+          <button id="lan" class="menu" type="button"><strong>多人联机</strong><span class="menu-arrow" aria-hidden="true">→</span></button>
           <button id="settings" class="menu" type="button"><strong>设置</strong><span class="menu-arrow" aria-hidden="true">→</span></button>
         </nav>
       </div>
@@ -457,11 +457,12 @@ function openLanes() {
     return
   }
   const code = new URLSearchParams(location.search).get('peer') ?? ''
-  panel('局域网联机', `
+  panel('多人联机', `
     <label class="field"><span>车手昵称</span><input id="driver-name" type="text" maxlength="20" value="${escape(preferences.name)}"></label>
-    <section class="room-segment"><p>连接同一网络，房主需保持页面在前台。</p><button id="create-room" class="secondary" type="button">创建房间</button></section>
+    <section class="room-segment"><p>优先使用局域网，也可跨网直连。房主请保持页面在前台。</p><button id="create-room" class="secondary" type="button">创建房间</button></section>
     <form id="join-form"><label class="field"><span>房间码或邀请链接</span><input id="room-code" required autocapitalize="off" spellcheck="false" value="${escape(code)}"></label>
-      <button class="primary" type="submit">加入房间</button></form>`, 'lan')
+      <button class="primary" type="submit">加入房间</button></form>
+    <p class="room-note">直连可能向对方透露公网 IP。请只和信任的玩家联机。</p>`, 'lan')
   if (code) $('join-form').querySelector('button')?.focus()
   else $('create-room').focus()
   const open = (kind: 'create' | 'join') => {
@@ -508,7 +509,7 @@ function showLobby() {
   $('status').hidden = true
   if (fresh) {
     const invite = new URL('?peer=' + code, siteRoot).href
-    panel('局域网房间', `
+    panel('联机房间', `
       <div class="room-overview"><div class="room-share">
         <div class="invite"><canvas id="qr" aria-label="扫描加入房间"></canvas><div><p>房间码 · 扫码加入</p>
         <strong>${code.toUpperCase().match(/.{4}/g)!.join(' ')}</strong>

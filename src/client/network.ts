@@ -55,7 +55,9 @@ export class Connection {
   private connect(host?: RoomSocket) {
     if (!this.browserCode) return
     this.compactInput = false
-    const socket = this.socket = host ?? joinBrowserRoom(this.browserCode)
+    const socket = this.socket = host ?? joinBrowserRoom(this.browserCode, () => {
+      if (!this.reconnecting) this.onStatus('正在尝试跨网直连…')
+    })
     this.onStatus(this.lostAt ? '正在重连…' : '正在连接…')
     const assembly = new TrailAssembly()
     let drivers: Driver[] = []
@@ -120,7 +122,7 @@ export class Connection {
       if (!this.token) {
         this.onStatus(code === ROOM_FULL ? '房间已满，最多容纳 8 名车手'
           : code === ROOM_UNAVAILABLE ? '房间不存在或房主离线，请核对房间码'
-          : host ? '无法开房，请检查网页连接后重试' : '无法直连房主，请确认设备已连接同一网络')
+          : host ? '无法开房，请检查网页连接后重试' : '无法直连房主。请尝试切换网络，或连接同一 Wi-Fi 后重试')
         return
       }
       if (!this.lostAt) this.startReconnectWindow()

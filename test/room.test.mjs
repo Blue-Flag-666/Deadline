@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { candidateStage } from '../src/client/directPeer.ts'
 import { packRosterFrame, splitFrame, TrailAssembly, TRAILS_PER_BATCH, unpackRosterFrame } from '../src/shared/wire.ts'
+
+test('rooms prefer LAN, then public hosts and STUN mappings, and exclude relays', () => {
+  const stage = (ip, type = 'host') => candidateStage(`candidate:1 1 udp 2113937151 ${ip} 43210 typ ${type}`)
+  for (const ip of ['peer.local', '192.168.2.1', '172.31.0.2', 'fd00::2', 'fe80::1']) assert.equal(stage(ip), 0)
+  for (const ip of ['203.0.113.5', '2001:db8::1']) {
+    assert.equal(stage(ip), 1)
+    assert.equal(stage(ip, 'srflx'), 2)
+    assert.equal(stage(ip, 'relay'), -1)
+  }
+  assert.equal(stage('peer.local', 'host\r\na=sendrecv'), -1)
+})
 
 test('a reconnect rebuilds long walls in order before accepting the next delta', () => {
   const p = { x: 15.625, y: 3, z: 2, up: { x: 0, y: 1, z: 0 }, right: { x: 1, y: 0, z: 0 } }

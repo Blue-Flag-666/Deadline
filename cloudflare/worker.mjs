@@ -1,11 +1,12 @@
 const base = '/deadline'
 const roomPath = /^\/deadline\/api\/signal\/([0-9a-f]{16})$/
 
-// Only the initial WebRTC offer and answer pass through Cloudflare.
+// Cloudflare routes the handshake and ICE candidates. Match traffic stays peer-to-peer.
 export class RoomSignal {
   constructor(state) { this.state = state }
   fetch(request) {
-    const key = new URL(request.url).searchParams.get('host')
+    const params = new URL(request.url).searchParams
+    const key = params.get('host')
     if (key !== null && !/^[0-9a-f]{32}$/.test(key)) return new Response('Invalid host', { status: 400 })
     const current = this.state.getWebSockets('host').find(ws => ws.readyState === WebSocket.OPEN)
     if (key !== null && current && current.deserializeAttachment() !== key) return new Response('Room in use', { status: 409 })
@@ -22,7 +23,7 @@ export class RoomSignal {
       socket.send(JSON.stringify({ type: current && guestCount >= 7 ? 'full' : 'unavailable' }))
       socket.close(1000, 'Room unavailable')
     } else {
-      current.send(JSON.stringify({ type: 'guest', id }))
+      current.send(JSON.stringify({ type: 'guest', id, trickle: params.get('ice') === '1' }))
     }
     return new Response(null, { status: 101, webSocket: client })
   }
@@ -31,12 +32,20 @@ export class RoomSignal {
     const isHost = this.state.getTags(socket).includes('host')
     let data
     try { data = JSON.parse(message) } catch { return }
-    const full = isHost && data?.type === 'full'
-    if (!full && (data?.type !== (isHost ? 'offer' : 'answer') || typeof data.sdp !== 'string')) return
-    const id = isHost ? data.id : socket.deserializeAttachment()
+    const id = isHost ? data?.id : socket.deserializeAttachment()
     if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/.test(id)) return
+    let signal
+    if (isHost && data?.type === 'full') signal = { type: 'full' }
+    else if (data?.type === 'ice') {
+      if (typeof data.candidate !== 'string' || !/^candidate:[^\r\n]{1,1024}$/.test(data.candidate)
+          || !/ typ (host|srflx)( |$)/.test(data.candidate)) return
+      signal = { type: 'ice', id, candidate: data.candidate }
+    } else {
+      if (data?.type !== (isHost ? 'offer' : 'answer') || typeof data.sdp !== 'string') return
+      signal = { type: data.type, id, sdp: data.sdp, trickle: data.trickle === true }
+    }
     const target = this.state.getWebSockets(isHost ? id : 'host').find(ws => ws.readyState === WebSocket.OPEN)
-    target?.send(JSON.stringify(full ? { type: 'full' } : { type: data.type, id, sdp: data.sdp }))
+    target?.send(JSON.stringify(signal))
   }
 }
 
