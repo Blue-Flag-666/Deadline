@@ -55,8 +55,8 @@ export class Connection {
   private connect(host?: RoomSocket) {
     if (!this.browserCode) return
     this.compactInput = false
-    const socket = this.socket = host ?? joinBrowserRoom(this.browserCode, () => {
-      if (!this.reconnecting) this.onStatus('正在尝试跨网直连…')
+    const socket = this.socket = host ?? joinBrowserRoom(this.browserCode, ipv6 => {
+      if (!this.reconnecting) this.onStatus(ipv6 ? '正在使用 IPv6 重试…' : '正在尝试跨网直连…')
     })
     this.onStatus(this.lostAt ? '正在重连…' : '正在连接…')
     const assembly = new TrailAssembly()
@@ -68,6 +68,10 @@ export class Connection {
     socket.addEventListener('message', (event: Event) => {
       if (this.socket !== socket) return
       const data = JSON.parse(String((event as MessageEvent).data))
+      if (data.kind === 'route') {
+        if (!host && (data.family === 'IPv6' || data.family === 'IPv4')) socket.family = data.family
+        return
+      }
       if (data.kind === 'trail-batch') {
         if (!assembly.append(data)) socket.close()
         else if (data.offset === 0) this.onStatus('正在同步光墙…')

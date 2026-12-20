@@ -3,14 +3,17 @@ import test from 'node:test'
 import { candidateStage } from '../src/client/directPeer.ts'
 import { packRosterFrame, splitFrame, TrailAssembly, TRAILS_PER_BATCH, unpackRosterFrame } from '../src/shared/wire.ts'
 
-test('rooms prefer LAN, then public hosts and STUN mappings, and exclude relays', () => {
-  const stage = (ip, type = 'host') => candidateStage(`candidate:1 1 udp 2113937151 ${ip} 43210 typ ${type}`)
+test('rooms prefer LAN then IPv6 and isolate IPv6 retries from IPv4 and relay candidates', () => {
+  const stage = (ip, type = 'host', retry = false) => candidateStage(`candidate:1 1 udp 2113937151 ${ip} 43210 typ ${type}`, retry)
   for (const ip of ['peer.local', '192.168.2.1', '172.31.0.2', 'fd00::2', 'fe80::1']) assert.equal(stage(ip), 0)
-  for (const ip of ['203.0.113.5', '2001:db8::1']) {
-    assert.equal(stage(ip), 1)
-    assert.equal(stage(ip, 'srflx'), 2)
-    assert.equal(stage(ip, 'relay'), -1)
+  for (const type of ['host', 'srflx']) {
+    assert.equal(stage('2001:db8::1', type), 1)
+    assert.equal(stage('2001:db8::1', type, true), 1)
+    for (const ip of ['203.0.113.5', '::ffff:203.0.113.5', 'peer.local']) assert.equal(stage(ip, type, true), -1)
   }
+  assert.equal(stage('203.0.113.5'), 2)
+  assert.equal(stage('203.0.113.5', 'srflx'), 3)
+  assert.equal(stage('2001:db8::1', 'relay'), -1)
   assert.equal(stage('peer.local', 'host\r\na=sendrecv'), -1)
 })
 

@@ -1,6 +1,6 @@
 import { SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE } from '../shared/wire.ts'
 import { ROOM_ICE } from '../config/defaults.ts'
-import { candidateStage, DirectPeer, type PeerSignal } from './directPeer.ts'
+import { candidateStage, DirectPeer, observeFamily, type PeerSignal } from './directPeer.ts'
 import { siteRoot } from './site.ts'
 
 export const browserRoomCode = /^[a-f0-9]{16}$/i
@@ -8,6 +8,7 @@ export const ROOM_FULL = 4003
 export const ROOM_UNAVAILABLE = 4004
 
 export class RoomSocket extends EventTarget {
+  family?: 'IPv4' | 'IPv6'
   readyState = WebSocket.CONNECTING as number
   bufferedAmount = 0
   constructor(private write: (text: string) => void, private dispose: () => void) { super() }
@@ -26,7 +27,7 @@ export class RoomSocket extends EventTarget {
   }
 }
 
-type Signal = ({ type: 'ready' | 'guest' | 'unavailable' | 'full'; trickle?: boolean } | PeerSignal) & { id?: string }
+type Signal = ({ type: 'ready' | 'guest' | 'retry6' | 'unavailable' | 'full'; trickle?: boolean } | PeerSignal) & { id?: string }
 const matchChannel = 'deadline'
 const randomCode = (bytes: number) => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, '0')).join('')
 function signalSocket(code: string, hostKey?: string) {
@@ -67,43 +68,80 @@ function receiveChannel(channel: RTCDataChannel, receive: (text: string) => void
   }
 }
 
-export function joinBrowserRoom(code: string, onPublicAttempt?: () => void) {
+export function joinBrowserRoom(code: string, onPublicAttempt?: (ipv6: boolean) => void) {
   const signaling = signalSocket(code)
   let link: DirectPeer | undefined
   let channel: RTCDataChannel | undefined
+  let retryTimer = 0
+  let requestedIPv6 = false
   const socket = new RoomSocket(text => {
     if (channel?.readyState !== 'open' || channel.bufferedAmount > 96_000) return
     try { sendChannel(channel, text) } catch { socket.close() }
-  }, () => { clearTimeout(timeout); signaling.close(); link?.finish(); link?.rtc.close() })
+  }, () => { clearTimeout(timeout); clearTimeout(retryTimer); signaling.close(); link?.finish(); link?.rtc.close() })
   const timeout = window.setTimeout(() => socket.close(), ROOM_ICE.connectTimeoutMs)
+  function retryIPv6() {
+    if (requestedIPv6 || socket.readyState !== WebSocket.CONNECTING || signaling.readyState !== WebSocket.OPEN) return
+    requestedIPv6 = true
+    signaling.send(JSON.stringify({ type: 'retry6' }))
+  }
   signaling.onclose = () => { if (socket.readyState === WebSocket.CONNECTING) socket.close() }
   signaling.onmessage = async ({ data }) => {
     if (socket.readyState !== WebSocket.CONNECTING) return
     const signal = JSON.parse(data) as Signal
     if (signal.type === 'full') { socket.close(ROOM_FULL); return }
     if (signal.type === 'unavailable') { socket.close(ROOM_UNAVAILABLE); return }
-    if (signal.type === 'ice') { link?.add(signal.candidate); return }
-    if (signal.type !== 'offer' || !signal.sdp || link) return
+    if (signal.type === 'ice') {
+      if (link && link.ipv6Only === !!signal.ipv6Only) link.add(signal.candidate)
+      return
+    }
+    if (signal.type !== 'offer' || !signal.sdp) return
+    if (link) {
+      if (!requestedIPv6 || !signal.ipv6Only || link.ipv6Only) return
+      link.finish()
+      link.rtc.close()
+      channel = undefined
+    }
     try {
-      link = new DirectPeer(signal.trickle === true, message => {
-        if (signaling.readyState !== WebSocket.OPEN) return
+      let notified = !!signal.ipv6Only
+      if (notified) onPublicAttempt?.(true)
+      const attempt: DirectPeer = new DirectPeer(signal.trickle === true, message => {
+        if (link !== attempt || signaling.readyState !== WebSocket.OPEN) return
         signaling.send(JSON.stringify(message))
-        if (onPublicAttempt && message.type === 'ice' && candidateStage(message.candidate) > 0) {
-          onPublicAttempt()
-          onPublicAttempt = undefined
+        if (!notified && message.type === 'ice' && candidateStage(message.candidate) > 0) {
+          notified = true
+          onPublicAttempt?.(false)
         }
-      })
-      peerState(link.rtc, () => socket.close())
-      link.rtc.ondatachannel = receive
-      await link.accept('offer', signal.sdp)
-      await link.publish('answer')
+      }, signal.ipv6Only)
+      link = attempt
+      const failed = () => {
+        if (link !== attempt) return
+        if (signal.trickle && !attempt.ipv6Only && socket.readyState === WebSocket.CONNECTING) retryIPv6()
+        else socket.close()
+      }
+      peerState(attempt.rtc, failed)
+      attempt.rtc.ondatachannel = event => {
+        if (link === attempt) receive(event.channel, failed)
+      }
+      await attempt.accept('offer', signal.sdp)
+      await attempt.publish('answer')
+      if (signal.trickle && !attempt.ipv6Only && !requestedIPv6) {
+        retryTimer = window.setTimeout(retryIPv6, ROOM_ICE.retryIPv6AfterMs)
+      }
     } catch { socket.close() }
   }
-  function receive({ channel: next }: RTCDataChannelEvent) {
+  function receive(next: RTCDataChannel, failed: () => void) {
     if (channel || next.label !== matchChannel) { next.close(); return }
     channel = next
-    channel.onopen = () => { clearTimeout(timeout); link?.finish(); socket.open(); signaling.close() }
-    channel.onclose = () => socket.close()
+    channel.onopen = () => {
+      if (channel !== next || !link) return
+      clearTimeout(timeout)
+      clearTimeout(retryTimer)
+      link.finish()
+      observeFamily(link.rtc, family => { socket.family = family })
+      socket.open()
+      signaling.close()
+    }
+    channel.onclose = failed
     receiveChannel(channel, text => {
       if (text.startsWith('!')) socket.close(Number(text.slice(1)))
       else socket.message(text)
@@ -140,27 +178,37 @@ export function hostBrowserRoom() {
       if (signal.type === 'ready') { clearTimeout(delay); socket.open(); return }
       if (!signal.id) return
       const { id } = signal
-      if (signal.type === 'ice') { peers.get(id)?.link.add(signal.candidate); return }
-      if (signal.type === 'answer' && signal.sdp) {
-        const pending = peers.get(id)
-        try { await pending?.link.accept('answer', signal.sdp) }
-        catch { pending?.close() }
+      const pending = peers.get(id)
+      if (signal.type === 'ice') {
+        if (pending && pending.link.ipv6Only === !!signal.ipv6Only) pending.link.add(signal.candidate)
         return
       }
-      if (signal.type !== 'guest' || peers.has(id)) return
+      if (signal.type === 'answer' && signal.sdp) {
+        if (!pending || pending.link.ipv6Only !== !!signal.ipv6Only) return
+        try { await pending.link.accept('answer', signal.sdp) }
+        catch { pending.close() }
+        return
+      }
+      const ipv6Only = signal.type === 'retry6'
+      if (ipv6Only) {
+        // Reuse this guest's signaling ID and never replace an established game channel.
+        if (pending?.link.ipv6Only || pending?.link.rtc.connectionState === 'connected') return
+        pending?.close()
+      } else if (signal.type !== 'guest' || pending) return
       if (peers.size >= 7) {
         if (signaling.readyState === WebSocket.OPEN) signaling.send(JSON.stringify({ type: 'full', id }))
         return
       }
       const endpoint = signaling
-      const link = new DirectPeer(signal.trickle === true, message => {
-        if (endpoint.readyState === WebSocket.OPEN && peers.has(id)) endpoint.send(JSON.stringify({ ...message, id }))
-      })
+      const link: DirectPeer = new DirectPeer(ipv6Only || signal.trickle === true, message => {
+        if (endpoint.readyState === WebSocket.OPEN && peers.get(id)?.link === link) endpoint.send(JSON.stringify({ ...message, id }))
+      }, ipv6Only)
       const peer = link.rtc
       const channel = peer.createDataChannel(matchChannel)
       let port: MessagePort | undefined
       const close = (shutdown = false) => {
-        if (!peers.delete(id)) return
+        if (peers.get(id)?.link !== link) return
+        peers.delete(id)
         clearTimeout(timeout)
         link.finish()
         if (shutdown && channel.readyState === 'open') {
@@ -175,8 +223,13 @@ export function hostBrowserRoom() {
       peerState(peer, close)
       channel.onclose = () => close()
       channel.onopen = () => {
+        if (peers.get(id)?.link !== link) return
         clearTimeout(timeout)
         link.finish()
+        // The guest may see only mDNS and an anonymized peer-reflexive candidate.
+        observeFamily(peer, family => {
+          if (channel.readyState === 'open') sendChannel(channel, JSON.stringify({ kind: 'route', family }))
+        })
         const bridge = new MessageChannel()
         port = bridge.port1
         port.onmessage = ({ data: outgoing }) => {

@@ -36,6 +36,7 @@ export class RoomSignal {
     if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/.test(id)) return
     let signal
     if (isHost && data?.type === 'full') signal = { type: 'full' }
+    else if (!isHost && data?.type === 'retry6') signal = { type: 'retry6', id }
     else if (data?.type === 'ice') {
       if (typeof data.candidate !== 'string' || !/^candidate:[^\r\n]{1,1024}$/.test(data.candidate)
           || !/ typ (host|srflx)( |$)/.test(data.candidate)) return
@@ -44,6 +45,7 @@ export class RoomSignal {
       if (data?.type !== (isHost ? 'offer' : 'answer') || typeof data.sdp !== 'string') return
       signal = { type: data.type, id, sdp: data.sdp, trickle: data.trickle === true }
     }
+    if (data.ipv6Only === true) signal.ipv6Only = true
     const target = this.state.getWebSockets(isHost ? id : 'host').find(ws => ws.readyState === WebSocket.OPEN)
     target?.send(JSON.stringify(signal))
   }

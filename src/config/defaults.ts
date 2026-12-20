@@ -3,7 +3,10 @@ export const SNAPSHOT_HZ = TICK_HZ
 export const PEER_SNAPSHOT_HZ = 60
 export const ROOM_ICE = {
   stun: 'stun:stun.cloudflare.com:3478',
-  publicAfterMs: 400, mappedAfterMs: 900, connectTimeoutMs: 13_000,
+  // IPv6 address of stun.cloudflare.com for resolvers that only return A records.
+  stunIPv6: 'stun:[2606:4700:49::]:3478',
+  ipv6AfterMs: 250, ipv4AfterMs: 450, mappedIPv4AfterMs: 900,
+  retryIPv6AfterMs: 5_000, connectTimeoutMs: 13_000,
 }
 export const SUDDEN_DEATH_OUTSIDE_TIME = .5
 export const DEFAULT_ROOM = { arena: 'meridian', grouped: false, bots: 0, difficulty: 2 }

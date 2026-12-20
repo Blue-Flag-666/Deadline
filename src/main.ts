@@ -459,7 +459,7 @@ function openLanes() {
   const code = new URLSearchParams(location.search).get('peer') ?? ''
   panel('多人联机', `
     <label class="field"><span>车手昵称</span><input id="driver-name" type="text" maxlength="20" value="${escape(preferences.name)}"></label>
-    <section class="room-segment"><p>优先使用局域网，也可跨网直连。房主请保持页面在前台。</p><button id="create-room" class="secondary" type="button">创建房间</button></section>
+    <section class="room-segment"><p>局域网内直接连接，跨网时优先尝试 IPv6。房主请保持页面在前台。</p><button id="create-room" class="secondary" type="button">创建房间</button></section>
     <form id="join-form"><label class="field"><span>房间码或邀请链接</span><input id="room-code" required autocapitalize="off" spellcheck="false" value="${escape(code)}"></label>
       <button class="primary" type="submit">加入房间</button></form>
     <p class="room-note">直连可能向对方透露公网 IP。请只和信任的玩家联机。</p>`, 'lan')
@@ -1494,7 +1494,8 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   hudText($('race-hint'), hint)
   $('race-status').dataset.phase = showSuddenDeathNotice ? 'sudden-death' : frame.phase
   $('race-status').classList.toggle('speed-warning', lowSpeed)
-  hudText($('stats'), metrics.fps ? metrics.fps + ' FPS' +
+  const family = mode === 'local' && connection.socket?.family
+  hudText($('stats'), metrics.fps ? metrics.fps + ' FPS' + (family ? ' · ' + family : '') +
     (mode === 'local' && connection.latency !== undefined ? ' · ' + Math.round(connection.latency) + ' ms' : '') : '')
   radar(riders, target)
 }
@@ -1503,7 +1504,7 @@ function downloadReport() {
     screen: [screen.width, screen.height], devicePixelRatio, backend: view?.engine.name,
     gpu: view?.adapterInfo(), renderSize: [view?.engine.getRenderWidth(), view?.engine.getRenderHeight()],
     viewport: [innerWidth, innerHeight],
-    arena: arena.id, mode, rules, graphics: preferences.graphics, ...metrics.report(),
+    arena: arena.id, mode, ipFamily: connection.socket?.family, rules, graphics: preferences.graphics, ...metrics.report(),
     browserCallbackFps: callbackSumMs ? Number((1000 * callbackCount / callbackSumMs).toFixed(2)) : null,
     snapshotHz: snapshotSumMs ? Number((1000 * snapshotCount / snapshotSumMs).toFixed(2)) : null,
     framesSkippedByCap,
