@@ -55,6 +55,8 @@ export function guideBindings(root: HTMLElement, p: Preferences) {
       row('转向', device === 'touch' ? steer : codes('left') + '　' + codes('right')) +
       row('加速', codes('throttle')) + row('刹车', codes('brake')) + row('使用技能', codes('skill')) +
       row('切换视角', codes('view')) + row('按住回头', codes('rear')) +
+      row('查看战况', device === 'touch' ? '按住顶部车手栏'
+        : device === 'keys' && !Object.values(p.keys).some(keys => keys.includes('Tab')) ? '按住 Tab' : '比赛菜单 → 战况') +
       row('比赛菜单', device === 'pad' ? padLabel(p.padMenu.pause) : device === 'keys' ? 'Esc' : '右上角暂停')
     root.querySelector('p')!.textContent = device === 'touch' ? '在空白处拖动可环视，转向和油门可以同时操作。'
       : device === 'keys' ? '点击赛场后，用鼠标环视。按 Esc 释放鼠标。' : '手柄选择、死区和改键都在「设置 → 键盘与手柄」。'

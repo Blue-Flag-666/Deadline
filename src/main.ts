@@ -18,7 +18,7 @@ import { Audio } from './client/audio.ts'
 import { Connection } from './client/network.ts'
 import { MatchWakeLock } from './client/wakeLock.ts'
 import { bindDisplay, prepareOffline, refreshDisplay } from './client/display.ts'
-import { colorPicker, escape, guestBrief, lobbyForm, roomRoster, scoreTable, settings, sliderText } from './client/templates.ts'
+import { colorPicker, escape, guestBrief, liveTable, lobbyForm, roomRoster, scoreTable, settings, sliderText } from './client/templates.ts'
 import { siteRoot } from './client/site.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -58,7 +58,7 @@ $('app').innerHTML = `
   </main>
   <div id="hud" hidden aria-label="比赛状态">
     <div class="race-top"><div class="race-data"><b id="race-map"></b><small id="round"></small>
-      <small id="sudden-death-countdown" class="sudden-death" hidden></small></div><div id="teams"></div>
+      <small id="sudden-death-countdown" class="sudden-death" hidden></small></div><div id="teams" title="按住查看战况"></div>
     <button id="pause" class="icon-button" type="button" aria-label="比赛菜单"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h4v14H4zm8 0h4v14h-4z"/></svg></button></div>
     <div id="notices"><div id="race-status" hidden></div><div id="race-hint" hidden></div><div id="out" hidden></div></div>
     <div id="feed" aria-live="polite"></div>
@@ -78,6 +78,7 @@ $('app').innerHTML = `
       <div class="engine-line"><span id="rpm">1500 RPM</span><span id="vehicle-state"></span></div>
     </div>
     <div class="telemetry"><button id="report" type="button" title="下载性能记录" aria-label="下载性能记录"><span id="stats"></span></button></div>
+    <section id="live-board" hidden aria-label="本场战况"></section>
   </div>
   <div id="touch" hidden></div>
   <div id="layout-bar" hidden><b>拖动按钮调整位置</b><button type="button" id="layout-reset" class="secondary">恢复布局</button><button type="button" id="layout-done" class="primary">完成</button></div>
@@ -107,6 +108,9 @@ function resetLook() {
 }
 const dialog = $<HTMLDialogElement>('panel')
 const guide = $('guide')
+const liveBoard = $('live-board')
+let boardHold: 'Tab' | number | undefined
+let lastBoard = ''
 const preferences = readPreferences()
 if (preferences.preset === 'auto') Object.assign(preferences.graphics, autoGraphics(), { dynamic: true })
 function viewSettings() {
@@ -197,6 +201,7 @@ function status(text: string) {
   $('status').hidden = text === ''
 }
 function panel(title: string, html: string, kind: string) {
+  releaseBoard()
   resetLook()
   exitGuide()
   $('open-guide').hidden = !['solo', 'room', 'pause'].includes(kind)
@@ -845,6 +850,7 @@ function accept(next: Frame, joining = false) {
 }
 function teardown() {
   audio?.trails?.silence()
+  releaseBoard()
   resetLook()
   pendingStart = undefined
   mode = 'menu'
@@ -879,11 +885,19 @@ function pause() {
     <div class="actions">
     <button id="continue" type="button" class="primary">继续比赛</button><button id="race-config" type="button" class="secondary">设置</button>
     <button id="quit" type="button" class="quiet">${mode === 'local' && lobby?.host === player ? '解散房间' : '离开比赛'}</button></div>
-    <div class="pause-tools"><button id="pause-report" type="button" class="secondary">下载性能记录</button></div>`, 'pause')
+    <div class="pause-tools"><button id="pause-board" type="button" class="secondary">战况</button>
+      <button id="pause-report" type="button" class="secondary">下载性能记录</button></div>`, 'pause')
   if (!awakeButton.hidden) $('pause-report').after(awakeButton)
   updateTouch()
   $('continue').onclick = hidePanel
   $('continue').focus({ preventScroll: true })
+  $('pause-board').onclick = () => {
+    panel('本场战况', '<div id="menu-board"></div><button type="button" class="secondary" id="board-back">← 返回</button>', 'standings')
+    updateBoard()
+    $('board-back').onclick = closePanel
+    $('board-back').focus({ preventScroll: true })
+    dialog.scrollTop = 0
+  }
   $('pause-report').onclick = downloadReport
   $('race-config').onclick = () => { settingsBack = true; showSettings() }
   $('quit').onclick = home
@@ -905,6 +919,7 @@ function setGraphicsLost(lost: boolean) {
   // A room keeps receiving authoritative snapshots while its canvas is unavailable.
   if (lost && mode === 'solo' && !dialog.open && !controls.editing) { pause(); return }
   if (lost) {
+    releaseBoard()
     controls.clear()
     controls.releaseGamepad()
     resetLook()
@@ -914,7 +929,7 @@ function setGraphicsLost(lost: boolean) {
   graphicsStatus()
 }
 function togglePause() {
-  if (currentPanel === 'pause') closePanel()
+  if (currentPanel === 'pause' || currentPanel === 'standings') closePanel()
   else if (mode !== 'menu' && !dialog.open && !controls.editing) pause()
 }
 function teamLabel(team: number, riders: Rider[]) {
@@ -1135,6 +1150,7 @@ function showSettings() {
 }
 function closePanel() {
   if (exitGuide()) return
+  if (currentPanel === 'standings') { pause(); $('pause-board').focus({ preventScroll: true }); return }
   if (currentPanel === 'lan') connection.close()
   if (currentPanel === 'room' || currentPanel === 'result') { home(); return }
   if (currentPanel === 'settings' && settingsBack) { settingsBack = false; pause(); return }
@@ -1313,6 +1329,29 @@ function radar(riders: Rider[], target: Rider | undefined) {
 function hudText(element: Element, text: string) {
   if (element.textContent !== text) element.textContent = text
 }
+function updateBoard() {
+  if (!frame) return
+  const inMenu = currentPanel === 'standings'
+  const caption = `第 ${frame.round} / ${rules.rounds} 局${mode === 'local' && inMenu ? ' · 联机比赛继续进行' : ''}`
+  const html = `<div class="match-caption">${caption}</div>${liveTable(frame, player, lobby)}`
+  if (lastBoard === html) return
+  const host = inMenu ? $('menu-board') : liveBoard
+  host.innerHTML = html
+  lastBoard = html
+}
+function holdBoard(source: 'Tab' | number) {
+  if (boardHold !== undefined || !controls.enabled || !frame || document.hidden) return
+  boardHold = source
+  lastBoard = ''
+  updateBoard()
+  liveBoard.hidden = false
+}
+function releaseBoard(source?: 'Tab' | number) {
+  if (source !== undefined && source !== boardHold) return
+  boardHold = undefined
+  lastBoard = ''
+  liveBoard.hidden = true
+}
 function updateTeams(riders: Rider[], target?: Rider) {
   const teams = $('teams')
   while (teams.childElementCount > riders.length) teams.lastElementChild!.remove()
@@ -1324,7 +1363,8 @@ function updateTeams(riders: Rider[], target?: Rider) {
       item.className = 'team' + (r.id === player ? ' self' : '')
       item.style.setProperty('--team', COLORS[r.color ?? r.team])
       item.innerHTML = '<i></i><span></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14 2 8C-2 3 4-1 8 3c4-4 10 0 6 5Z"/></svg><b></b>'
-      item.children[1].textContent = (lobby?.grouped ? `队 ${r.team + 1} · ` : '') + r.name
+      if (lobby?.grouped) item.dataset.squad = String(r.team + 1)
+      item.children[1].textContent = r.name
       if (tag) tag.replaceWith(item)
       else teams.append(item)
       tag = item
@@ -1357,6 +1397,7 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
     || secondsToSuddenDeath <= 0 || secondsToSuddenDeath > 10
   if (!deathCountdown.hidden) deathCountdown.textContent = '突然死亡 · ' + Math.ceil(secondsToSuddenDeath) + ' 秒后'
   updateTeams(frame.riders, target)
+  if (boardHold !== undefined || currentPanel === 'standings') updateBoard()
   $('instruments').hidden = !target
   const spectator = $('spectator')
   spectator.hidden = !!own?.alive || !target
@@ -1729,6 +1770,14 @@ $('solo').onclick = () => { void audio?.unlock().catch(console.warn); setupSolo(
 $('lan').onclick = openLanes
 $('settings').onclick = () => { settingsBack = false; showSettings() }
 $('pause').onclick = pause
+$('teams').addEventListener('pointerdown', event => {
+  if (event.button !== 0 || !controls.enabled || boardHold !== undefined) return
+  event.preventDefault()
+  $('teams').setPointerCapture(event.pointerId)
+  holdBoard(event.pointerId)
+})
+$('teams').addEventListener('lostpointercapture', event => releaseBoard(event.pointerId))
+window.addEventListener('keyup', event => { if (event.code === 'Tab') releaseBoard('Tab') })
 $('open-guide').onclick = showGuide
 $('guide-back').onclick = exitGuide
 $('close-panel').onclick = closePanel
@@ -1749,6 +1798,12 @@ function noteDrivingInput(source: InputSource) {
   }
 }
 window.addEventListener('keydown', event => {
+  // Driving bindings get first use of Tab, including older custom layouts.
+  if (event.code === 'Tab' && controls.enabled && !event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    event.preventDefault()
+    if (!event.repeat) holdBoard('Tab')
+    return
+  }
   const scope = menuScope()
   if (scope && !binding) {
     navigateMenuByKey(event, scope)
@@ -1807,7 +1862,7 @@ document.addEventListener('pointerlockchange', () => {
   else resetLook()
 })
 window.addEventListener('resize', () => { heldFrame = false; view?.resize(); refreshDisplay() })
-window.addEventListener('blur', () => { waitingInput = undefined; resetLook() })
+window.addEventListener('blur', () => { waitingInput = undefined; resetLook(); releaseBoard() })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) audio?.trails?.silence()
   previousRender = 0
@@ -1819,6 +1874,7 @@ document.addEventListener('visibilitychange', () => {
   else syncRacingActivity()
   if (document.hidden) {
     waitingInput = undefined
+    releaseBoard()
     resetLook()
   }
 })

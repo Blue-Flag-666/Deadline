@@ -1,7 +1,7 @@
 import { COLORS, DEFAULT_RULES, RULE_LIMITS } from '../config/defaults.ts'
 import type { Rules } from '../config/defaults.ts'
 import { ARENAS } from '../shared/maps.ts'
-import type { Frame, Lobby } from '../shared/protocol.ts'
+import type { Frame, Lobby, Rider } from '../shared/protocol.ts'
 import { ACTIONS, MENU_ACTIONS, TOUCH_LABELS, VOLUMES, keyLabel, padLabel } from './input.ts'
 import type { Action, MenuAction, Preferences, TouchAction } from './input.ts'
 
@@ -10,6 +10,26 @@ export const escape = (value: unknown) => String(value).replace(/[&<>"']/g, ch =
 export const selected = (a: unknown, b: unknown) => a === b ? 'selected' : ''
 const checked = (value: unknown) => value ? 'checked' : ''
 
+function scoreDriver(rider: Rider, player: string) {
+  return `<span class="score-driver" style="--team:${COLORS[rider.color ?? rider.team]}">${escape(rider.name)}${rider.id === player ? '<small>我</small>' : ''}</span>`
+}
+
+export function liveTable(frame: Frame, player: string, lobby?: Lobby) {
+  const grouped = !!lobby?.grouped
+  const riders = [...frame.riders].sort((a, b) => frame.scores[b.team] - frame.scores[a.team] || a.team - b.team)
+  const rows = riders.map(r => {
+    const offline = lobby?.players.some(p => p.id === r.id && p.offline)
+    const state = offline ? '重连中' : r.alive ? '在场' : r.lives ? '复活中' : '已淘汰'
+    return `<tr class="${r.id === player ? 'own-score' : ''}">
+      ${grouped ? `<td>${r.team + 1} 队</td>` : ''}
+      <th scope="row">${scoreDriver(r, player)}</th>
+      <td class="${offline ? 'pending' : r.alive ? 'racing' : ''}">${state}</td>
+      <td>${r.lives}</td><td>${r.kills}</td><td>${frame.scores[r.team]}</td></tr>`
+  }).join('')
+  return `<table class="live-table"><thead><tr>${grouped ? '<th>队伍</th>' : ''}<th class="names">车手</th>
+    <th>状态</th><th>生命</th><th>击杀</th><th>胜局</th></tr></thead><tbody>${rows}</tbody></table>`
+}
+
 export function scoreTable(frame: Frame, player: string, grouped: boolean) {
   const scores = Object.entries(frame.scores).sort((a, b) => b[1] - a[1])
   let rank = 0
@@ -17,7 +37,7 @@ export function scoreTable(frame: Frame, player: string, grouped: boolean) {
     if (points !== scores[index - 1]?.[1]) rank = index + 1
     const members = frame.riders.filter(rider => rider.team === Number(team))
     const local = members.some(rider => rider.id === player)
-    const names = members.map(rider => `<span class="score-driver" style="--team:${COLORS[rider.color ?? rider.team]}">${escape(rider.name)}${rider.id === player ? '<small>我</small>' : ''}</span>`).join('')
+    const names = members.map(rider => scoreDriver(rider, player)).join('')
     const kills = members.reduce((sum, rider) => sum + rider.kills, 0)
     return `<tr class="${local ? 'own-score' : ''}"><td class="score-rank${rank === 1 ? ' leader' : ''}">${rank}</td>
       <th scope="row">${grouped ? `<strong>队伍 ${Number(team) + 1}</strong>` : ''}<div class="score-members">${names}</div></th>

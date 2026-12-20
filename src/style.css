@@ -427,12 +427,39 @@ td button { width: 100%; text-align: left; padding: 7px }
 .scores tbody tr:last-child > * { border: none }
 .scores .score-rank { color: var(--muted); font-weight: 800 }
 .scores .score-rank.leader { color: #ffda84 }
-.scores .own-score { background: linear-gradient(90deg,#59e3ff22, #59e3ff08); box-shadow: inset 2px 0 var(--cyan) }
+:is(.scores,.live-table) .own-score { background: linear-gradient(90deg,#59e3ff22, #59e3ff08); box-shadow: inset 2px 0 var(--cyan) }
 .scores tbody td:last-child { font-size: 18px; font-weight: 800 }
 .score-members { display: flex; flex-wrap: wrap; gap: 4px 14px }
 .score-driver { color: var(--team); white-space: normal; overflow-wrap: anywhere }
 .score-driver small { font-size: 11px; color: #d0e6ef; margin-left: 6px; padding: 1px 5px; background: #acdfff21; border-radius: 4px }
 .scores strong + .score-members { margin-top: 4px; font-size: 13px }
+#live-board { position: absolute; z-index: 2; inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  margin: auto; width: min(570px, 94%); height: max-content; padding: 16px 20px; background: #07121efa;
+  border-radius: 14px; border: 1px solid #bdeaff38; box-shadow: 0 10px 42px #02081270 }
+#live-board .match-caption { text-align: center }
+#panel[data-kind=standings] { width: 620px }
+#panel[data-kind=standings] .panel-top { margin-bottom: 6px }
+.live-table { table-layout: fixed; margin: 8px 0 0; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums }
+.live-table :is(th,td) { border-bottom: 1px solid #cceeff1a; padding: 8px 6px }
+.live-table td, .live-table thead th:not(.names) { width: 12%; white-space: nowrap; text-align: center }
+.live-table thead th:nth-last-child(4) { width: 17% }
+.live-table thead, .live-table tbody td:nth-last-child(4) { color: #abc0d1; font-size: 13px }
+.live-table tbody td.racing { color: #91ebc8 }
+.live-table tbody td.pending { color: #ffcf8c }
+.live-table tbody td:last-child { font-weight: 800 }
+.live-table tbody tr:last-child > * { border: 0 }
+.live-table .score-driver { display: block; overflow-wrap: anywhere }
+#live-board .score-driver { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#board-back { display: block; margin: 16px 0 0 auto }
+@media (max-width: 550px), (max-height: 520px) {
+  #live-board { padding: 7px 10px }
+  .live-table, .live-table thead, .live-table tbody td:nth-last-child(4) { font-size: 12px }
+  .live-table :is(th,td) { padding: 5px 3px }
+}
+@media (max-height: 440px) {
+  #live-board .live-table { margin: 0 }
+  #live-board :is(th,td) { padding-block: 3px }
+}
 @media (max-width: 640px), (max-height: 540px) {
   #panel:is([data-kind=pause],[data-kind=result]) .actions { font-size: 13px; gap: 7px }
   #panel[data-kind=result] .primary { min-width: 0 }
@@ -459,7 +486,8 @@ td button { width: 100%; text-align: left; padding: 7px }
 .pause-tools { margin-top: 18px; display: flex; gap: 8px; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid #b6deff1c }
 .pause-tools button { font-size: 13px; padding: 8px 12px; color: #c2d9e7; background: #ffffff08; border-color: #b6deff24 }
 .pause-tools [aria-pressed=true] { color: var(--cyan) }
-#teams { display: flex; justify-content: center; gap: clamp(3px, .45vw, 8px); min-width: 0 }
+#teams { display: flex; justify-content: center; gap: clamp(3px, .45vw, 8px); min-width: 0;
+  pointer-events: auto; cursor: help; touch-action: none }
 .team { position: relative; display: flex; align-items: center; gap: 5px; min-width: 0; font-weight: 600;
   color: #effaff; font-size: clamp(12px, .94vw, 15px); background: linear-gradient(180deg,#081521ed,#08131ecc);
   border: 1px solid #a4e2fa26; border-radius: 8px; padding: 7px clamp(6px, .64vw, 12px) 8px }
@@ -471,6 +499,8 @@ td button { width: 100%; text-align: left; padding: 7px }
 .team.ally i { display: block; flex: none; width: 10px; height: 7px; background: #bbfcff;
   clip-path: polygon(0 0, 50% 35%, 100% 0, 100% 60%, 50% 100%, 0 60%) }
 .team span { max-width: clamp(66px, 7vw, 130px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.team[data-squad]::after { content: attr(data-squad) '队'; order: -1; flex: none; border-radius: 3px; padding: 1px 3px;
+  font-size: 10px; color: #c3dcf0; background: #accdeb21 }
 .team svg { width: 11px; flex: none; fill: var(--team); margin-left: 4px }
 .team b { color: var(--team); line-height: 1; font-size: 1.12em }
 .team.eliminated { opacity: .43; filter: saturate(.35) }
@@ -478,6 +508,20 @@ td button { width: 100%; text-align: left; padding: 7px }
 .team.reviving svg { fill: none; stroke: var(--team); stroke-width: 1.4 }
 .team.offline { border: 1px dashed #ffb54e; opacity: .72 }
 .team.offline span::before { content: '重连 · '; color: #ffd487 }
+@media (min-width: 981px) {
+  #teams:has(:nth-child(6)) { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr) }
+  #teams:has(:nth-child(6)) .team { justify-content: center }
+}
+@media (min-width: 981px) and (max-width: 1490px) {
+  #teams:has(:nth-child(6)) .team { gap: 3px; padding-inline: 5px }
+  #teams:has(:nth-child(6)) .team svg { margin-left: 0; width: 9px }
+}
+@media (max-width: 1250px), (max-height: 530px) {
+  #teams:has(:nth-child(6)) .team::after { display: none }
+}
+@media (min-width: 981px) and (max-width: 1400px) {
+  #teams:has(:nth-child(6)) .team svg { display: none }
+}
 #notices { position: absolute; top: 19%; width: 100%; display: grid; justify-items: center; gap: 8px;
   color: #e7fbff; font-family: var(--ui); font-weight: 800; text-align: center;
   text-shadow: 0 0 24px #3addef71, 0 3px 10px #000 }
@@ -528,7 +572,7 @@ td button { width: 100%; text-align: left; padding: 7px }
   mask-image: repeating-linear-gradient(90deg, black 0 calc(4% - 2px), transparent calc(4% - 2px) 4%) }
 .meter i { display: block; background: var(--accent); height: 100%; transform-origin: left; transition: transform 95ms linear }
 .meter i.redline { background: #ff7945 }
-.engine-line { display: flex; justify-content: space-between; color: #d3e8f1; font-size: clamp(11px,.19em,15px); font-weight: 650; line-height: 1.2 }
+.engine-line { display: flex; justify-content: space-between; white-space: nowrap; gap: 4px; color: #d3e8f1; font-size: clamp(10px,.19em,15px); font-weight: 650; line-height: 1.2 }
 #vehicle-state { color: var(--accent) }
 #skill-status { display: flex; align-items: center; gap: .45em; color: var(--skill-color); font: 650 clamp(13px,.225em,18px)/1.2 var(--ui);
   margin: 0 0 .4em auto; padding: .4em .6em; background: #071222e8; box-shadow: inset 0 -2px var(--skill-color); border-radius: 5px }
@@ -596,6 +640,7 @@ td button { width: 100%; text-align: left; padding: 7px }
   #notices > div { max-width: 63vw }
 }
 @media (max-width: 745px) {
+  .team[data-squad]::after { display: none }
   .team svg { display: none }
   .team { padding-inline: 4px }
 }
