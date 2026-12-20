@@ -34,7 +34,7 @@ import { bowlArcRadius, bowlHeight, bowlSlope } from '../shared/maps.ts'
 import type { Elimination, Rider, Skill, SkillBall, Trail } from '../shared/protocol.ts'
 import { bodyAngles, clamp, trailPoint } from '../shared/physics.ts'
 import type { Art } from './art.ts'
-import { cameraFraction } from './cameraCollision.ts'
+import { ChaseCollision, RAIL } from './cameraCollision.ts'
 import { Horizon } from './horizon.ts'
 import { GroundLight } from './groundLight.ts'
 import { TeamMarkers } from './teamMarkers.ts'
@@ -79,7 +79,9 @@ export class View {
   private readonly instrumentation: SceneInstrumentation
   private readonly gpuCounter?: PerfCounter
   private gpuTimingCount = 0
-  private chaseFraction = 1
+  private readonly chase = new ChaseCollision()
+  private chaseTarget?: string
+  private chaseRear = false
   private framingSpeed = 0
   private arena?: Arena
   private level: (Mesh | TransformNode)[] = []
@@ -594,7 +596,7 @@ export class View {
   }
   arenaScene(arena: Arena) {
     this.resolution.reset()
-    this.chaseFraction = 1
+    this.chase.reset()
     this.framingSpeed = 0
     this.clearRace()
     if (this.arena === arena) {
@@ -691,11 +693,13 @@ export class View {
         scenery.push(this.box('sector stripe', side * (half * .47), .019, i * step, .16, .027, step * .48, service))
       }
     }
+    // The inside face of the panel matches the physical track limit.
     for (const side of [-1, 1]) {
-      scenery.push(this.panelBox(half * side, .57, 0, 1.1, 1.2, half * 2, perimeter))
-      scenery.push(this.panelBox(0, .57, half * side, half * 2, 1.2, 1.1, perimeter))
-      scenery.push(this.box('track outline', half * side, 1.2, 0, .24, .1, half * 2, trim))
-      scenery.push(this.box('track outline', 0, 1.2, half * side, half * 2, .1, .24, trim))
+      const edge = (half + RAIL.width / 2) * side
+      scenery.push(this.panelBox(edge, .57, 0, RAIL.width, 1.2, (half + RAIL.width) * 2, perimeter))
+      scenery.push(this.panelBox(0, .57, edge, half * 2, 1.2, RAIL.width, perimeter))
+      scenery.push(this.box('track outline', edge, RAIL.top - .05, 0, .24, .1, half * 2 + RAIL.width + .24, trim))
+      scenery.push(this.box('track outline', 0, RAIL.top - .05, edge, half * 2 + RAIL.width - .24, .1, .24, trim))
       scenery.push(this.box('inner edge', (half - 3) * side, .012, 0, .11, .023, half * 1.94, trim))
       scenery.push(this.box('inner edge', 0, .012, (half - 3) * side, half * 1.94, .023, .11, trim))
       for (let i = -6; i <= 6; i++) {
@@ -1120,7 +1124,7 @@ export class View {
       const protectionLeft = r.protectedUntil - protectionTick
       const cockpit = r.alive && r.id === follow && first
       bike.driver?.root.setEnabled(r.alive)
-      bike.root.setEnabled(r.alive)
+      if (!r.alive || r.id !== follow || first) bike.root.setEnabled(r.alive)
       if (!r.alive) continue
       this.selectDetail(bike, r, r.id === follow)
       const lightPulse = protectionLeft > 0 ? .69 + .31 * Math.cos(protectionLeft * 5 * Math.PI / TICK_HZ) : 1
@@ -1220,8 +1224,12 @@ export class View {
     const aspect = this.engine.getAspectRatio(this.camera)
     const speed = clamp(r.speed / CAMERA.speedReference, 0, 1)
     this.framingSpeed += (speed - this.framingSpeed) * (1 - Math.exp(-4 * dt))
+    if (first || r.id !== this.chaseTarget || rear !== this.chaseRear) {
+      this.chase.reset()
+      this.chaseTarget = r.id
+      this.chaseRear = rear
+    }
     if (first) {
-      this.chaseFraction = 1
       const bike = this.bikes.get(r.id)!
       const eye = bike.driver?.eye ?? bike.cockpit.add(new Vector3(0, .025, -.24))
       Vector3.TransformCoordinatesToRef(eye, bike.body.computeWorldMatrix(true), this.camera.position)
@@ -1278,29 +1286,21 @@ export class View {
           center.y + Math.sin(elevation) * distance, center.z - Math.cos(azimuth) * horizontal)
       }
       const eye = this.camera.position
-      const margin = this.camera.minZ * Math.hypot(1, this.engine.getAspectRatio(this.camera)) + .04
-      const limit = this.arena ? cameraFraction(this.arena, center, eye, margin) : 1
-      // Retract immediately, then ease out without ever exceeding the clear distance.
-      this.chaseFraction = Math.min(limit, 1 - (1 - this.chaseFraction) * Math.exp(-9 * dt))
-      // Keep a horizontal bearing even at the rail. At this distance the
-      // overhead correction below places the near plane above the rail.
-      Vector3.LerpToRef(center, eye, Math.max(.02, this.chaseFraction), eye)
-      // Change the aim, never the lens or orbit radius. Ease back to the rider
-      // when the camera is close to a barrier or the road is already at eye level.
+      // With a horizontal 90° lens the near plane's half-height is minZ / aspect.
+      const margin = this.camera.minZ * Math.hypot(1, 1, 1 / aspect) + .025
+      if (this.arena) this.chase.resolve(this.arena, center, eye, margin, dt)
+      // Hide only the followed bike when a low orbit is inside its body.
+      const inside = eye.y - center.y < 1 && Vector3.DistanceSquared(eye, center) < 1.4 ** 2
+      this.bikes.get(r.id)!.root.setEnabled(r.alive && !inside)
+      // Keep the player's pitch and speed lead independent of wall clearance.
       const lead = CAMERA.chaseLeadMin + (CAMERA.chaseLead - CAMERA.chaseLeadMin)
         * (this.reducedMotion.matches ? .5 : this.framingSpeed)
       const tilt = Math.min(lead, Math.atan(.29 / aspect)) * clamp(elevation / .45, 0, 1)
-        * clamp((this.chaseFraction - .4) / .6, 0, 1)
       if (surface) {
         surface.multiply(Quaternion.RotationYawPitchRoll(azimuth - r.yaw, elevation - tilt, 0)).toEulerAnglesToRef(this.camera.rotation)
         return
       }
-      if (this.arena && !this.arena.bowlDepth) {
-        // At a tight corner look down over the helmet instead of entering the rider.
-        eye.y = Math.max(eye.y, center.y + 2.2 - CAMERA.chaseDistance * this.chaseFraction)
-      }
-      this.camera.setTarget(center)
-      this.camera.rotation.x -= tilt
+      this.camera.rotation.set(elevation - tilt, azimuth, 0)
     }
   }
   menu(dt: number) {
