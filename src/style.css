@@ -172,6 +172,14 @@ dialog {
   padding: clamp(15px, 3.6vw, 27px); box-shadow: 0 25px 100px #000a; border-radius: 5px;
 }
 dialog::backdrop { background: #030813c8 }
+#landscape {
+  width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0; text-align: center;
+  background: radial-gradient(ellipse at 50% 43%, #102c40 0, #091522 38%, #050b14 74%); touch-action: none;
+}
+#landscape[open] { display: grid; justify-items: center; align-content: center; gap: 16px }
+#landscape::backdrop { background: #050b14 }
+#landscape svg { width: clamp(86px, 27vw, 140px); color: var(--cyan); filter: drop-shadow(0 0 12px #51e5ff52) }
+#landscape p { font-size: 14px; line-height: 1.6; color: #b7cddc; margin: -6px 0 8px }
 .panel-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 18px }
 h2, h3 { margin: 0 }
 h2 { font-size: 23px; letter-spacing: .03em }
@@ -243,6 +251,11 @@ summary { cursor: pointer; color: var(--cyan); font-size: 13px }
 .settings-card .field, .settings-card .toggle { color: #dce9f1; font-size: 14px; line-height: 1.5 }
 .settings-card .toggle { min-height: 42px; padding: 7px 0; border: 0; border-bottom: 1px solid #cce7fc14; background: transparent }
 .settings-card .toggle:last-child { border-bottom: 0 }
+#gyro-note { display: block; margin-top: 10px; line-height: 1.6; color: #b7cddc }
+#gyro-meter { position: relative; height: 4px; margin: 16px 7px 22px; border-radius: 4px; background: #a7d8ee38 }
+#gyro-meter::before, #gyro-meter::after { content: ''; position: absolute; top: 50%; transform: translate(-50%, -50%) }
+#gyro-meter::before { left: 50%; width: 2px; height: 16px; background: #c3d4dd }
+#gyro-meter::after { left: var(--steer,50%); width: 12px; height: 12px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 12px #6ceaf599 }
 .settings-card select, .settings-card input[type="number"] { min-height: 40px; background-color: #070e18a8; border-color: #bfddf135; border-radius: 7px }
 .settings-card select:hover, .settings-card input[type="number"]:hover { border-color: #aadbec7b }
 .settings-card button.secondary, .settings-card td button { background: #c3e8fb12; border-color: #c3e8fb22 }

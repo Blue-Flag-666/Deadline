@@ -178,7 +178,9 @@ export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
     </div>`) + card('陀螺仪', `<div class="fields">
       ${slider('gyroSensitivity', '陀螺仪灵敏度', p.gyroSensitivity, .3, 3, .1)}
       ${slider('gyroDeadzone', '陀螺仪死区（度）', p.gyroDeadzone, 0, 15, 1)}
-    </div><button class="secondary" type="button" id="gyro">启用并校准陀螺仪</button>`) + card('触控布局', `<div class="fields">${slider('opacity', '按钮透明度', p.opacity, .15, 1, .01)}</div>
+    </div><div id="gyro-meter" aria-hidden="true" hidden></div>
+    <button class="secondary" type="button" id="gyro">启用并校准陀螺仪</button>
+    <small id="gyro-note" role="status"></small>`) + card('触控布局', `<div class="fields">${slider('opacity', '按钮透明度', p.opacity, .15, 1, .01)}</div>
     <button class="secondary" type="button" id="layout">编辑触控布局</button>
     <details><summary>按钮尺寸</summary><div class="fields">${Object.entries(TOUCH_LABELS).map(([id, text]) =>
       slider('size-' + id, text, p.positions[id as TouchAction].size, 36, 160, 2)).join('')}</div></details>`)

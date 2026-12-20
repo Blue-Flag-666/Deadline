@@ -11,6 +11,7 @@ import { Controls, VOLUMES, autoGraphics, defaults, getPad, keyLabel, listPads, 
 import { guideBindings, guideRules } from './client/guide.ts'
 import type { Action, MenuAction, Preferences, TouchAction } from './client/input.ts'
 import { MenuPad, navigateMenuByKey } from './client/menuPad.ts'
+import { GyroSteering } from './client/gyro.ts'
 import type { View } from './client/render.ts'
 import { RaceMetrics, type InputSource } from './client/raceMetrics.ts'
 import { loadArt } from './client/art.ts'
@@ -18,7 +19,7 @@ import { Audio } from './client/audio.ts'
 import { Connection } from './client/network.ts'
 import { roomInvite, SERVER_ADDRESS_KEY } from './client/serverAddress.ts'
 import { MatchWakeLock } from './client/wakeLock.ts'
-import { bindDisplay, prepareOffline, refreshDisplay } from './client/display.ts'
+import { bindDisplay, bindLandscape, prepareOffline, refreshDisplay } from './client/display.ts'
 import { colorPicker, escape, guestBrief, liveTable, lobbyForm, roomRoster, scoreTable, settings, sliderText } from './client/templates.ts'
 import { siteRoot } from './client/site.ts'
 
@@ -93,6 +94,17 @@ $('app').innerHTML = `
   </section>
   <div id="panel-content"></div><p id="status" role="status" hidden></p></dialog>
   <div id="toast" role="status" hidden></div>
+  <dialog id="landscape" aria-labelledby="rotate-title">
+    <svg viewBox="0 0 120 108" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="39" y="10" width="42" height="82" rx="8" opacity=".28" stroke-dasharray="4 7"/>
+      <path d="M91 16q16 6 17 23m-9-7 9 8 8-10" stroke="#fa88dd"/>
+      <rect x="17" y="49" width="86" height="45" rx="8"/>
+      <path d="M93 67v9M38 80l15-17h9L47 80zm18 0 15-17h6L62 80z" fill="currentColor" stroke-width="2"/>
+    </svg>
+    <h2 id="rotate-title">请将设备横放</h2>
+    <p>横屏后自动继续，请确保已开启屏幕旋转</p>
+    <button type="button" class="primary" hidden>全屏横向显示</button>
+  </dialog>
 `
 let canvas = $<HTMLCanvasElement>('world')
 let lookYaw = 0
@@ -108,6 +120,7 @@ function resetLook() {
   if (document.pointerLockElement === canvas) document.exitPointerLock()
 }
 const dialog = $<HTMLDialogElement>('panel')
+const landscape = $<HTMLDialogElement>('landscape')
 const guide = $('guide')
 const liveBoard = $('live-board')
 let boardHold: 'Tab' | number | undefined
@@ -118,7 +131,8 @@ function viewSettings() {
   return { ...preferences.graphics, automaticTouch: preferences.preset === 'auto' && touchDevice() }
 }
 const save = () => savePreferences(preferences)
-const controls = new Controls(preferences, $('touch'), save, () => noteDrivingInput('touch'))
+const gyro = new GyroSteering(gyroChanged)
+const controls = new Controls(preferences, $('touch'), save, () => noteDrivingInput('touch'), gyro)
 const menuPad = new MenuPad()
 const awakeButton = document.createElement('button')
 awakeButton.id = 'screen-awake'
@@ -209,7 +223,11 @@ function panel(title: string, html: string, kind: string) {
   $('panel-title').textContent = title
   $('panel-content').innerHTML = html
   $('status').hidden = true
-  if (!dialog.open) dialog.showModal()
+  if (!dialog.open) {
+    dialog.showModal()
+    // An invitation or a network event can open a panel while still portrait.
+    if (landscape.open) { landscape.close(); landscape.showModal() }
+  }
   controls.clear()
   controls.releaseGamepad()
   controls.enabled = false
@@ -225,7 +243,7 @@ function hidePanel() {
   updateTouch()
   syncRacingActivity()
 }
-function canPresent() { return !document.hidden && !graphicsLost }
+function canPresent() { return !document.hidden && !graphicsLost && !landscape.open }
 function soloPaused() { return !canPresent() || dialog.open || controls.editing }
 function syncRacingActivity() {
   heldFrame = false
@@ -241,7 +259,7 @@ function setTouchLayout(editing: boolean) {
   updateTouch()
 }
 function updateTouch() {
-  controls.enabled = mode !== 'menu' && !dialog.open && !controls.editing && !graphicsLost
+  controls.enabled = mode !== 'menu' && !dialog.open && !controls.editing && !graphicsLost && !landscape.open
   $('touch').hidden = !controls.editing && !(controls.enabled && touchDevice())
 }
 function readForm(form: HTMLFormElement) {
@@ -1024,6 +1042,32 @@ function refreshPadOptions() {
     : window.isSecureContext ? '请连接手柄并按任意键' : '手柄需要 HTTPS 或 localhost'
   if (details.textContent !== text) details.textContent = text
 }
+let fallbackSteering: 'joystick' | 'drag' = 'joystick'
+function enableGyro() {
+  if (preferences.touchMode !== 'gyro') fallbackSteering = preferences.touchMode
+  preferences.touchMode = 'gyro'
+  void gyro.enable()
+}
+function gyroChanged(error?: string) {
+  if (error) preferences.touchMode = fallbackSteering
+  if (!gyro.pending) save()
+  controls.refreshTouchMode()
+  refreshGyro(error)
+  if (error && (currentPanel !== 'settings' || openTab !== 'touch')) status(error + '，已恢复触控转向')
+}
+function refreshGyro(error?: string) {
+  const button = $<HTMLButtonElement>('gyro')
+  if (!button) return
+  const field = $('preferences').querySelector<HTMLSelectElement>('[name=touchMode]')!
+  field.value = preferences.touchMode
+  button.disabled = gyro.pending
+  button.textContent = gyro.pending ? '正在启用…' : gyro.ready ? '校准当前握姿' : '启用并校准陀螺仪'
+  $('gyro-meter').hidden = !gyro.ready
+  $('gyro-note').textContent = error ? error + '，已恢复触控转向'
+    : gyro.pending ? '请横握设备并保持平稳'
+    : gyro.ready ? '左右倾斜设备预览转向，保持自然握姿可重新校准'
+    : '横握设备，启用时将当前角度设为直行'
+}
 function showSettings() {
   const active = document.activeElement as HTMLElement | null
   const tab = active?.getAttribute('data-tab')
@@ -1046,6 +1090,7 @@ function showSettings() {
   const form = $<HTMLFormElement>('preferences')
   bindDisplay(status)
   refreshPadOptions()
+  refreshGyro()
   form.oninput = event => {
     const field = event.target as HTMLInputElement | HTMLSelectElement
     if (!field.name || !field.validity.valid) return
@@ -1093,8 +1138,12 @@ function showSettings() {
       if (['bloom', 'shadows', 'particles', 'dynamic'].includes(name)) markCustom()
     } else if (name === 'auto') preferences.auto = bool()
     else if (name === 'deadzone' || name === 'mouseSensitivity' || name === 'touchLookSensitivity' || name === 'opacity' || name === 'gyroSensitivity' || name === 'gyroDeadzone' || name === 'dragSensitivity') preferences[name] = number()
-    else if (name === 'touchMode') preferences.touchMode = field.value as Preferences['touchMode']
-    else if (name.startsWith('size-')) preferences.positions[name.slice(5) as TouchAction].size = number()
+    else if (name === 'touchMode') {
+      if (field.value === 'gyro') { enableGyro(); return }
+      gyro.stop()
+      preferences.touchMode = field.value as Preferences['touchMode']
+      refreshGyro()
+    } else if (name.startsWith('size-')) preferences.positions[name.slice(5) as TouchAction].size = number()
     save()
     if (openTab === 'graphics') {
       heldFrame = false
@@ -1164,24 +1213,7 @@ function showSettings() {
     Object.assign(preferences, { keys, pad, padMenu })
     save(); showSettings()
   }
-  if ($('gyro')) $('gyro').onclick = async () => {
-    try {
-      await controls.enableGyro()
-      preferences.touchMode = 'gyro'
-      save()
-      controls.build()
-      showSettings()
-      status('已启用陀螺仪。将设备保持在自然握持角度即可校准')
-    } catch (error) {
-      if (preferences.touchMode === 'gyro') {
-        preferences.touchMode = 'joystick'
-        save()
-        controls.build()
-        showSettings()
-      }
-      status((error as Error).message)
-    }
-  }
+  if ($('gyro')) $('gyro').onclick = enableGyro
   if ($('layout')) $('layout').onclick = () => {
     setTouchLayout(true)
     hidePanel()
@@ -1658,7 +1690,12 @@ function stepSpectator(step: number) {
 
 function animation(now: number) {
   requestAnimationFrame(animation)
+  if (landscape.open) return
   if (!document.hidden) {
+    if (currentPanel === 'settings' && openTab === 'touch' && gyro.ready) {
+      const steer = gyro.steer(preferences.gyroDeadzone, preferences.gyroSensitivity)
+      $('gyro-meter').style.setProperty('--steer', (50 + steer * 50).toFixed(1) + '%')
+    }
     if (currentPanel === 'settings' && openTab === 'input' && now >= nextPadRefresh) {
       refreshPadOptions()
       nextPadRefresh = now + 250
@@ -1838,6 +1875,7 @@ function noteDrivingInput(source: InputSource) {
   }
 }
 window.addEventListener('keydown', event => {
+  if (landscape.open) return
   // Driving bindings get first use of Tab, including older custom layouts.
   if (event.code === 'Tab' && controls.enabled && !event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey) {
     event.preventDefault()
@@ -1922,6 +1960,19 @@ document.addEventListener('visibilitychange', () => {
 for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, () => audio?.resumeIfNeeded())
 const initialInvite = roomInvite(new URLSearchParams(location.search))
 if (initialInvite.code || initialInvite.server !== undefined) openLanes()
+bindLandscape(landscape, () => {
+  controls.clear()
+  controls.releaseGamepad()
+  cancelBind()
+  gyro.recenter(true)
+  releaseBoard()
+  resetLook()
+  waitingInput = undefined
+  previousAnimation = previousRender = 0
+  updateTouch()
+  syncRacingActivity()
+})
+if (preferences.touchMode === 'gyro') gyro.restore()
 connection.restore(initialInvite)
 const artReady = loadArt().then(art => {
   audio = new Audio(art, preferences)

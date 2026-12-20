@@ -3,6 +3,7 @@ import { clamp } from '../shared/physics.ts'
 import { NEUTRAL } from '../shared/protocol.ts'
 import type { Input } from '../shared/protocol.ts'
 import type { Graphics } from './render.ts'
+import type { GyroSteering } from './gyro.ts'
 export type Action = keyof typeof DEFAULT_KEYS
 export type MenuAction = keyof typeof DEFAULT_PAD_MENU
 export const MENU_ACTIONS: Record<MenuAction, string> = { confirm: '菜单确认', back: '菜单返回', pause: '暂停／继续',
@@ -89,9 +90,6 @@ export function savePreferences(value: Preferences) {
   try { localStorage.setItem(STORE, JSON.stringify(value)) } catch { /* private browsing */ }
 }
 export function touchDevice() { return matchMedia('(any-pointer: coarse)').matches || navigator.maxTouchPoints > 0 }
-function gyroScreenAngle() {
-  return screen.orientation?.angle ?? (window as Window & { orientation?: number }).orientation ?? 0
-}
 export function autoGraphics() {
   return touchDevice() ? { ...QUALITY.medium, bloom: false, scale: clamp(devicePixelRatio, 1, TOUCH_RESOLUTION.max) }
     : { ...QUALITY.high, scale: 1 }
@@ -152,11 +150,6 @@ export class Controls {
   private layoutDirty = false
   private turn = 0
   private keySteer = 0
-  private gyro = 0
-  private gyroOrigin = 0
-  private lastScreenAngle?: number
-  private gyroOn = false
-  private recenter = false
   private heldPadView = false
   private heldPadSkill = false
   private spectatorStickReady = false
@@ -174,6 +167,7 @@ export class Controls {
     private overlay: HTMLElement,
     private onSave: () => void,
     private onDriveTouch: () => void,
+    private gyro: GyroSteering,
   ) {
     // WebKit can emit a native pinch gesture over a scrollable dialog.
     document.addEventListener('gesturestart', event => {
@@ -206,15 +200,15 @@ export class Controls {
     })
     window.addEventListener('focus', () => {
       this.suspended = false
-      this.calibrate(true)
+      gyro.recenter()
     })
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) interrupt()
-      else this.calibrate(true)
+      gyro.recenter()
     })
     const rotate = () => {
       this.clearTouch()
-      if (gyroScreenAngle() !== this.lastScreenAngle) this.calibrate(true)
+      gyro.recenter(true)
     }
     if (screen.orientation) screen.orientation.addEventListener('change', rotate)
     else window.addEventListener('orientationchange', rotate)
@@ -246,42 +240,15 @@ export class Controls {
     this.onSave()
   }
   releaseGamepad() { this.waitForPadRelease = true }
-  private calibrate(onNextSample = false) {
-    this.gyroOrigin = this.gyro
-    this.recenter = onNextSample
-  }
-  async enableGyro() {
-    if (!window.isSecureContext || !('DeviceOrientationEvent' in window)) throw new Error('陀螺仪需要支持传感器的 HTTPS 浏览器')
-    const orientation = DeviceOrientationEvent as typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> }
-    if (orientation.requestPermission && await orientation.requestPermission() !== 'granted') throw new Error('陀螺仪权限未开启')
-    if (this.gyroOn) { this.calibrate(); return }
-    await new Promise<void>((resolve, reject) => {
-      const sample = (event: DeviceOrientationEvent) => {
-        if (event.beta === null || event.gamma === null) return
-        const angle = gyroScreenAngle()
-        const rotated = this.lastScreenAngle !== angle
-        this.lastScreenAngle = angle
-        const rad = angle * Math.PI / 180
-        this.gyro = event.gamma * Math.cos(rad) + event.beta * Math.sin(rad)
-        if (this.recenter || rotated) this.calibrate()
-        if (this.gyroOn) return
-        clearTimeout(timeout)
-        this.gyroOn = true
-        this.calibrate()
-        resolve()
-      }
-      const timeout = window.setTimeout(() => {
-        window.removeEventListener('deviceorientation', sample)
-        reject(new Error('未收到陀螺仪数据，已保留触控转向'))
-      }, 2500)
-      window.addEventListener('deviceorientation', sample)
-    })
+  refreshTouchMode() {
+    const mode = this.preferences.touchMode
+    this.overlay.dataset.mode = mode === 'gyro' && !this.gyro.ready ? 'joystick' : mode
   }
   build() {
     this.clearTouch()
     this.overlay.replaceChildren()
     this.overlay.classList.toggle('editing', this.editing)
-    this.overlay.dataset.mode = this.preferences.touchMode === 'gyro' && !this.gyroOn ? 'joystick' : this.preferences.touchMode
+    this.refreshTouchMode()
     this.overlay.style.setProperty('--touch-opacity', String(this.preferences.opacity))
     const drag = document.createElement('div')
     drag.className = 'drag-area'
@@ -419,11 +386,8 @@ export class Controls {
     let turn = keyRight || keyLeft ? this.keySteer
       : analog(pad, this.preferences.pad.right, this.preferences.deadzone) - analog(pad, this.preferences.pad.left, this.preferences.deadzone)
     if (!turn && !keyRight && !keyLeft) {
-      if (this.preferences.touchMode === 'gyro' && this.gyroOn) {
-        const value = (this.gyro - this.gyroOrigin + 540) % 360 - 180
-        const directional = Math.sign(value) * Math.max(0, Math.abs(value) - this.preferences.gyroDeadzone)
-        turn = clamp(directional * this.preferences.gyroSensitivity / 28, -1, 1)
-      } else turn = this.turn
+      turn = this.preferences.touchMode === 'gyro' && this.gyro.ready
+        ? this.gyro.steer(this.preferences.gyroDeadzone, this.preferences.gyroSensitivity) : this.turn
       if (!turn) turn = this.keySteer
     }
     const heldPadSkill = analog(pad, this.preferences.pad.skill, this.preferences.deadzone) > .5

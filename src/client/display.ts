@@ -4,6 +4,68 @@ const workerUrl = new URL('sw.js', siteRoot)
 const canCache = import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigator
 let offlineStatus = canCache ? '正在准备离线单机' : '离线缓存不可用'
 
+// A narrow desktop window and a touch-enabled laptop should still work normally.
+export function bindLandscape(gate: HTMLDialogElement, changed: () => void) {
+  const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    || matchMedia('(pointer: coarse) and (hover: none)').matches
+  if (!mobile) return
+
+  const orientation = screen.orientation as (ScreenOrientation & { lock?: (mode: 'landscape') => Promise<void> }) | undefined
+  const button = gate.querySelector('button')!
+  const hint = gate.querySelector('p')!
+  const requestLock = orientation?.lock?.bind(orientation)
+  const fullscreen = () => document.documentElement.requestFullscreen({ navigationUI: 'hide' })
+  async function lock() {
+    if (!requestLock || document.hidden) return
+    try { await requestLock('landscape') }
+    catch {
+      if (document.fullscreenElement) {
+        button.hidden = true
+        hint.textContent = '请关闭系统方向锁定，再将设备横放'
+      }
+    }
+  }
+  function sync() {
+    const portrait = innerHeight > innerWidth
+    if (portrait === gate.open) return
+    if (portrait) gate.showModal()
+    else gate.close()
+    changed()
+  }
+  gate.oncancel = event => event.preventDefault()
+  button.hidden = !requestLock || !document.fullscreenEnabled
+  button.onclick = async () => {
+    if (document.fullscreenElement) return lock()
+    try { await fullscreen() }
+    catch {
+      hint.textContent = '浏览器未允许全屏，请关闭系统方向锁定后横放设备'
+      button.hidden = true
+    }
+  }
+  // Installed apps can lock at startup. Normal browser tabs often need a
+  // user-initiated fullscreen transition first. Respect a later manual exit.
+  if (!button.hidden && !matchMedia('(display-mode: standalone)').matches) {
+    const enter = (event: MouseEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('#solo,#lan,#join-form button,#match-form [type=submit]')) return
+      document.removeEventListener('click', enter, true)
+      if (!document.fullscreenElement && !gate.open) void fullscreen().catch(() => {})
+    }
+    document.addEventListener('click', enter, true)
+  }
+  document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement) void lock()
+    sync()
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { sync(); void lock() }
+  })
+  window.addEventListener('resize', sync)
+  window.addEventListener('pageshow', sync)
+  sync()
+  void lock()
+}
+
 export function refreshDisplay() {
   const size = document.getElementById('display-size')
   if (!size) return
