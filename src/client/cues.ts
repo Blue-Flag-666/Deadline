@@ -1,12 +1,20 @@
-import type { Skill } from '../shared/protocol.ts'
+import { SUDDEN_COUNTDOWN_SECONDS, suddenDeathStart, type Rules } from '../config/defaults.ts'
+import type { Frame, Skill } from '../shared/protocol.ts'
+
+// Drive both the central banner and the beep from the same simulation second.
+export function suddenDeathCountdown(frame: Frame, rules: Rules) {
+  if (frame.phase !== 'playing' || !rules.shrinking || frame.suddenDeath) return 0
+  const seconds = Math.ceil(suddenDeathStart(rules) - frame.time - 1e-9)
+  return seconds > 0 && seconds <= SUDDEN_COUNTDOWN_SECONDS ? seconds : 0
+}
 
 export type Cue = 'three' | 'two' | 'one' | 'go' | 'pickupJump' | 'pickupBoost' | Skill
-  | 'contact' | 'landing' | 'outside' | 'sudden'
+  | 'contact' | 'landing' | 'outside' | 'suddenTick' | 'sudden'
 
 const lengths: Record<Cue, number> = {
   three: .26, two: .26, one: .26, go: .65,
   pickupJump: .32, pickupBoost: .32, jump: .48, boost: .75,
-  contact: .32, landing: .24, outside: .31, sudden: .84,
+  contact: .32, landing: .24, outside: .31, suddenTick: .14, sudden: .84,
 }
 
 export function createCue(ctx: BaseAudioContext, cue: Cue) {
@@ -61,6 +69,15 @@ export function createCue(ctx: BaseAudioContext, cue: Cue) {
       for (const start of [0, .13]) {
         tone(start, .15, 590, 460, .11)
         tone(start, .12, 885, 690, .045)
+      }
+      break
+    case 'suddenTick':
+      // A fixed-pitch timer pulse with a short attack and a click-free release.
+      for (let i = 0; i < samples.length; i++) {
+        const t = i / rate
+        const phase = tau * 1200 * t
+        const gate = Math.min(1, t / .003) * Math.min(1, (.14 - t) / .045) ** 2
+        samples[i] = gate * (.16 * Math.sin(phase) + .026 * Math.sin(phase * 3))
       }
       break
     case 'sudden':

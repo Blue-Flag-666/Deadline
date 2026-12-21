@@ -1,18 +1,25 @@
 import { createCue, type Cue } from './cues.ts'
 import type { Art } from './art.ts'
 import type { Volumes } from './input.ts'
-import { POWERTRAIN as P } from '../config/defaults.ts'
+import { POWERTRAIN as P, SUDDEN_COUNTDOWN_SECONDS } from '../config/defaults.ts'
 import { startPowertrain } from '../shared/powertrain.ts'
 import type { Rider } from '../shared/protocol.ts'
 import { createExhaust } from './exhaust.ts'
 import { createBikeExplosion } from './explosion.ts'
 import { createTrailAudio } from './trailAudio.ts'
+import { Music, type MusicScene } from './music.ts'
+import { siteRoot } from './site.ts'
 export class Audio {
   trails?: ReturnType<typeof createTrailAudio>
   private context?: AudioContext
   private master?: GainNode
   private channels?: Record<keyof Volumes, GainNode>
   private active = false
+  private dead = false
+  private scene: MusicScene = 'lobby'
+  private music?: Music
+  private readonly suddenTicks: AudioBufferSourceNode[] = []
+  private suddenEnd?: number
   private idleTimer?: number
   private lastContact = -Infinity
   private lastWarning = -Infinity
@@ -36,21 +43,29 @@ export class Audio {
     if (!this.context || !this.channels) return
     const now = this.context.currentTime
     for (const key of Object.keys(this.channels) as (keyof Volumes)[]) {
-      const value = key === 'volume' && !this.active ? 0 : this.levels[key]
+      const muted = key === 'volume' && !this.active
+      const value = muted ? 0 : this.levels[key]
       this.channels[key].gain.setTargetAtTime(value, now, .012)
     }
   }
-  setActive(active: boolean) {
+  setActive(active: boolean, scene: MusicScene, dead: boolean) {
     this.active = active
+    this.scene = scene
+    this.dead = dead
     const ctx = this.context
     if (!ctx) return
+    if (!active || scene !== 'playing') this.clearSuddenTicks()
     clearTimeout(this.idleTimer)
     this.mix()
+    if (!dead) this.music?.stopDeath()
+    this.music?.sync(scene, active, dead)
+    if (scene === 'lobby' || !active) {
+      this.trails?.silence()
+      this.ride(undefined, false)
+    }
     if (active) {
       if (ctx.state !== 'running') void ctx.resume().catch(console.warn)
     } else {
-      this.trails?.silence()
-      this.ride(undefined, false)
       // Drain any one-shots quietly before parking the continuous engine loops.
       this.idleTimer = window.setTimeout(() => {
         if (!this.active && ctx.state === 'running') void ctx.suspend().catch(console.warn)
@@ -58,7 +73,9 @@ export class Audio {
     }
   }
   resumeIfNeeded() {
+    if (!this.context) { void this.unlock().catch(console.warn); return }
     if (this.active && this.context && this.context.state !== 'running') void this.context.resume().catch(console.warn)
+    this.music?.resume()
   }
   async unlock() {
     if (this.context) { this.resumeIfNeeded(); return }
@@ -78,8 +95,9 @@ export class Audio {
       gain.connect(destination)
       return gain
     }
-    this.channels = { volume: this.master, motorVolume: channel(this.master), wallVolume: channel(blastMix),
+    this.channels = { volume: this.master, musicVolume: channel(this.master), motorVolume: channel(this.master), wallVolume: channel(blastMix),
       hitVolume: channel(blastMix), cueVolume: channel(this.master) }
+    this.music = new Music(ctx, siteRoot, this.channels.musicVolume, this.channels.cueVolume)
     this.trails = createTrailAudio(ctx, this.channels.wallVolume)
     this.speed = ctx.createGain()
     this.speed.gain.value = 0
@@ -116,8 +134,8 @@ export class Audio {
     this.intake.connect(this.intakeFilter).connect(this.intakeGain).connect(this.speed)
     this.engine.start()
     this.intake.start()
+    this.setActive(this.active, this.scene, this.dead)
     await ctx.resume()
-    this.setActive(this.active)
     this.noiseBuffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * .7), ctx.sampleRate)
     const samples = this.noiseBuffer.getChannelData(0)
     for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() * 2 - 1) * (1 - i / samples.length) ** 4
@@ -219,6 +237,34 @@ export class Audio {
       source.onended = () => gain.disconnect()
     } else source.connect(this.channels[channel])
     source.start(ctx.currentTime + delay)
+    return source
+  }
+  private clearSuddenTicks() {
+    for (const tick of this.suddenTicks) tick.stop()
+    this.suddenTicks.length = 0
+    this.suddenEnd = undefined
+  }
+  scheduleSuddenCountdown(remaining: number, starting: boolean) {
+    if (!this.active || remaining > 10 || remaining <= 0 || this.context?.state !== 'running') return
+    const now = this.context.currentTime
+    const end = now + remaining
+    // The first snapshot can be queued behind a slow GO frame. Correct the
+    // estimate while both tracks and all five beeps are still pending.
+    if (this.suddenEnd === undefined || (remaining > SUDDEN_COUNTDOWN_SECONDS
+      && this.suddenEnd - now > SUDDEN_COUNTDOWN_SECONDS && Math.abs(end - this.suddenEnd) > .08)) {
+      this.clearSuddenTicks()
+      this.suddenEnd = end
+      this.music?.scheduleSudden(end)
+    }
+    if (this.suddenTicks.length) return
+    // Skip elapsed digits when joining late or re-enabling cues.
+    remaining = this.suddenEnd - now
+    const first = starting ? Math.ceil(remaining - 1e-9) : Math.floor(remaining + 1e-9)
+    for (let digit = Math.min(SUDDEN_COUNTDOWN_SECONDS, first); digit >= 1; digit--) {
+      const tick = this.cue('suddenTick', Math.max(0, remaining - digit))
+      if (!tick) break
+      this.suddenTicks.push(tick)
+    }
   }
   feedback(before: Rider, rider: Rider, dt: number, usedSkill: boolean) {
     if (!this.active || !this.context || !before.alive || !rider.alive || before.protectedUntil !== rider.protectedUntil) return
@@ -250,6 +296,7 @@ export class Audio {
     const at = ctx.currentTime + 128 / ctx.sampleRate
     if (victim !== undefined) this.trails?.onExplosion(victim, local, at)
     source.start(at)
+    if (local && this.dead && this.levels.cueVolume) this.music?.eliminated()
     source.onended = () => gain.disconnect()
   }
 }

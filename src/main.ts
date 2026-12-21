@@ -16,6 +16,8 @@ import type { View } from './client/render.ts'
 import { RaceMetrics, type InputSource } from './client/raceMetrics.ts'
 import { loadArt } from './client/art.ts'
 import { Audio } from './client/audio.ts'
+import { suddenDeathCountdown } from './client/cues.ts'
+import { musicScene } from './client/music.ts'
 import { Connection } from './client/network.ts'
 import { roomInvite, SERVER_ADDRESS_KEY } from './client/serverAddress.ts'
 import { MatchWakeLock } from './client/wakeLock.ts'
@@ -245,9 +247,14 @@ function hidePanel() {
 }
 function canPresent() { return !document.hidden && !graphicsLost && !landscape.open }
 function soloPaused() { return !canPresent() || dialog.open || controls.editing }
+function syncAudio() {
+  const active = canPresent() && frame?.phase !== 'finished' && (mode !== 'solo' || !soloPaused())
+  const dead = (frame?.phase === 'playing' || frame?.phase === 'break') && frame.riders.find(r => r.id === player)?.alive === false
+  audio?.setActive(active, musicScene(mode === 'menu', frame), dead)
+}
 function syncRacingActivity() {
   heldFrame = false
-  audio?.setActive(mode !== 'menu' && canPresent() && frame?.phase !== 'finished' && (mode === 'local' || !soloPaused()))
+  syncAudio()
   worker?.postMessage({ kind: 'pause', paused: soloPaused() })
   syncInputTimer()
 }
@@ -406,7 +413,10 @@ function soloSetup() {
     const saved = JSON.parse(localStorage.getItem(SOLO_SETUP) ?? 'null')
     if (saved && ARENAS.some(map => map.id === saved.arena) && Number.isInteger(saved.bots)
         && saved.bots >= 1 && saved.bots <= 7 && [1, 2, 3].includes(saved.difficulty)) {
-      return { arena: saved.arena, bots: saved.bots, difficulty: saved.difficulty, rules: readRules(saved.rules) }
+      const rules = readRules(saved.rules)
+      // Older forms saved every field, including the previous two-second default.
+      if (!saved.version && rules.respawnTime === 2) rules.respawnTime = DEFAULT_RULES.respawnTime
+      return { arena: saved.arena, bots: saved.bots, difficulty: saved.difficulty, rules }
     }
   } catch { /* unavailable storage or obsolete rules */ }
   return { ...DEFAULT_SOLO, rules: DEFAULT_RULES }
@@ -429,7 +439,7 @@ function setupSolo() {
     event.preventDefault()
     const settings = readForm(event.currentTarget as HTMLFormElement)
     if (!new URLSearchParams(location.search).has('benchmark')) {
-      try { localStorage.setItem(SOLO_SETUP, JSON.stringify(settings)) } catch { /* private browsing */ }
+      try { localStorage.setItem(SOLO_SETUP, JSON.stringify({ ...settings, version: 2 })) } catch { /* private browsing */ }
     }
     const color = Number(form.querySelector<HTMLInputElement>('input[name=color]:checked')!.value)
     const botColors = COLORS.map((_, i) => i).filter(i => i !== color)
@@ -814,6 +824,9 @@ function accept(next: Frame, joining = false) {
     snapshotSumMs += snapshotInterval
   }
   const phaseChanged = frame?.phase !== next.phase
+  const musicChanged = phaseChanged || frame?.suddenDeath !== next.suddenDeath
+  const warning = suddenDeathCountdown(next, rules)
+  const warningChanged = warning && (!frame || frame.round !== next.round || warning !== suddenDeathCountdown(frame, rules))
   frame = next
   received = arrivedAt
   if (next.full) pendingTrails.length = 0
@@ -839,6 +852,11 @@ function accept(next: Frame, joining = false) {
     }
   }
   const self = next.riders.find(r => r.id === player)
+  const lastSelf = previousRiders?.find(r => r.id === player)
+  if (musicChanged || joining || self?.alive !== lastSelf?.alive) syncAudio()
+  if (visible && next.phase === 'playing' && rules.shrinking && !next.suddenDeath) {
+    audio?.scheduleSuddenCountdown(suddenDeathStart(rules) - next.time, phaseChanged && !joining)
+  }
   const watching = !!self && !self.alive && (!self.lives || next.phase === 'break')
   const spectatorChanged = watching !== spectating
   if (spectatorChanged) {
@@ -850,7 +868,6 @@ function accept(next: Frame, joining = false) {
   if (joining || self?.alive) crash = undefined
   if (self) {
     if (!self.alive || (self.skill?.usedSeq ?? 0) >= pendingAbility) pendingAbility = 0
-    const lastSelf = previousRiders?.find(r => r.id === player)
     if (!joining && visible && lastSelf && next.phase === 'playing') {
       audio?.feedback(lastSelf, self, stepSeconds, usedBySelf)
     }
@@ -902,6 +919,11 @@ function accept(next: Frame, joining = false) {
       audio?.explode(event.victim === player, distance, event.victim)
     }
   }
+  if (visible && (warningChanged || (musicChanged && next.suddenDeath))) {
+    // Don't delay a changed digit until the next throttled 3D frame.
+    lastHud = -Infinity
+    renderHud(arrivedAt, next.riders.find(r => r.id === cameraRider) ?? self, next.riders)
+  }
   if (next.phase === 'finished' && !resultShown) result()
   if (phaseChanged || spectatorChanged) syncInputTimer()
 }
@@ -924,7 +946,7 @@ function teardown() {
   $('home').hidden = false
   $('hud').hidden = true
   view?.arenaScene(ARENAS[0])
-  audio?.setActive(false)
+  syncAudio()
   updateTouch()
   syncInputTimer()
 }
@@ -1463,9 +1485,10 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   $('round').classList.toggle('sudden-death', suddenDeath)
   const deathCountdown = $('sudden-death-countdown')
   const secondsToSuddenDeath = suddenDeathStart(rules) - frame.time
+  const suddenCountdown = suddenDeathCountdown(frame, rules)
   const showSuddenDeathNotice = suddenDeath && secondsToSuddenDeath > -3
   deathCountdown.hidden = frame.phase !== 'playing' || !rules.shrinking || suddenDeath
-    || secondsToSuddenDeath <= 0 || secondsToSuddenDeath > 10
+    || suddenCountdown > 0 || secondsToSuddenDeath <= 0 || secondsToSuddenDeath > 10
   if (!deathCountdown.hidden) deathCountdown.textContent = '突然死亡 · ' + Math.ceil(secondsToSuddenDeath) + ' 秒后'
   updateTeams(frame.riders, target)
   if (boardHold !== undefined || currentPanel === 'standings') updateBoard()
@@ -1530,6 +1553,7 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   }
   let notice = '', hint = ''
   let lowSpeed = false
+  const showSuddenCountdown = suddenCountdown > 0 && !(mode === 'local' && connection.reconnecting)
   if (mode === 'local' && connection.reconnecting) {
     notice = '正在重连'
     hint = `席位保留 · ${connection.reconnectSeconds} 秒`
@@ -1558,11 +1582,17 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
     notice = '低速淘汰线 ' + rules.minimumSpeed + ' km/h'
     if (!preferences.auto && !lastDrivingInput?.throttle) notice += ' · 按住 ' + actionHint('throttle') + ' 加速'
   }
+  if (showSuddenCountdown) {
+    // Keep urgent driving warnings visible under the countdown.
+    if (lowSpeed || (own?.lives && !own.alive && own.respawnAt - frame.tick < secondsToSuddenDeath * TICK_HZ)) hint = notice
+    lowSpeed = false
+    notice = suddenCountdown + ' 秒后进入突然死亡'
+  }
   $('race-status').hidden = !notice
   hudText($('race-status'), notice)
   $('race-hint').hidden = !hint
   hudText($('race-hint'), hint)
-  $('race-status').dataset.phase = showSuddenDeathNotice ? 'sudden-death' : frame.phase
+  $('race-status').dataset.phase = showSuddenDeathNotice || showSuddenCountdown ? 'sudden-death' : frame.phase
   $('race-status').classList.toggle('speed-warning', lowSpeed)
   const family = mode === 'local' && connection.socket?.family
   hudText($('stats'), metrics.fps ? metrics.fps + ' FPS' + (family ? ' · ' + family : '') +
@@ -1957,7 +1987,7 @@ document.addEventListener('visibilitychange', () => {
   }
 })
 // Some mobile audio sessions require a fresh gesture after an interruption.
-for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, () => audio?.resumeIfNeeded())
+for (const type of ['pointerdown', 'touchend', 'keydown']) window.addEventListener(type, () => audio?.resumeIfNeeded())
 const initialInvite = roomInvite(new URLSearchParams(location.search))
 if (initialInvite.code || initialInvite.server !== undefined) openLanes()
 bindLandscape(landscape, () => {
@@ -1976,6 +2006,8 @@ if (preferences.touchMode === 'gyro') gyro.restore()
 connection.restore(initialInvite)
 const artReady = loadArt().then(art => {
   audio = new Audio(art, preferences)
+  syncAudio()
+  if (navigator.userActivation?.hasBeenActive) audio.resumeIfNeeded()
   // Let the browser transfer the two GLBs while it parses the engine.
   for (const path of [art.bike, art.driver]) {
     if (!path) continue

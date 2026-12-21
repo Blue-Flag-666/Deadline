@@ -641,6 +641,20 @@ test('finishing the first shrink immediately respawns waiting drivers and starts
   assert.equal(match.round, 2)
   assert.ok(match.riders.every(r => r.alive && r.lives === 3))
 })
+test('default respawn waits five seconds after the elimination tick', () => {
+  const match = get({ lives: 2, shrinking: false })
+  position(match.riders[0], 0, 38.9, 0, 38)
+  addTrail(match, wall)
+  advance(match, ticks(1 / 30))
+  const rider = match.riders[0]
+  const death = match.events.find(event => event.victim === rider.id)
+  assert.equal(rider.respawnAt, death.tick + ticks(5))
+  advance(match, rider.respawnAt - match.tick - 1)
+  assert.equal(match.riders[0].alive, false)
+  match.step()
+  assert.equal(match.riders[0].alive, true)
+})
+
 test('a racer with a pending respawn keeps their team eligible', () => {
   const match = get({ lives: 2, respawnTime: .2, spawnProtection: .2 })
   position(match.riders[0], 0, 38.9, 0, 38)

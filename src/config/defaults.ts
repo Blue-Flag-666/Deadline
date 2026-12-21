@@ -48,7 +48,7 @@ export const SKILL_BALL = {
 export const DEFAULT_RULES = {
   lives: 3, rounds: 3, trailTime: 5, minimumSpeed: DEFAULT_MINIMUM_KMH, friendlyFire: false, shrinking: true,
   shrinkStart: 45, shrinkDuration: 30, shrinkHold: 20, shrinkSpeed: 2,
-  outsideTime: 5, respawnTime: 2, spawnProtection: 2,
+  outsideTime: 5, respawnTime: 5, spawnProtection: 2,
 }
 export const DEVICE_BENCHMARK_RULES = {
   lives: 999, rounds: 1, trailTime: 600, shrinking: true, friendlyFire: false,
@@ -66,6 +66,7 @@ export const POWERTRAIN = {
   upshiftTime: .19, upshiftRpmResponse: 28, downshiftTime: .13, backfireTime: .115,
 }
 export type Rules = typeof DEFAULT_RULES
+export const SUDDEN_COUNTDOWN_SECONDS = 5
 export function suddenDeathStart(rules: Rules) { return rules.shrinkStart + rules.shrinkDuration }
 
 export const RULE_LIMITS = {

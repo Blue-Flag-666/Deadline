@@ -12,7 +12,7 @@ export type TouchAction = 'steer' | 'throttle' | 'brake' | 'view' | 'rear' | 'sk
 type TouchPosition = { x: number; y: number; size: number }
 export const ACTIONS: Record<Action, string> = { left: '左转', right: '右转', throttle: '油门', brake: '刹车', view: '切换视角', rear: '回头观察', skill: '使用技能' }
 export const TOUCH_LABELS: Record<TouchAction, string> = { steer: '转向', throttle: '油门', brake: '刹车', view: '视角', rear: '回头', skill: '技能' }
-export const VOLUMES = { volume: '主音量', motorVolume: '引擎与换挡', wallVolume: '光墙', hitVolume: '碰撞与爆炸', cueVolume: '比赛与技能提示' }
+export const VOLUMES = { volume: '主音量', musicVolume: '背景音乐', motorVolume: '引擎与换挡', wallVolume: '光墙', hitVolume: '碰撞与爆炸', cueVolume: '比赛与技能提示' }
 export type Volumes = Record<keyof typeof VOLUMES, number>
 const TOUCH_DEFAULTS: Record<TouchAction, TouchPosition> = {
   steer: { x: 12, y: 81, size: 110 }, throttle: { x: 90, y: 79, size: 75 },
@@ -28,7 +28,7 @@ export type Preferences = Volumes & {
 }
 export function defaults(): Preferences {
   return { keys: structuredClone(DEFAULT_KEYS), pad: { ...DEFAULT_PAD }, padMenu: { ...DEFAULT_PAD_MENU }, padDevice: '', auto: false, volume: .55,
-    motorVolume: 1, wallVolume: 1, hitVolume: 1, cueVolume: 1,
+    musicVolume: .45, motorVolume: 1, wallVolume: 1, hitVolume: 1, cueVolume: 1,
     deadzone: .18, mouseSensitivity: 1, name: '车手', color: 0, preset: 'auto', graphics: { ...QUALITY.medium, dynamic: true, fps: 0,
       shake: true, backend: 'auto' }, touchMode: 'joystick', opacity: .76,
     gyroSensitivity: 1, gyroDeadzone: 3, dragSensitivity: 1, touchLookSensitivity: 1, positions: structuredClone(TOUCH_DEFAULTS) }
