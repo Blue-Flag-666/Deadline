@@ -19,6 +19,7 @@ export class GroundLight {
   readonly mesh: Mesh
   private readonly positions = new Float32Array(seats * 4 * 3)
   private readonly colors = new Float32Array(seats * 4 * 4)
+  private readonly tint = new Color3()
   private readonly up = new Vector3()
   private readonly forward = new Vector3()
   private readonly right = new Vector3()
@@ -67,10 +68,11 @@ export class GroundLight {
     mesh.material = mat
   }
 
-  update(riders: readonly Rider[], arena: Arena) {
-    const { up, forward, right, positions, colors } = this
+  update(riders: readonly Rider[], arena: Arena, lightPulses?: Float32Array) {
+    const { up, forward, right, positions, colors, tint } = this
     let vertex = 0
-    for (const rider of riders) {
+    for (let i = 0; i < riders.length; i++) {
+      const rider = riders[i]
       if (!rider.alive) continue
       const { x, z, yaw } = rider
       const surface = rampSurface(arena, x, z)
@@ -83,7 +85,8 @@ export class GroundLight {
       const fx = Math.sin(yaw), fz = Math.cos(yaw)
       forward.set(fx, fx * gx + fz * gz, fz).normalize()
       Vector3.CrossToRef(up, forward, right)
-      const tint = tints[rider.color ?? rider.team]
+      // Only tint the spill. Alpha also controls the tire shadows and fade above the track.
+      tints[rider.color ?? rider.team].scaleToRef(lightPulses?.[i] ?? 1, tint)
       const lift = arena.bowlDepth ? .045 : .026
       for (const [u, v] of corners) {
         const dx = u * 1.8, dz = v * 2.3

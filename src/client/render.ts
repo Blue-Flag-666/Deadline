@@ -87,6 +87,7 @@ export class View {
   private level: (Mesh | TransformNode)[] = []
   private readonly horizon: Horizon
   private readonly groundLight: GroundLight
+  private readonly lightPulses = new Float32Array(COLORS.length)
   private teamMarkers?: TeamMarkers
   private bikes = new Map<string, Bike>()
   private readonly glowBikes = new WeakMap<AbstractMesh, Bike>()
@@ -1119,7 +1120,8 @@ export class View {
     protectionTick: number, minimumSpeed: number, lookYaw: number, lookPitch: number, localId?: string, localSteer = 0,
     friendlyFire = true) {
     const target = riders.find(r => r.id === follow)
-    for (const r of riders) {
+    for (let i = 0; i < riders.length; i++) {
+      const r = riders[i]
       const bike = this.getBike(r.id, r.color ?? r.team)
       const protectionLeft = r.protectedUntil - protectionTick
       const cockpit = r.alive && r.id === follow && first
@@ -1128,6 +1130,7 @@ export class View {
       if (!r.alive) continue
       this.selectDetail(bike, r, r.id === follow)
       const lightPulse = protectionLeft > 0 ? .69 + .31 * Math.cos(protectionLeft * 5 * Math.PI / TICK_HZ) : 1
+      this.lightPulses[i] = lightPulse
       if (bike.runningLights) bike.lightColor.scaleToRef(lightPulse, bike.runningLights.emissiveColor)
       if (bike.brakeLight) {
         const brake = r.powertrain?.brake ?? 0
@@ -1170,7 +1173,7 @@ export class View {
       bike.yaw = r.yaw
     }
     if (this.arena) {
-      this.groundLight.update(riders, this.arena)
+      this.groundLight.update(riders, this.arena, this.lightPulses)
       const visible = ring < this.arena.ring - .08 && ring > 0
       this.boundary?.mesh.setEnabled(visible)
       this.boundaryWall?.setEnabled(visible)

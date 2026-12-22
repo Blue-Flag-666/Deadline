@@ -4,7 +4,10 @@ import { clamp } from '../shared/physics.ts'
 
 function menuControls(scope: HTMLElement) {
   return Array.from(scope.querySelectorAll<HTMLElement>('button, input, select, a[href], summary'))
-    .filter(element => element.getClientRects().length && !element.matches(':disabled,[type=hidden],[tabindex="-1"],input[type=radio]:not(:checked)'))
+    // Chromium can report non-empty rectangles for controls inside a closed disclosure.
+    .filter(element => !element.closest('details:not([open]) > :not(summary)')
+      && !element.matches(':disabled,[type=hidden],[tabindex="-1"],input[type=radio]:not(:checked)')
+      && element.getClientRects().length)
 }
 
 function currentMenuControl(controls: HTMLElement[]) {
@@ -19,6 +22,18 @@ function nextControl(controls: HTMLElement[], active: HTMLElement, step: number)
 function canConfirm(control: HTMLElement) {
   return !(control instanceof HTMLSelectElement)
     && !(control instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit'].includes(control.type))
+}
+
+export function stepMenuInput(input: HTMLInputElement, direction: number) {
+  if (input.disabled || input.readOnly) return
+  if (input.step === 'any') {
+    const min = Number(input.min), max = Number(input.max)
+    const current = Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : min
+    const next = current + direction * Number(input.dataset.padStep)
+    input.valueAsNumber = clamp(Number(next.toPrecision(14)), min, max)
+  } else if (direction > 0) input.stepUp()
+  else input.stepDown()
+  input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
 export function navigateMenuByKey(event: KeyboardEvent, scope: HTMLElement) {
@@ -116,13 +131,7 @@ export class MenuPad {
           return
         }
         if (active instanceof HTMLInputElement && ['range', 'number'].includes(active.type)) {
-          if (active.step === 'any') {
-            const min = Number(active.min), max = Number(active.max)
-            const current = Number.isFinite(active.valueAsNumber) ? active.valueAsNumber : min
-            active.value = String(clamp(Number((current + step * Number(active.dataset.padStep)).toPrecision(14)), min, max))
-          } else if (step > 0) active.stepUp()
-          else active.stepDown()
-          active.dispatchEvent(new Event('input', { bubbles: true }))
+          stepMenuInput(active, step)
           return
         }
       }

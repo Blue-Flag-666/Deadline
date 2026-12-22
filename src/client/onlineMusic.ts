@@ -183,8 +183,9 @@ export class OnlineMusic {
       bg.gain.gain.cancelScheduledValues(this.ctx.currentTime)
       bg.gain.gain.setValueAtTime(0, this.ctx.currentTime)
     }
-    // Keep the tail alive over the following countdown or results panel.
+    // A win may overlap the next round, but never a restart of the same one.
     if (!active || scene === 'lobby' || scene === 'playing' || scene === 'sudden'
+      || (frame?.phase === 'countdown' && this.result?.round === frame.round)
       || (scene === 'break' && this.result?.round !== frame?.round)) this.finish()
     if (scene === 'break' && frame && active && !this.result) this.start(frame)
     this.resume()

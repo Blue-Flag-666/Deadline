@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import test from 'node:test'
 import WebSocket from 'ws'
 import { createDeadlineServer } from '../server/index.mjs'
+import { createRoomRuntime } from '../src/shared/rooms.mjs'
+import { PHYSICS } from '../src/config/defaults.ts'
 import { candidateStage } from '../src/client/directPeer.ts'
 import { serverAddress } from '../src/client/serverAddress.ts'
 import { COMPACT_FRAME_PROTOCOL, packRosterFrame, splitFrame, TrailAssembly, TRAILS_PER_BATCH, unpackRosterFrame } from '../src/shared/wire.ts'
@@ -21,6 +23,40 @@ async function dedicated(t, options) {
     return JSON.parse((await reply)[0])
   }
 }
+
+test('only the host can restart a room, every connected seat gets a fresh grid and reconnects keep their seat', t => {
+  const runtime = createRoomRuntime({ dedicated: true })
+  t.after(runtime.close)
+  function client(kind, token) {
+    const messages = []
+    const socket = Object.assign(new EventEmitter(), { readyState: 1, send: text => messages.push(JSON.parse(text)) })
+    runtime.connect(socket)
+    const send = data => socket.emit('message', JSON.stringify(data))
+    send({ kind, code: 'RACE01', token })
+    return { send, messages, socket, joined: messages[0] }
+  }
+  const host = client('create'), guest = client('join')
+  host.send({ kind: 'start', settings: { bots: 1 } })
+  const start = host.messages.at(-1)
+  assert.equal(start.kind, 'started')
+  const restart = { kind: 'restart', round: 1 }
+  guest.send(restart)
+  assert.equal(host.messages.at(-1), start)
+  host.send({ ...restart, round: 2 })
+  assert.equal(host.messages.at(-1).kind, 'error')
+  host.send(restart)
+  const retry = host.messages.at(-1)
+  assert.equal(retry.restarted, true)
+  assert.deepEqual(guest.messages.at(-1), retry)
+  assert.deepEqual(retry.frame.riders, start.frame.riders)
+  assert.equal(retry.frame.phaseLeft, PHYSICS.countdown)
+  assert.equal(retry.frame.full, true)
+  guest.socket.emit('close')
+  host.send(restart)
+  const resumed = client('resume', guest.joined.token)
+  assert.equal(resumed.joined.id, guest.joined.id)
+  assert.deepEqual(resumed.messages.find(m => m.kind === 'started').frame, host.messages.findLast(m => m.restarted).frame)
+})
 
 test('dedicated rooms isolate custom and generated six-character codes', { timeout: 5000 }, async t => {
   const enter = await dedicated(t, { maxRooms: 2 })

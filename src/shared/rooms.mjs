@@ -44,6 +44,18 @@ export function createRoomRuntime(options = {}) {
   function announce(room) {
     for (const seat of room.players.values()) send(seat.client, { kind: 'lobby', lobby: roomState(room) })
   }
+  function broadcastStart(room, restarted = false) {
+    const frame = room.match.snapshot()
+    for (const seat of room.players.values()) {
+      seat.lastTrail = frame.trailCursor
+      seat.lastEvent = 0
+      seat.lastTick = frame.tick
+      seat.victoryRound = 0
+      if (seat.client?.readyState === 1) {
+        send(seat.client, { kind: 'started', arena: room.arena, rules: room.rules, frame, restarted })
+      } else room.match.setConnected(seat.driver.id, false)
+    }
+  }
   function attach(room, seat, client) {
     seat.client?.close(SEAT_REPLACED_CLOSE_CODE, 'Replaced')
     clearTimeout(seat.timeout)
@@ -157,6 +169,11 @@ export function createRoomRuntime(options = {}) {
           return
         }
         if (room.host !== seat.driver.id) return
+        if (data.kind === 'restart') {
+          if (!room.match?.restartRound(data.round)) throw new Error('本局已结束，请重新选择要重开的局')
+          broadcastStart(room, true)
+          return
+        }
         if (data.kind === 'configure' && !room.match) { settings(room, data); announce(room); return }
         if (data.kind === 'start' && !room.match) {
           if (data.settings) settings(room, data.settings)
@@ -173,17 +190,7 @@ export function createRoomRuntime(options = {}) {
           for (const p of room.players.values()) room.match.setVictory(p.driver.id, p.victory)
           startMatchTimer()
           announce(room)
-          for (const p of room.players.values()) {
-            p.lastTrail = 0
-            p.lastEvent = 0
-            p.lastTick = 0
-            p.victoryRound = 0
-            if (p.client?.readyState === 1) {
-              send(p.client, { kind: 'started', arena: room.arena, rules: room.rules, frame: room.match.snapshot() })
-            } else {
-              room.match.setConnected(p.driver.id, false)
-            }
-          }
+          broadcastStart(room)
           return
         }
         if (data.kind === 'reset' && room.match?.phase === 'finished') {

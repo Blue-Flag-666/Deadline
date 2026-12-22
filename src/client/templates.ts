@@ -70,17 +70,30 @@ export function roomRoster(room: Lobby, player: string) {
     <div class="players">${seats}</div>`
 }
 
-export function guestBrief({ arena, players, bots, difficulty, rules }: Lobby) {
+export function guestBrief({ players, bots, difficulty, rules }: Lobby) {
   const count = Math.min(8 - players.length, bots)
   const ai = count ? `${count} 名${difficulties[difficulty - 1]} AI` : '无 AI'
-  return `<div class="guest-brief">${arenaPreview(arena)}
-    <div><h3>等待房主开始比赛</h3><p>${rules.lives} 条命 · ${rules.rounds} 局 · 尾流 ${rules.trailTime} 秒</p>
-    <p>${ai} · ${rules.shrinking ? '两阶段缩圈' : '不缩圈'}</p></div></div>
+  return `<div class="guest-brief">
+    <h3>等待房主开始比赛</h3><p>${rules.lives} 条命 · ${rules.rounds} 局 · 尾流 ${rules.trailTime} 秒</p>
+    <p>${ai} · ${rules.shrinking ? '两阶段缩圈' : '不缩圈'}</p></div>
     <details class="match-rules"><summary>对战规则</summary><dl class="rule-values">
     ${(Object.keys(titles) as (keyof Rules)[]).map(key => {
       const v = rules[key]
       return `<div><dt>${titles[key]}</dt><dd>${typeof v === 'boolean' ? v ? '开启' : '关闭' : escape(v)}</dd></div>`
     }).join('')}</dl></details>`
+}
+const quickRules = ['lives', 'rounds', 'trailTime'] as const
+
+function stepField(name: string, title: string, value: number, [min, max, step]: readonly [number, number, number]) {
+  return `<div class="field step-field">
+    <label for="field-${name}">${title}</label>
+    <div class="stepper">
+      <button type="button" tabindex="-1" data-step="-1" aria-label="减少${title}">-</button>
+      <input type="number" id="field-${name}" name="${name}" value="${value}" min="${min}" max="${max}"
+        step="${step === 1 ? 1 : 'any'}" data-pad-step="${step}" required>
+      <button type="button" tabindex="-1" data-step="1" aria-label="增加${title}">+</button>
+    </div>
+  </div>`
 }
 function ruleFields(rules: Rules) {
   const field = (key: keyof Rules) => {
@@ -88,8 +101,13 @@ function ruleFields(rules: Rules) {
     const [min, max, step] = RULE_LIMITS[key]
     return `<label class="field"><span>${titles[key]}</span><input type="number" name="rule-${key}" value="${rules[key]}" min="${min}" max="${max}" step="${step === 1 ? 1 : 'any'}" data-pad-step="${step}" required></label>`
   }
-  return `<details class="match-rules"><summary>对战规则 <span id="rules-summary"></span></summary>
-    <div class="fields rule-fields">${(Object.keys(DEFAULT_RULES) as (keyof Rules)[]).map(field).join('')}</div></details>`
+  const other = (Object.keys(DEFAULT_RULES) as (keyof Rules)[]).filter(key =>
+    key !== 'friendlyFire' && key !== 'shrinking' && !quickRules.some(quick => key === quick))
+  return `<details class="match-rules"><summary>更多规则<span id="rules-summary"></span></summary>
+    <div class="rule-fields">
+      <div>${field('friendlyFire')}${other.filter(key => !key.startsWith('shrink')).map(field).join('')}</div>
+      <div>${field('shrinking')}${other.filter(key => key.startsWith('shrink')).map(field).join('')}</div>
+    </div></details>`
 }
 export function colorPicker(color: number, occupied: number[] = []) {
   const names = ['冰蓝', '绯红', '金黄', '紫罗兰', '翡翠绿', '橙焰', '浅蓝', '玫粉']
@@ -99,29 +117,73 @@ export function colorPicker(color: number, occupied: number[] = []) {
       aria-label="${names[i]}" title="${names[i]}${occupied.includes(i) ? ' · 已占用' : ''}"
       ${checked(i === color)} ${occupied.includes(i) ? 'disabled' : ''}>`).join('')}</div>`
 }
-export function arenaPreview(arena: string, editable = false) {
+function arenaPreview(arena: string, editable = false) {
   const map = ARENAS.find(item => item.id === arena) ?? ARENAS[0]
   const choice = editable
     ? `<div class="arena-picker"><button type="button" data-cycle="-1" aria-label="上一张赛场">‹</button>
       <select name="arena" aria-label="赛场">${ARENAS.map(a => `<option value="${a.id}" ${selected(a.id, arena)}>${escape(a.name)}</option>`).join('')}</select>
       <button type="button" data-cycle="1" aria-label="下一张赛场">›</button></div>`
-    : `<h3>${escape(map.name)}</h3>`
-  return `<div class="arena-preview"><canvas id="arena-preview" width="336" height="336" aria-label="${escape(map.name)}俯视图"></canvas>
-    <div class="arena-info">${choice}<p id="arena-description"></p>
-    <div class="arena-legend" aria-hidden="true"><span class="arena-island">障碍</span><span class="arena-ramp">坡道</span></div></div></div>`
-}
-export function lobbyForm(arena: string, rules: Rules, bots: number, difficulty: number, grouped: boolean,
-  button: string, host: boolean, solo: boolean, color = 0) {
-  return `<form id="match-form">
-    ${arenaPreview(arena, true)}
-    <div class="fields match-fields">
-      ${solo ? colorPicker(color) : ''}
-      ${solo ? '' : `<label class="toggle"><span>多人组队</span><input type="checkbox" name="grouped" ${checked(grouped)}></label>`}
-      <label class="field"><span>AI 数量</span><input name="bots" type="number" min="${solo ? 1 : 0}" max="7" step="1" value="${Number(bots)}" required></label>
-      <label class="field"><span>AI 难度</span><select name="difficulty">${difficulties.map((s, i) => `<option value="${i + 1}" ${selected(difficulty, i + 1)}>${s}</option>`).join('')}</select></label>
+    : `<h3 id="arena-name">${escape(map.name)}</h3>`
+  return `<section class="arena-preview" aria-label="赛场预览">
+    <div class="arena-title">${choice}</div>
+    <p id="arena-description"></p>
+    <div class="arena-map"><canvas id="arena-preview" width="672" height="672" aria-label="${escape(map.name)}俯视图"></canvas></div>
+    <div class="arena-meta"><span id="arena-size"></span>
+      <div class="arena-legend" aria-hidden="true"><span>障碍</span><span class="arena-ramp">坡道</span></div>
     </div>
-    ${ruleFields(rules)}
-    <div class="actions">${host ? '<button type="button" id="apply-room" class="secondary">同步设置</button>' : '<button type="button" id="reset-solo" class="quiet">恢复默认</button>'}<button class="primary" type="submit">${button} <span aria-hidden="true">→</span></button></div>
+  </section>`
+}
+type RoomOptions = { code: string; invite: string; server?: string; host: boolean; grouped: boolean }
+
+function roomHeader({ code, invite, server }: RoomOptions) {
+  return `
+    <div class="invite">
+      <canvas id="qr" aria-label="扫描加入房间"></canvas>
+      <div class="room-id">
+        <p>房间号<span> · 扫码加入</span></p><strong>${escape(code)}</strong>
+        ${server ? `<div class="server-name" title="${escape(server)}">${escape(server)}</div>` : ''}
+        <output id="invite-link" aria-label="邀请地址" hidden>${escape(invite)}</output>
+      </div>
+      <div class="invite-actions">
+        <button type="button" id="copy" class="secondary">复制链接</button>
+        <button type="button" id="copy-code" class="quiet">复制房间号</button>
+      </div>
+    </div>
+    <div id="room-roster" data-code="${escape(code)}"></div>`
+}
+
+export function raceSetup({ arena, rules, bots, difficulty }: Pick<Lobby, 'arena' | 'rules' | 'bots' | 'difficulty'>,
+  options: RoomOptions | { color: number }) {
+  const solo = 'color' in options
+  const map = (solo ? '' : roomHeader(options)) + arenaPreview(arena, solo || options.host)
+  const drivers = solo ? colorPicker(options.color) : '<div id="room-color"></div>'
+  if (!solo && !options.host) {
+    return `<div class="match-layout room-layout">
+      ${map}
+      <div class="match-scroll">${drivers}<div id="guest-settings"></div></div>
+    </div>`
+  }
+  return `<form id="match-form" class="match-layout${solo ? '' : ' room-layout'}">
+    ${map}
+    <div class="match-controls">
+      <div class="match-scroll">
+        ${drivers}
+        <div class="match-fields">
+          <div class="opponents">
+            ${stepField('bots', 'AI 数量', bots, [solo ? 1 : 0, 7, 1])}
+            <div class="field" role="radiogroup" aria-label="AI 难度"><span>AI 难度</span>
+              <div class="difficulty">${difficulties.map((s, i) => `
+                <label><input type="radio" name="difficulty" value="${i + 1}" ${checked(difficulty === i + 1)}><span>${s}</span></label>`).join('')}
+              </div>
+            </div>
+            ${solo ? '' : `<label class="toggle"><span>多人组队</span><input type="checkbox" name="grouped" ${checked(options.grouped)}></label>`}
+          </div>
+          <div class="basic-rules">${quickRules.map(key => stepField('rule-' + key, titles[key], rules[key], RULE_LIMITS[key])).join('')}</div>
+        </div>
+        ${ruleFields(rules)}
+      </div>
+      <div class="actions">${solo ? '<button type="button" id="reset-solo" class="quiet">恢复默认</button>' : '<button type="button" id="apply-room" class="secondary">同步设置</button>'}<button class="primary" type="submit">开始比赛 <span aria-hidden="true">→</span></button></div>
+    </div>
   </form>`
 }
 export function sliderText(name: string, value: number) {

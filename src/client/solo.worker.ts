@@ -20,7 +20,7 @@ function setRunning(running: boolean) {
   }
 }
 self.addEventListener('message', event => {
-  const data = event.data as { kind: string; start: StartData; input: Input; id: string; paused: boolean; victory?: unknown }
+  const data = event.data as { kind: string; start: StartData; round: number; input: Input; id: string; paused: boolean; victory?: unknown }
   if (data.kind === 'start') {
     match = new Match(data.start)
     match.setVictory('me', data.victory)
@@ -29,6 +29,12 @@ self.addEventListener('message', event => {
     setRunning(true)
   }
   if (data.kind === 'input') match?.input(data.id, data.input)
+  if (data.kind === 'restart' && match?.restartRound(data.round)) {
+    const frame = match.snapshot()
+    marker = frame.trailCursor ?? 0
+    eventMarker = 0
+    self.postMessage({ kind: 'restarted', frame })
+  }
   if (data.kind === 'victory') match?.setVictory('me', data.victory)
   if (data.kind === 'pause') setRunning(!data.paused && !!match && match.phase !== 'finished')
 })

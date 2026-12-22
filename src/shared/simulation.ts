@@ -113,6 +113,7 @@ export class Match {
   winner: number | null = null
   private readonly choices = new Map<string, Victory[]>()
   private victory?: Victory
+  private killsAtStart: number[] = []
   scores: Record<number, number> = {}
   private readonly inputs = new Map<string, Input>()
   private readonly withdrawn = new Set<string>()
@@ -361,6 +362,43 @@ export class Match {
       slot.refreshAt = this.tick + Math.round(SKILL_BALL.respawnSeconds * TICK_HZ)
     }
   }
+  private clearRound() {
+    for (const slot of this.skillSpawns) { slot.ball = undefined; slot.refreshAt = 0 }
+    this.expiredId = this.trailId
+    this.trails = []
+    this.oldest = 0
+    this.index = new TrailIndex()
+    this.removedOwners.clear()
+    this.eliminatedOwners.clear()
+    this.anchors.clear()
+    this.recent.clear()
+    for (const rider of this.riders) rider.out = 0
+  }
+  private countdown() {
+    this.winner = null
+    this.victory = undefined
+    this.suddenDeath = false
+    this.phase = 'countdown'
+    this.phaseEnd = this.tick + P.countdown * TICK_HZ
+    this.riders = this.riders.map((r, i) => this.withdrawn.has(r.id) ? r
+      : this.spawn({ ...r, lives: this.rules.lives, respawnAt: 0 }, this.arena.spawns[i], this.phaseEnd))
+  }
+  restartRound(round: number) {
+    // A room keeps running while the host is in the menu. Never roll back a later round.
+    if (round !== this.round || this.phase === 'finished') return false
+    if (this.phase === 'break' && this.winner !== null) this.scores[this.winner]--
+    this.clearRound()
+    this.events = []
+    // Keep stream cursors and input sequences monotonic across retries.
+    for (const [i, rider] of this.riders.entries()) {
+      rider.kills = this.killsAtStart[i] ?? 0
+      if (rider.bot) continue
+      rider.ack = Math.max(rider.ack, this.inputs.get(rider.id)?.seq ?? 0)
+      this.inputs.set(rider.id, { ...NEUTRAL, seq: rider.ack })
+    }
+    this.countdown()
+    return true
+  }
   step() {
     if (this.phase === 'finished') return
     this.tick++
@@ -377,12 +415,8 @@ export class Match {
         return
       }
       this.round++
-      this.winner = null
-      this.suddenDeath = false
-      this.phase = 'countdown'
-      this.phaseEnd = this.tick + P.countdown * TICK_HZ
-      this.riders = this.riders.map((r, i) => this.withdrawn.has(r.id) ? r
-        : this.spawn({ ...r, lives: this.rules.lives }, this.arena.spawns[i], this.phaseEnd))
+      this.killsAtStart = this.riders.map(rider => rider.kills)
+      this.countdown()
       return
     }
     const freeDrive = this.phase === 'break'
@@ -470,16 +504,8 @@ export class Match {
     this.victory = clips && clips[Math.floor(Math.random() * clips.length)]
     if (this.winner !== null) this.scores[this.winner]++
     this.phase = 'break'
-    for (const slot of this.skillSpawns) { slot.ball = undefined; slot.refreshAt = 0 }
     this.phaseEnd = this.tick + P.roundBreak * TICK_HZ
-    this.expiredId = this.trailId
-    this.trails = []
-    this.oldest = 0
-    this.index = new TrailIndex()
-    this.removedOwners.clear()
-    this.anchors.clear()
-    this.recent.clear()
-    for (const rider of this.riders) rider.out = 0
+    this.clearRound()
   }
   snapshot(afterTrail?: number, afterEvent = 0): Frame {
     const time = this.phase === 'countdown' ? 0 : Math.max(0, (this.tick - this.startedAt) / TICK_HZ)

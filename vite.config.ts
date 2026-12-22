@@ -88,6 +88,22 @@ async function previousCaches() {
 }
 async function findResource(request, path) {
   const current = await caches.match(request, { cacheName: CACHE })
+  // Cache Storage keeps the full track. Serve the requested bytes so the
+  // editor and shared victory previews can seek in the offline copy.
+  if (current && path.startsWith(BASE + 'art/audio/')) {
+    const range = /^bytes=([0-9]+)-([0-9]*)$/i.exec(request.headers.get('Range') || '')
+    if (range) {
+      const file = await current.blob()
+      const first = Number(range[1])
+      const last = Math.min(file.size - 1, range[2] ? Number(range[2]) : file.size - 1)
+      if (first > last) return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + file.size } })
+      return new Response(file.slice(first, last + 1, file.type), { status: 206, headers: {
+        'Accept-Ranges': 'bytes',
+        'Content-Range': 'bytes ' + first + '-' + last + '/' + file.size,
+        'Content-Length': String(last - first + 1),
+      } })
+    }
+  }
   if (current) return current
   // A page opened before an update may still request an older hashed chunk.
   if (path.startsWith(BASE + 'assets/')) {

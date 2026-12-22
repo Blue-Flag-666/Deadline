@@ -20,7 +20,8 @@ const TOUCH_DEFAULTS: Record<TouchAction, TouchPosition> = {
   brake: { x: 77, y: 88.5, size: 62 }, view: { x: 91, y: 52, size: 52 }, rear: { x: 81, y: 61, size: 57 },
   skill: { x: 71, y: 69, size: 54 },
 }
-export type Preferences = Volumes & Soundtrack & {
+export type MusicPreferences = Soundtrack & { backgroundEnabled: boolean; victoryEnabled: boolean }
+export type Preferences = Volumes & MusicPreferences & {
   keys: Record<Action, string[]>; pad: Record<Action, string>; padMenu: Record<MenuAction, string>; padDevice: string; auto: boolean;
   deadzone: number; mouseSensitivity: number; name: string; color: number; preset: 'auto' | 'low' | 'medium' | 'high' | 'custom';
   graphics: Graphics; touchMode: 'joystick' | 'drag' | 'gyro'; opacity: number;
@@ -29,7 +30,8 @@ export type Preferences = Volumes & Soundtrack & {
 }
 export function defaults(): Preferences {
   return { keys: structuredClone(DEFAULT_KEYS), pad: { ...DEFAULT_PAD }, padMenu: { ...DEFAULT_PAD_MENU }, padDevice: '', auto: false, volume: .55,
-    musicVolume: .45, motorVolume: 1, wallVolume: 1, hitVolume: 1, cueVolume: 1, background: [], victory: [],
+    musicVolume: .45, motorVolume: 1, wallVolume: 1, hitVolume: 1, cueVolume: 1,
+    background: [], victory: [], backgroundEnabled: true, victoryEnabled: true,
     deadzone: .18, mouseSensitivity: 1, name: '车手', color: 0, preset: 'auto', graphics: { ...QUALITY.medium, dynamic: true, fps: 0,
       shake: true, backend: 'auto' }, touchMode: 'joystick', opacity: .76,
     gyroSensitivity: 1, gyroDeadzone: 3, dragSensitivity: 1, touchLookSensitivity: 1, positions: structuredClone(TOUCH_DEFAULTS) }
@@ -40,6 +42,8 @@ export function readPreferences(): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Partial<Preferences>
     Object.assign(prefs, readSoundtrack(saved))
+    if (typeof saved.backgroundEnabled === 'boolean') prefs.backgroundEnabled = saved.backgroundEnabled
+    if (typeof saved.victoryEnabled === 'boolean') prefs.victoryEnabled = saved.victoryEnabled
     // Keep valid bindings and settings even when an older save contains a broken field.
     const number = (value: unknown, fallback: number, min: number, max: number) =>
       typeof value === 'number' && Number.isFinite(value) ? clamp(value, min, max) : fallback

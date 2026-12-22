@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DEVICE_BENCHMARK_RULES } from '../src/config/defaults.ts'
+import { musicCode, musicShareLink, readMusicCode } from '../src/client/musicCode.ts'
 
 const chrome = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe'
 const entry = new URL(process.env.DEADLINE_STATIC_TEST_URL ?? 'https://sites.b-f.fun/deadline/')
@@ -126,6 +127,58 @@ async function eventually(fn, label, timeout = 18000) {
   }
   throw new Error('Timeout: ' + label, { cause })
 }
+async function checkMusicSharing(evaluate) {
+  const song = { url: new URL('art/audio/horse-rap.mp3', entry).href, name: '夜航 & 竞速', duration: 210 }
+  const win = { ...song, start: 23.4, seconds: 2.5 }
+  const code = musicCode({ background: [song], victory: [{ ...win, start: 7 }, win] }, entry.origin)
+  const link = musicShareLink(code, entry)
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click(); true`)
+  const count = selector => evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`)
+  await evaluate(`location.hash = ${JSON.stringify(new URL(link).hash)}; true`)
+  await eventually(async () => await count('#music-share[open] .share-item') === 3, 'music share opens in import mode')
+  assert.equal(await count('.share-item :checked, .music-row'), 0, 'link does not preselect or save anything')
+  assert.equal(await evaluate(`fetch(${JSON.stringify(song.url)}, { headers: { Range: 'bytes=1024-2047' } })
+    .then(async r => r.status === 206 && (await r.arrayBuffer()).byteLength === 1024)`), true, 'offline audio is seekable')
+  await click('[data-songs=victory] .share-item:last-child input')
+  await click('[data-add]')
+  assert.equal(await count('[data-list=background] .music-row'), 0)
+  assert.equal(await count('[data-list=victory] .music-row'), 1)
+  assert.equal(await count('.share-item input:disabled'), 1, 'only the imported clip is a duplicate')
+  await click('[data-export]')
+  await click('[data-songs=victory] .share-group button')
+  const exported = await evaluate("document.querySelector('#music-code').value")
+  assert.deepEqual(readMusicCode(exported, entry.origin), { background: [], victory: [win] })
+  await click('[data-dismiss]')
+  const musicFlags = () => evaluate(`(() => {
+    const p = JSON.parse(localStorage.getItem('deadline/preferences/v1'))
+    return [p.backgroundEnabled, p.victoryEnabled, p.background.length, p.victory.length]
+  })()`)
+  assert.equal(await count('.music-slots [role=switch]:checked'), 2, 'both music lists start enabled')
+  await click('[name=victoryEnabled]')
+  assert.deepEqual(await musicFlags(), [true, false, 0, 1])
+  await click('[name=backgroundEnabled]')
+  await click('[data-share-music]')
+  await click('[data-import]')
+  await evaluate(`(() => {
+    const input = document.querySelector('#music-code')
+    input.value = ${JSON.stringify(code)}
+    input.dispatchEvent(new Event('input'))
+  })()`)
+  await click('[data-songs=background] input')
+  await click('[data-add]')
+  await click('[data-dismiss]')
+  assert.deepEqual(await musicFlags(), [false, false, 1, 1], 'import leaves disabled lists off')
+  await click('[data-tab=input]')
+  await click('[data-tab=music]')
+  assert.equal(await count('.music-slots [role=switch]:checked'), 0)
+  await click('[name=victoryEnabled]')
+  assert.deepEqual(await musicFlags(), [false, true, 1, 1], 'switches preserve both lists independently')
+  await click('[name=backgroundEnabled]')
+  await click('[data-list=background] [data-remove]')
+  await click('[data-list=victory] [data-remove]')
+  await click('#close-panel')
+}
+
 async function assertVisibleScene(send, evaluate) {
   await evaluate("document.querySelector('#world').style.zIndex = '1000'; true")
   try {
@@ -220,6 +273,51 @@ try {
     assert.deepEqual(actual, ['vector', 'rider'].map(name => new URL('art/models/' + name + '.glb', entryUrl).pathname))
   }
   await checkModels()
+  const checkMenuPage = async kind => {
+    assert.equal(await evaluate(`(() => {
+      const panel = document.querySelector('#panel');
+      const bounds = panel.getBoundingClientRect();
+      return panel.open && panel.dataset.kind === ${JSON.stringify(kind)}
+        && Math.abs(bounds.width - innerWidth) <= 1 && Math.abs(bounds.height - innerHeight) <= 1
+        && panel.scrollWidth <= panel.clientWidth + 1;
+    })()`), true, kind + ' fills the screen without horizontal scrolling')
+  }
+  const checkRaceLayout = async read => {
+    assert.equal(await read(`(() => {
+      const layout = document.querySelector('.match-layout')
+      const [left, right] = getComputedStyle(layout).gridTemplateColumns.split(' ').map(parseFloat)
+      const map = layout.querySelector('.arena-preview').getBoundingClientRect()
+      const canvas = layout.querySelector('#arena-preview').getBoundingClientRect()
+      const options = layout.querySelector('.match-scroll')
+      const middle = layout.getBoundingClientRect().left + layout.clientWidth / 2
+      if (layout.classList.contains('room-layout')) {
+        const invite = layout.querySelector('.invite').getBoundingClientRect()
+        const players = layout.querySelector('#room-roster').getBoundingClientRect()
+        const colors = layout.querySelector('#room-color').getBoundingClientRect()
+        if (invite.right > middle || invite.bottom > map.top || Math.abs(colors.top - map.top) > 1
+          || Math.abs(players.height - invite.height) > 1 || players.bottom > colors.top) return false
+      }
+      return Math.abs(left - right) < 1 && map.right < middle && canvas.width > 100
+        && Math.abs(canvas.width - canvas.height) < 1 && canvas.left >= map.left && canvas.right <= map.right
+        && options.scrollWidth <= options.clientWidth + 1
+        && [...layout.querySelectorAll('#room-roster, .color-picker, .match-fields, .match-rules, .actions, #guest-settings')]
+          .every(element => element.getBoundingClientRect().left >= middle)
+    })()`), true, 'map and invite stay on the left, players and race controls on the right')
+    assert.equal(await read(`(async () => {
+      const rules = document.querySelector('.match-rules')
+      const controls = [...document.querySelectorAll('.color-picker, .opponents, .basic-rules, .match-rules summary, #match-form .actions')]
+      const positions = () => controls.map(control => control.getBoundingClientRect().top)
+      const before = positions()
+      for (const open of [true, false]) {
+        await new Promise(resolve => {
+          rules.addEventListener('toggle', resolve, { once: true })
+          rules.open = open
+        })
+        if (positions().some((top, i) => Math.abs(top - before[i]) > 1)) return false
+      }
+      return true
+    })()`), true, 'opening and closing extra rules does not move existing controls')
+  }
   if (browserRoom || server) {
     await evaluate("document.querySelector('#lan').click(); true")
     await eventually(() => evaluate("!!document.querySelector('#create-room')"), 'browser room controls')
@@ -230,6 +328,8 @@ try {
       throw error
     })
     const params = new URL(invite).searchParams
+    await checkMenuPage('room')
+    await checkRaceLayout(evaluate)
     assert.match(params.get(server ? 'room' : 'peer'), /^[0-9A-Z]{6}$/)
     assert.equal(params.has('server'), !!server)
     const device = await (await fetch(debug + '/json/new?about:blank', { method: 'PUT' })).json()
@@ -243,12 +343,25 @@ try {
     if (server) assert.equal(await guest.evaluate("document.querySelector('#server-address').value"), params.get('server'))
     await guest.evaluate("document.querySelector('#driver-name').value='Guest'; document.querySelector('#join-form').requestSubmit(); true")
     await eventually(() => evaluate("document.querySelectorAll('.players > div').length === 2"), 'guest joins browser room')
+    await eventually(() => guest.evaluate("!!document.querySelector('#guest-settings .match-rules')"), 'guest sees race settings')
+    await checkRaceLayout(guest.evaluate)
+    await evaluate("document.querySelector('[data-cycle=\"1\"]').click(); document.querySelector('#apply-room').click(); true")
+    const arenaName = await evaluate("document.querySelector('[name=arena]').selectedOptions[0].text")
+    await eventually(() => guest.evaluate(`document.querySelector('#arena-name')?.textContent === ${JSON.stringify(arenaName)}`), 'guest map follows host selection')
     if (server) await evaluate("document.querySelector('[name=rule-rounds]').value='1'; true")
     await evaluate("document.querySelector('#match-form').requestSubmit(); true")
     await eventually(() => guest.evaluate("document.querySelector('#hud')?.hidden === false"), 'browser host starts race')
     await guest.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87 })
     await eventually(() => guest.evaluate("Number(document.querySelector('#speed').textContent) > 72"), 'guest drives')
     await eventually(() => guest.evaluate("/ms$/.test(document.querySelector('#stats').textContent)"), 'room RTT')
+    await guest.evaluate("document.querySelector('#pause').click(); true")
+    assert.equal(await guest.evaluate("!!document.querySelector('#restart-round')"), false, 'guests cannot restart')
+    await guest.evaluate("document.querySelector('#continue').click(); true")
+    await evaluate("document.querySelector('#pause').click(); document.querySelector('#restart-round').click(); true")
+    assert.equal(await evaluate("document.querySelector('#panel').dataset.kind"), 'restart')
+    await evaluate("document.querySelector('#cancel-restart').click(); document.querySelector('#restart-round').click(); document.querySelector('#confirm-restart').click(); true")
+    await eventually(() => evaluate("!document.querySelector('#panel').open"), 'host restart accepted')
+    await eventually(() => guest.evaluate("document.querySelector('#race-status').dataset.phase === 'countdown' && Number(document.querySelector('#speed').textContent) === 0"), 'guest returns to starting grid')
     await guest.send('Page.reload')
     await eventually(() => guest.evaluate("document.querySelector('#hud')?.hidden === false"), 'browser room seat restored after reload')
     await send('Page.bringToFront')
@@ -281,12 +394,9 @@ try {
     await assertBackend()
     await assertVisibleScene(send, evaluate)
     await evaluate("document.querySelector('#settings').click(); true")
-    assert.equal(await evaluate(`(() => {
-      const panel = document.querySelector('#panel');
-      const bounds = panel.getBoundingClientRect();
-      const columns = getComputedStyle(document.querySelector('#preferences')).gridTemplateColumns.split(' ');
-      return panel.open && bounds.width >= innerWidth - 1 && bounds.height >= innerHeight - 1 && columns.length >= 2;
-    })()`), true, 'desktop settings fill the screen and use multiple columns')
+    await checkMenuPage('settings')
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('#preferences')).gridTemplateColumns.split(' ').length >= 2"),
+      true, 'desktop settings use multiple columns')
     await evaluate("document.querySelector('[data-tab=input]').click(); true")
     assert.equal(await evaluate("document.querySelector('[data-tab=input]').getAttribute('aria-current')==='true' && !!document.querySelector('#pad-device')"), true)
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 1, mobile: false })
@@ -295,11 +405,66 @@ try {
       const panel = document.querySelector('#panel');
       return panel.scrollWidth <= innerWidth + 1 && panel.scrollHeight > panel.clientHeight && !!document.querySelector('#layout');
     })()`), true, 'phone settings scroll vertically without clipping the controls')
-    await send('Emulation.clearDeviceMetricsOverride')
     await evaluate("document.querySelector('#close-panel').click(); true")
-    await evaluate("document.querySelector('#lan').click(); true")
-    await eventually(() => evaluate("!!document.querySelector('#create-room') && !!document.querySelector('#join-form')"), 'browser room controls')
-    await evaluate("document.querySelector('#close-panel').click(); true")
+    for (const size of [{ width: 480, height: 320 }, { width: 568, height: 320 }, { width: 667, height: 375 }, null]) {
+      if (size) await send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false })
+      else await send('Emulation.clearDeviceMetricsOverride')
+      await evaluate("document.querySelector('#solo').click(); true")
+      await checkMenuPage('solo')
+      await checkRaceLayout(evaluate)
+      assert.equal(await evaluate(`(() => {
+        const arena = document.querySelector('.arena-picker select')
+        const context = document.createElement('canvas').getContext('2d')
+        context.font = getComputedStyle(arena).font
+        return [...arena.options].every(option => context.measureText(option.text).width <= arena.clientWidth)
+      })()`), true, 'arena names fit between the previous and next buttons')
+      assert.equal(await evaluate(`(() => {
+        const form = document.querySelector('#match-form')
+        const controls = ['[name=bots]', '[name=rule-lives]', '[name=rule-rounds]', '[name=rule-trailTime]', '[type=submit]']
+        return controls.every(selector => {
+          const bounds = form.querySelector(selector).getBoundingClientRect()
+          return bounds.width > 0 && bounds.top >= 0 && bounds.bottom <= innerHeight
+        })
+      })()`), true, 'quick race settings and start button fit in the first view')
+      assert.equal(await evaluate(`(() => {
+        const map = document.querySelector('#arena-preview')
+        const before = map.getBoundingClientRect()
+        const rules = document.querySelector('.match-rules')
+        const options = document.querySelector('.match-scroll')
+        rules.open = true
+        options.scrollTop = options.scrollHeight
+        const after = map.getBoundingClientRect()
+        const start = document.querySelector('#match-form [type=submit]').getBoundingClientRect()
+        const fits = before.top === after.top && before.width === after.width
+          && options.getBoundingClientRect().bottom <= start.top && start.bottom <= innerHeight
+        rules.open = false
+        options.scrollTop = 0
+        return fits
+      })()`), true, 'expanding and scrolling race rules leaves map and start button in place')
+      await evaluate("document.querySelector('#reset-solo').focus(); true")
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 })
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 })
+      assert.equal(await evaluate("document.activeElement.matches('.match-rules summary')"), true, 'navigation skips collapsed rules')
+      assert.equal(await evaluate(`(() => {
+        const form = document.querySelector('#match-form')
+        const before = new FormData(form)
+        form.querySelector('[name=rule-trailTime] + button').click()
+        form.querySelector('[name=difficulty][value="3"]').click()
+        const after = new FormData(form)
+        return Number(after.get('rule-trailTime')) === Number(before.get('rule-trailTime')) + .5
+          && after.get('difficulty') === '3' && form.checkValidity()
+      })()`), true, 'quick controls change the submitted race configuration')
+      await evaluate("document.querySelector('#close-panel').click(); true")
+      await evaluate("document.querySelector('#lan').click(); true")
+      await checkMenuPage('lan')
+      await evaluate("document.querySelector('#server-mode').click(); true")
+      await checkMenuPage('lan')
+      assert.equal(await evaluate(`!document.querySelector('#server-field').hidden
+        && document.querySelector('#create-room').getBoundingClientRect().bottom <= innerHeight
+        && document.querySelector('#join-form [type=submit]').getBoundingClientRect().bottom <= innerHeight`),
+        true, 'landscape and desktop room actions are visible without scrolling')
+      await evaluate("document.querySelector('#close-panel').click(); true")
+    }
     const scope = new URL('.', entryUrl).href
     try {
       await eventually(() => evaluate(`navigator.serviceWorker.getRegistration().then(registration =>
@@ -317,10 +482,37 @@ try {
     await eventually(() => evaluate("document.querySelector('#world')?.dataset.runtime?.includes('准备就绪')"), 'static offline reopen')
     await checkModels()
     await assertBackend()
+    await checkMusicSharing(evaluate)
     await evaluate("document.querySelector('#solo').click(); document.querySelector('#match-form').requestSubmit(); true")
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87 })
     await eventually(() => evaluate("!document.querySelector('#hud')?.hidden && Number(document.querySelector('#speed').textContent)>72"), 'static offline AI race')
     await assertVisibleScene(send, evaluate)
+    // Chrome can consume Escape to unlock the pointer without sending the page a keydown.
+    await send('Page.bringToFront')
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+    assert.equal(await evaluate(`new Promise((resolve, reject) => {
+      const canvas = document.querySelector('#world')
+      document.addEventListener('pointerlockchange', () => resolve(document.pointerLockElement === canvas), { once: true })
+      canvas.requestPointerLock().catch(reject)
+    })`), true)
+    const cameraYaw = () => evaluate("Number(document.querySelector('#world').dataset.lookYaw)")
+    await evaluate("document.dispatchEvent(new MouseEvent('mousemove', { movementX: 150, movementY: -45 }))")
+    const beforePause = await cameraYaw()
+    assert.ok(Math.abs(beforePause) > 0, 'mouse look rotates the race camera')
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 })
+    }
+    await eventually(() => evaluate("!document.pointerLockElement && document.querySelector('#panel[open]')?.dataset.kind === 'pause'"), 'one Escape unlocks the mouse and pauses the race')
+    assert.equal(await cameraYaw(), beforePause, 'unlocking the mouse preserves the paused view')
+    await evaluate("document.querySelector('#continue').click(); true")
+    await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+    assert.equal(await cameraYaw(), beforePause, 'resuming preserves the camera angle')
+    await evaluate("document.querySelector('#pause').click(); true")
+    assert.equal(await cameraYaw(), beforePause, 'the pause button preserves the camera angle')
+    await evaluate("document.querySelector('#restart-round').click(); true")
+    await eventually(() => evaluate("!document.querySelector('#panel').open && document.querySelector('#race-status').dataset.phase === 'countdown' && Number(document.querySelector('#speed').textContent) === 0"), 'offline restart returns to grid')
+    assert.equal(await cameraYaw(), 0, 'restarting the race recenters the camera')
+    await eventually(() => evaluate("document.querySelector('#race-status').dataset.phase === 'playing'"), 'restarted solo race runs')
     assert.deepEqual(checkGpuFallback
       ? errors.filter(error => !String(error).includes('A fatal error occurred during WebGPU creation/initialization.')) : errors, [])
     console.log('Static browser smoke passed: scoped resources, offline cache, AI race.')

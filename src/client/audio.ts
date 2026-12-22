@@ -1,10 +1,9 @@
 import { createCue, type Cue } from './cues.ts'
 import type { Art } from './art.ts'
-import type { Volumes } from './input.ts'
+import type { MusicPreferences, Volumes } from './input.ts'
 import { POWERTRAIN as P, SUDDEN_COUNTDOWN_SECONDS } from '../config/defaults.ts'
 import { startPowertrain } from '../shared/powertrain.ts'
 import type { Frame, Rider } from '../shared/protocol.ts'
-import type { Soundtrack } from '../shared/soundtrack.ts'
 import { OnlineMusic } from './onlineMusic.ts'
 import { createExhaust } from './exhaust.ts'
 import { createBikeExplosion } from './explosion.ts'
@@ -44,7 +43,7 @@ export class Audio {
   private boom?: AudioBuffer
   private engineBuffer?: AudioBufferSourceNode
   private noiseBuffer?: AudioBuffer
-  constructor(private art: Art, private levels: Volumes & Soundtrack) {}
+  constructor(private art: Art, private levels: Volumes & MusicPreferences) {}
   mix() {
     if (!this.context || !this.channels) return
     const now = this.context.currentTime
@@ -62,15 +61,13 @@ export class Audio {
     this.result = scene === 'break' ? frame : undefined
     const ctx = this.context
     if (!ctx) return
-    if (!active || scene !== 'countdown') {
-      for (const tick of this.gridTicks) tick.stop()
-      this.gridTicks.length = 0
-    }
+    if (!active || scene !== 'countdown') this.clearGrid()
     if (!active || scene !== 'playing') this.clearSuddenTicks()
     clearTimeout(this.idleTimer)
     this.mix()
     const musicActive = active && !editingMusic
-    this.online?.sync(scene, musicActive, dead, this.levels.background.map(song => song.url), frame)
+    const songs = this.levels.backgroundEnabled ? this.levels.background.map(song => song.url) : []
+    this.online?.sync(scene, musicActive, dead, songs, this.levels.victoryEnabled ? frame : undefined)
     this.music?.sync(scene, musicActive, dead, this.online?.custom)
     if (scene === 'lobby' || !active) {
       this.trails?.silence()
@@ -255,6 +252,10 @@ export class Audio {
     } else source.connect(this.channels[channel])
     source.start(ctx.currentTime + delay)
     return source
+  }
+  clearGrid() {
+    for (const tick of this.gridTicks) tick.stop()
+    this.gridTicks.length = 0
   }
   scheduleGrid(remaining: number) {
     if (this.gridTicks.length || !this.active || this.context?.state !== 'running') return

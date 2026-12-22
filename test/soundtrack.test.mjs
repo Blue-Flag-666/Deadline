@@ -242,6 +242,25 @@ function player(t) {
 }
 const result = { phase: 'break', victory: clip, round: 1, phaseLeft: 7.5 }
 
+test('restarting the winning round stops the old clip, while a normal next round keeps its tail', async t => {
+  const { music, streams, tick } = player(t)
+  music.sync('break', true, false, url, result)
+  await setImmediate()
+  tick(7500)
+  const [bg, win] = streams
+  assert.equal(win.audio.paused, false)
+  music.sync('countdown', true, false, url, { phase: 'countdown', round: 2 })
+  assert.equal(win.audio.paused, false)
+  tick(1000)
+  music.sync('break', true, false, url, { ...result, round: 2 })
+  await setImmediate()
+  tick(2000)
+  assert.equal(streams[2].audio.paused, false)
+  music.sync('countdown', true, false, url, { phase: 'countdown', round: 2 })
+  assert.equal(streams[2].audio.paused, true)
+  assert.equal(bg.audio.paused, false)
+})
+
 test('a short win stops on its own clock and a late listener does not restart it', async t => {
   const { music, streams, tick } = player(t)
   const frame = { ...result, victory: { ...clip, seconds: 2 } }

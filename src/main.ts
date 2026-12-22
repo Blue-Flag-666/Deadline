@@ -8,9 +8,8 @@ import { clamp, drive, mix } from './shared/physics.ts'
 import { NEUTRAL } from './shared/protocol.ts'
 import type { Driver, Elimination, Frame, Input, Lobby, Rider, StartData, Trail } from './shared/protocol.ts'
 import { Controls, VOLUMES, autoGraphics, defaults, getPad, keyLabel, listPads, padDeviceKey, padLabel, pressedPadCodes, readPreferences, savePreferences, touchDevice } from './client/input.ts'
-import { guideBindings, guideRules } from './client/guide.ts'
 import type { Action, MenuAction, Preferences, TouchAction } from './client/input.ts'
-import { MenuPad, navigateMenuByKey } from './client/menuPad.ts'
+import { MenuPad, navigateMenuByKey, stepMenuInput } from './client/menuPad.ts'
 import { GyroSteering } from './client/gyro.ts'
 import type { View } from './client/render.ts'
 import { RaceMetrics, type InputSource } from './client/raceMetrics.ts'
@@ -18,13 +17,14 @@ import { loadArt } from './client/art.ts'
 import { Audio } from './client/audio.ts'
 import { shareableMusic, victoryClips } from './shared/soundtrack.ts'
 import { musicSettings } from './client/musicSettings.ts'
+import { MUSIC_HASH } from './client/musicCode.ts'
 import { startCountdown, suddenDeathCountdown } from './client/cues.ts'
 import { musicScene } from './client/music.ts'
 import { Connection } from './client/network.ts'
 import { roomInvite, SERVER_ADDRESS_KEY } from './client/serverAddress.ts'
 import { MatchWakeLock } from './client/wakeLock.ts'
 import { bindDisplay, bindLandscape, prepareOffline, refreshDisplay } from './client/display.ts'
-import { colorPicker, escape, guestBrief, liveTable, lobbyForm, roomRoster, scoreTable, settings, sliderText } from './client/templates.ts'
+import { colorPicker, escape, guestBrief, liveTable, raceSetup, roomRoster, scoreTable, settings, sliderText } from './client/templates.ts'
 import { siteRoot } from './client/site.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -88,13 +88,7 @@ $('app').innerHTML = `
   <div id="touch" hidden></div>
   <div id="layout-bar" hidden><b>拖动按钮调整位置</b><button type="button" id="layout-reset" class="secondary">恢复布局</button><button type="button" id="layout-done" class="primary">完成</button></div>
   <dialog id="panel" aria-labelledby="panel-title"><div class="panel-top"><h2 id="panel-title"></h2>
-    <button type="button" id="open-guide" class="secondary" hidden>玩法</button>
     <button id="close-panel" class="icon-button" type="button" aria-label="关闭">×</button></div>
-  <section id="guide" hidden>
-    <div class="panel-top"><h2 id="guide-title">玩法指南</h2><button id="guide-back" type="button" class="secondary">← 返回</button></div>
-    <p id="objective"></p>
-    <div class="guide-grid"><div id="guide-rules"></div><div id="guide-inputs"></div></div>
-  </section>
   <div id="panel-content"></div><p id="status" role="status" hidden></p></dialog>
   <div id="toast" role="status" hidden></div>
   <dialog id="landscape" aria-labelledby="rotate-title">
@@ -112,19 +106,21 @@ $('app').innerHTML = `
 let canvas = $<HTMLCanvasElement>('world')
 let lookYaw = 0
 let lookPitch = 0
+let rearView = false
 let lookDrag: { id: number; x: number; y: number } | undefined
+let mouseLookLocked = false
 function centerLook() {
   lookYaw = lookPitch = 0
   canvas.dataset.lookYaw = '0'
 }
-function resetLook() {
+// Menus need the pointer, but releasing it must not change the camera angles.
+function releaseLookInput() {
   lookDrag = undefined
-  centerLook()
+  mouseLookLocked = false
   if (document.pointerLockElement === canvas) document.exitPointerLock()
 }
 const dialog = $<HTMLDialogElement>('panel')
 const landscape = $<HTMLDialogElement>('landscape')
-const guide = $('guide')
 const liveBoard = $('live-board')
 let boardHold: 'Tab' | number | undefined
 let lastBoard = ''
@@ -214,21 +210,26 @@ function status(text: string) {
     }
   }
   if (!dialog.open) { if (text !== '已连接') toast(text); return }
-  $('status').textContent = text
-  $('status').hidden = text === ''
+  const notice = $('status')
+  notice.textContent = text
+  notice.hidden = text === ''
+  if (text && notice.parentElement !== dialog) notice.scrollIntoView({ block: 'nearest' })
 }
 function panel(title: string, html: string, kind: string) {
   closeMusic?.()
   closeMusic = undefined
   releaseBoard()
-  resetLook()
-  exitGuide()
-  $('open-guide').hidden = !['solo', 'room', 'pause'].includes(kind)
+  releaseLookInput()
   currentPanel = kind
   dialog.dataset.kind = kind
+  const setup = ['solo', 'lan', 'room'].includes(kind)
+  dialog.classList.toggle('menu-page', setup || kind === 'settings')
   $('panel-title').textContent = title
   $('panel-content').innerHTML = html
   $('status').hidden = true
+  // Connection messages must leave the room controls accessible on short screens.
+  if (setup) $('panel-title').after($('status'))
+  else dialog.append($('status'))
   if (!dialog.open) {
     dialog.showModal()
     // An invitation or a network event can open a panel while still portrait.
@@ -243,7 +244,6 @@ function hidePanel() {
   if (graphicsLost && mode === 'solo' && currentPanel === 'pause') return
   closeMusic?.()
   closeMusic = undefined
-  exitGuide()
   cancelBind()
   controls.releaseGamepad()
   dialog.close()
@@ -259,11 +259,14 @@ function syncAudio() {
   const editingMusic = currentPanel === 'settings' && openTab === 'music'
   audio?.setActive(active, musicScene(mode === 'menu', frame), dead, frame, editingMusic)
 }
+function localVictory() {
+  return preferences.victoryEnabled ? victoryClips(preferences.victory) : []
+}
 function roomVictory() {
-  return victoryClips(preferences.victory).filter(clip => shareableMusic(clip.url, location.origin))
+  return localVictory().filter(clip => shareableMusic(clip.url, location.origin))
 }
 function updateVictory() {
-  const message = { kind: 'victory', victory: lobby ? roomVictory() : victoryClips(preferences.victory) }
+  const message = { kind: 'victory', victory: lobby ? roomVictory() : localVictory() }
   if (lobby) connection.send(message)
   else worker?.postMessage(message)
 }
@@ -300,101 +303,124 @@ function connectColorPicker(onChange: (color: number) => void) {
     }
   }
 }
-function connectArenaPreview(initial: string) {
+function updateArenaPreview() {
   const diagram = $<HTMLCanvasElement>('arena-preview')
-  const select = dialog.querySelector<HTMLSelectElement>('select[name=arena]')
-  const update = () => {
-    const map = arenaById(select?.value ?? initial)
-    const dimensions = map.bowlDepth ? `直径 ${map.half * 2} 米` : `${map.half * 2} × ${map.half * 2} 米`
-    $('arena-description').textContent = `${map.description} · ${dimensions}`
-    dialog.querySelector<HTMLElement>('.arena-legend')!.hidden = !!map.bowlDepth
-    diagram.setAttribute('aria-label', map.bowlDepth ? map.name + '圆形俯视图，' + dimensions
-      : `${map.name}俯视图，${map.obstacles.length} 处障碍、${map.ramps.length} 条坡道`)
-    const ctx = diagram.getContext('2d')
-    if (!ctx) return
-    const size = diagram.width, inset = 10, span = size - inset * 2
-    ctx.fillStyle = '#0a1826'
-    ctx.fillRect(0, 0, size, size)
-    ctx.lineWidth = 2
-    if (!map.bowlDepth) {
-      ctx.strokeStyle = '#1e374a'
-      ctx.beginPath()
-      for (let i = 1; i < 8; i++) {
-        const p = inset + i * span / 8
-        ctx.moveTo(p, inset); ctx.lineTo(p, size - inset)
-        ctx.moveTo(inset, p); ctx.lineTo(size - inset, p)
-      }
-      ctx.stroke()
-      ctx.strokeStyle = '#557f96'
-      ctx.strokeRect(inset, inset, span, span)
+  const room = currentPanel === 'room' ? lobby : undefined
+  const map = arenaById(dialog.querySelector<HTMLSelectElement>('select[name=arena]')?.value ?? room?.arena ?? DEFAULT_SOLO.arena)
+  const dimensions = map.bowlDepth ? `直径 ${map.half * 2} 米` : `${map.half * 2} × ${map.half * 2} 米`
+  const name = $('arena-name')
+  if (name) name.textContent = map.name
+  $('arena-description').textContent = map.description
+  $('arena-size').textContent = dimensions
+  dialog.querySelector<HTMLElement>('.arena-legend')!.hidden = !!map.bowlDepth
+
+  // The simulation assigns spawns to the roster in order, then adds AI in unused colors.
+  const humans = room ? room.players.map(p => p.color ?? p.team)
+    : [Number(dialog.querySelector<HTMLInputElement>('input[name=color]:checked')?.value ?? preferences.color)]
+  const self = room ? room.players.findIndex(p => p.id === player) : 0
+  const bots = dialog.querySelector<HTMLInputElement>('input[name=bots]')?.valueAsNumber ?? room?.bots ?? 0
+  const colors = humans.concat(COLORS.map((_, i) => i).filter(i => !humans.includes(i)).slice(0, Math.max(0, bots)))
+  diagram.setAttribute('aria-label', `${map.name}俯视图，${dimensions}，${colors.length} 名车手，圆圈标记你的起点`)
+  drawArenaPreview(diagram, map, colors, self)
+}
+function drawArenaPreview(diagram: HTMLCanvasElement, map: Arena, colors: number[], self: number) {
+  const ctx = diagram.getContext('2d')
+  const width = diagram.clientWidth
+  if (!ctx || !width) return
+  const size = 336, center = size / 2, inset = 12, span = size - inset * 2
+  // Keep the grid a full device pixel wide on short screens.
+  const pixels = Math.round(width * Math.min(devicePixelRatio, 2))
+  if (pixels !== diagram.width) diagram.width = diagram.height = pixels
+  const pixel = size / pixels
+  ctx.setTransform(1 / pixel, 0, 0, 1 / pixel, 0, 0)
+  ctx.clearRect(0, 0, size, size)
+  ctx.lineWidth = Math.max(1.5, pixel)
+  if (!map.bowlDepth) {
+    const grid = ctx.createRadialGradient(center, center, 0, center, center, span * .7)
+    grid.addColorStop(0, '#142f41')
+    grid.addColorStop(1, '#071622')
+    ctx.fillStyle = grid
+    ctx.fillRect(inset, inset, span, span)
+    ctx.strokeStyle = '#87e6ff22'
+    ctx.lineWidth = Math.max(1, pixel)
+    ctx.beginPath()
+    for (let i = 1; i < 12; i++) {
+      const p = inset + i * span / 12
+      ctx.moveTo(inset, p); ctx.lineTo(size - inset, p)
+      ctx.moveTo(p, inset); ctx.lineTo(p, size - inset)
     }
-    const scale = span / (map.half * 2)
-    drawArenaFeatures(ctx, map, size / 2, scale)
-    for (const spawn of map.spawns) {
+    ctx.stroke()
+    ctx.strokeStyle = '#548599'
+    ctx.strokeRect(inset, inset, span, span)
+    ctx.strokeStyle = '#87efff'
+    ctx.lineWidth = Math.max(2, pixel)
+    for (let i = 0; i < 4; i++) {
       ctx.save()
-      ctx.translate(size / 2 + spawn.x * scale, size / 2 - spawn.z * scale)
-      ctx.rotate(spawn.yaw)
-      ctx.fillStyle = ctx.shadowColor = '#79ecff'
-      ctx.shadowBlur = 8
+      ctx.translate(center, center)
+      ctx.rotate(i * Math.PI / 2)
+      ctx.translate(-center, -center)
       ctx.beginPath()
-      ctx.moveTo(0, -8); ctx.lineTo(6, 6); ctx.lineTo(0, 3); ctx.lineTo(-6, 6)
-      ctx.fill()
+      ctx.moveTo(inset, inset + 14); ctx.lineTo(inset, inset); ctx.lineTo(inset + 14, inset)
+      ctx.stroke()
       ctx.restore()
     }
   }
-  if (select) {
-    select.oninput = update
-    for (const button of dialog.querySelectorAll<HTMLButtonElement>('[data-cycle]')) {
-      button.onclick = () => {
-        select.selectedIndex = (select.selectedIndex + Number(button.dataset.cycle) + select.length) % select.length
-        update()
-      }
+  const scale = span / (map.half * 2)
+  drawArenaFeatures(ctx, map, center, scale)
+  const marker = clamp(156 / width, 1, 1.6)
+  map.spawns.forEach((spawn, i) => {
+    const color = COLORS[colors[i]]
+    ctx.save()
+    ctx.translate(center + spawn.x * scale, center - spawn.z * scale)
+    ctx.rotate(spawn.yaw)
+    ctx.scale(marker, marker)
+    if (i === self) {
+      ctx.strokeStyle = color
+      ctx.lineWidth = Math.max(1.8, pixel / marker)
+      ctx.beginPath()
+      ctx.arc(0, 0, 15, 0, Math.PI * 2)
+      ctx.stroke()
     }
-  }
-  update()
+    ctx.fillStyle = color ?? '#506676'
+    if (color) { ctx.shadowColor = color; ctx.shadowBlur = 8 / pixel }
+    else ctx.scale(.65, .65)
+    ctx.beginPath()
+    ctx.moveTo(0, -10); ctx.lineTo(7, 7); ctx.lineTo(0, 4); ctx.lineTo(-7, 7)
+    ctx.fill()
+    ctx.restore()
+  })
 }
-function connectRules(form: HTMLFormElement) {
+function updateStepLimits(input: HTMLInputElement) {
+  const buttons = input.parentElement!.querySelectorAll('button')
+  buttons[0].disabled = input.readOnly || input.valueAsNumber <= Number(input.min)
+  buttons[1].disabled = input.readOnly || input.valueAsNumber >= Number(input.max)
+}
+function connectMatchForm(form: HTMLFormElement) {
   form.addEventListener('invalid', event => {
     const section = (event.target as Element).closest('details')
     if (section) section.open = true
   }, true)
-  const update = () => {
-    const value = (key: string) => (form.elements.namedItem('rule-' + key) as HTMLInputElement).value
-    $('rules-summary').textContent = `${value('lives')} 条命 · ${value('rounds')} 局 · 尾流 ${value('trailTime')} 秒`
+  const select = form.querySelector<HTMLSelectElement>('select[name=arena]')!
+  for (const button of form.querySelectorAll<HTMLButtonElement>('[data-cycle]')) {
+    button.onclick = () => {
+      select.selectedIndex = (select.selectedIndex + Number(button.dataset.cycle) + select.length) % select.length
+      updateArenaPreview()
+    }
   }
-  form.oninput = update
+  for (const button of form.querySelectorAll<HTMLButtonElement>('[data-step]')) {
+    button.onclick = () => stepMenuInput(button.parentElement!.querySelector('input')!, Number(button.dataset.step))
+  }
+  const update = () => {
+    for (const field of form.querySelectorAll<HTMLInputElement>('.stepper input')) updateStepLimits(field)
+    const shrinking = (form.elements.namedItem('rule-shrinking') as HTMLInputElement).checked
+    const respawn = (form.elements.namedItem('rule-respawnTime') as HTMLInputElement).value
+    $('rules-summary').textContent = `${shrinking ? '两阶段缩圈' : '不缩圈'} · 复活 ${respawn} 秒`
+  }
+  form.oninput = event => {
+    update()
+    if ((event.target as Element).matches('[name=arena],[name=bots],[name=color]')) updateArenaPreview()
+  }
   update()
-}
-function refreshGuide() {
-  const form = $<HTMLFormElement>('match-form')
-  const setup = form ? readForm(form) : currentPanel === 'room' && lobby ? lobby :
-    { arena: arena.id, rules, grouped: !!lobby?.grouped }
-  const team = setup.grouped ? '队伍' : '车手'
-  $('objective').textContent = `最后存活的${team}赢得本局。` +
-    (setup.rules.rounds > 1 ? `共 ${setup.rules.rounds} 局，按胜局数排名。` : '同时全部淘汰则平局。')
-  $('guide-rules').innerHTML = guideRules(setup.arena, readRules(setup.rules), setup.grouped, preferences.auto)
-}
-let previousScroll = 0
-function showGuide() {
-  const form = $<HTMLFormElement>('match-form')
-  if (form && !form.reportValidity()) return
-  previousScroll = dialog.scrollTop
-  refreshGuide()
-  guideBindings($('guide-inputs'), preferences)
-  guide.hidden = false
-  dialog.classList.add('guide-open')
-  dialog.setAttribute('aria-labelledby', 'guide-title')
-  dialog.scrollTop = 0
-  $('guide-back').focus({ preventScroll: true })
-}
-function exitGuide() {
-  if (guide.hidden) return false
-  guide.hidden = true
-  dialog.classList.remove('guide-open')
-  dialog.setAttribute('aria-labelledby', 'panel-title')
-  dialog.scrollTop = previousScroll
-  $('open-guide').focus({ preventScroll: true })
-  return true
 }
 function offerBenchmarkPreset(form: HTMLFormElement) {
   if (new URLSearchParams(location.search).get('benchmark') !== '15m') return
@@ -439,11 +465,11 @@ function soloSetup() {
 }
 function setupSolo() {
   const setup = soloSetup()
-  panel('单人游戏', lobbyForm(setup.arena, setup.rules, setup.bots, setup.difficulty, false, '开始比赛', false, true, preferences.color), 'solo')
-  connectArenaPreview(setup.arena)
+  panel('单人游戏', raceSetup(setup, { color: preferences.color }), 'solo')
+  updateArenaPreview()
   connectColorPicker(color => { preferences.color = color; save() })
   const form = $<HTMLFormElement>('match-form')
-  connectRules(form)
+  connectMatchForm(form)
   dialog.scrollTop = 0
   offerBenchmarkPreset(form)
   $('reset-solo').onclick = () => {
@@ -480,11 +506,15 @@ async function solo(start: StartData) {
     player = 'me'
     worker?.terminate()
     worker = new Worker(new URL('./client/solo.worker.ts', import.meta.url), { type: 'module' })
-    worker.addEventListener('message', event => accept(event.data as Frame))
+    worker.addEventListener('message', event => {
+      if (event.currentTarget !== worker) return
+      if (event.data.kind === 'restarted') restartView(event.data.frame)
+      else accept(event.data as Frame)
+    })
     worker.addEventListener('error', () => { home(); toast('单机模拟加载失败') })
     soloMatch = start
     begin('solo', start.arena, start.rules)
-    worker.postMessage({ kind: 'start', start, victory: victoryClips(preferences.victory) })
+    worker.postMessage({ kind: 'start', start, victory: localVictory() })
     syncRacingActivity()
   } catch (error) { status((error as Error).message) }
   finally { if (submit) submit.disabled = false }
@@ -492,20 +522,28 @@ async function solo(start: StartData) {
 function openLanes() {
   const invite = roomInvite(new URLSearchParams(location.search))
   panel('多人联机', `
-    <div class="room-modes" role="group" aria-label="联机方式">
-      <button type="button" id="peer-mode">玩家直连 · P2P</button>
-      <button type="button" id="server-mode">独立服务器</button>
-    </div>
-    <label class="field"><span>车手昵称</span><input id="driver-name" type="text" maxlength="20" value="${escape(preferences.name)}"></label>
-    <label class="field" id="server-field" hidden><span>服务器地址</span><input id="server-address" type="text" inputmode="url" maxlength="512"
-      placeholder="wss://game.example.com/ws" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
-    <form id="join-form">
-      <label class="field"><span>房间号或邀请链接</span><input id="room-code" required autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="2048"></label>
-      <p id="room-help"></p>
-      <div class="room-actions"><button id="create-room" class="secondary" type="button">创建房间</button>
-      <button class="primary" type="submit">加入房间</button></div>
-    </form>
-    <p class="room-note" id="room-note"></p>`, 'lan')
+    <div class="join-layout">
+      <section class="room-modes" aria-label="联机方式">
+        <button type="button" id="peer-mode" aria-pressed="true">
+          <svg aria-hidden="true" viewBox="0 0 32 32"><rect x="2" y="4" width="17" height="12" rx="2"/><path d="M10 16v4m-4 0h8M23 8h3v5M6 24v2h6"/><rect x="16" y="16" width="14" height="10" rx="2"/><path d="M23 26v3m-4 0h8"/></svg>
+          <span>玩家直连 <b>P2P</b><small>局域网内直连，跨网时优先尝试 IPv6。</small></span>
+        </button>
+        <button type="button" id="server-mode" aria-pressed="false">
+          <svg aria-hidden="true" viewBox="0 0 32 32"><rect x="4" y="4" width="24" height="9" rx="2"/><rect x="4" y="17" width="24" height="9" rx="2"/><path d="M9 8.5h1m4 0h1m-6 13h1m4 0h1M21 8.5h2m-2 13h2"/></svg>
+          <span>独立服务器<small>连接指定服务器，房主离开后比赛可继续。</small></span>
+        </button>
+        <p id="room-note"></p>
+      </section>
+      <form id="join-form">
+        <label class="field"><span>车手昵称</span><input id="driver-name" type="text" maxlength="20" value="${escape(preferences.name)}"></label>
+        <label class="field" id="server-field" hidden><span>服务器地址</span><input id="server-address" type="text" inputmode="url" maxlength="512"
+          placeholder="wss://game.example.com/ws" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+        <label class="field"><span>房间号<span class="invite-label">或邀请链接</span></span><input id="room-code" required placeholder="6 位房间号或邀请链接" aria-describedby="room-help" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="2048"></label>
+        <p id="room-help"></p>
+        <div class="room-actions"><button id="create-room" class="secondary" type="button">创建房间 <span aria-hidden="true">+</span></button>
+          <button class="primary" type="submit">加入房间 <span aria-hidden="true">→</span></button></div>
+      </form>
+    </div>`, 'lan')
   const address = $<HTMLInputElement>('server-address')
   const room = $<HTMLInputElement>('room-code')
   let dedicated = false
@@ -514,9 +552,8 @@ function openLanes() {
     $('peer-mode').setAttribute('aria-pressed', String(!server))
     $('server-mode').setAttribute('aria-pressed', String(server))
     $('server-field').hidden = !server
-    room.placeholder = server ? '自定义 6 位字母或数字，创建时留空随机生成' : '输入 6 位房间号或粘贴邀请链接'
-    $('room-help').textContent = server ? '房间号在当前服务器内有效，创建者离开后比赛可继续。'
-      : '局域网内直接连接，跨网时优先尝试 IPv6。房主请保持页面在前台。'
+    $('room-help').textContent = server ? '房间号仅同服有效。创建时可填 6 位字母或数字，留空随机生成。'
+      : '创建时自动生成房间号，房主请保持页面在前台。'
     $('room-note').textContent = server ? '请只连接信任的服务器。支持域名、IPv4 和 [IPv6]:端口。'
       : '直连可能向对方透露公网 IP。请只和信任的玩家联机。'
     $('status').hidden = true
@@ -540,8 +577,9 @@ function openLanes() {
       if (link.code) fill(link)
     } catch { /* incomplete URL */ }
   }
-  if (invite.code) $('join-form').querySelector<HTMLButtonElement>('button[type=submit]')?.focus()
-  else $('create-room').focus()
+  dialog.scrollTop = 0
+  const action = invite.code ? $('join-form').querySelector<HTMLButtonElement>('button[type=submit]') : $('create-room')
+  action?.focus({ preventScroll: true })
   const open = (kind: 'create' | 'join') => {
     void audio?.unlock().catch(console.warn)
     preferences.name = $<HTMLInputElement>('driver-name').value.trim() || '车手'
@@ -579,17 +617,8 @@ function showLobby() {
     const server = connection.server
     const params = new URLSearchParams(server ? { server, room: code } : { peer: code })
     const invite = new URL('?' + params, siteRoot).href
-    panel(server ? '独立服务器' : '联机房间', `
-      ${server ? `<div class="server-name">${escape(server)}</div>` : ''}
-      <div class="room-overview"><div class="room-share">
-        <div class="invite"><canvas id="qr" aria-label="扫描加入房间"></canvas><div><p>房间号 · 扫码加入</p>
-        <strong>${code}</strong>
-        <output id="invite-link" aria-label="邀请地址" hidden>${escape(invite)}</output>
-        <div><button type="button" id="copy" class="secondary">复制链接</button>
-        <button type="button" id="copy-code" class="quiet">复制房间号</button></div></div></div>
-        <div id="room-color"></div></div><div id="room-roster" data-code="${code}"></div></div>
-      ${host ? lobbyForm(data.arena, readRules(data.rules), data.bots, data.difficulty, data.grouped, '开始比赛', true, false)
-        : '<div id="guest-settings"></div>'}`, 'room')
+    panel(server ? '独立服务器' : '联机房间', raceSetup({ ...data, rules: readRules(data.rules) },
+      { code, invite, server, host, grouped: data.grouped }), 'room')
     drawInviteQr(invite)
     const copy = (id: string, text: string) => {
       const button = $(id), label = button.textContent
@@ -607,9 +636,8 @@ function showLobby() {
     copy('copy-code', code)
     if (host) {
       const form = $<HTMLFormElement>('match-form')
-      connectArenaPreview(data.arena)
       offerBenchmarkPreset(form)
-      connectRules(form)
+      connectMatchForm(form)
       const grouped = form.elements.namedItem('grouped') as HTMLInputElement
       grouped.onchange = () => connection.send({ kind: 'configure', grouped: grouped.checked })
       $('apply-room').onclick = () => {
@@ -621,7 +649,10 @@ function showLobby() {
   }
   // Update the seats without replacing the host's unsaved controls, scroll
   // position or QR code when someone changes color or reconnects.
-  $('room-roster').innerHTML = roomRoster(data, player)
+  const roster = $('room-roster')
+  const scrollTop = roster.querySelector('.players')?.scrollTop ?? 0
+  roster.innerHTML = roomRoster(data, player)
+  if (scrollTop) roster.querySelector('.players')!.scrollTop = scrollTop
   $('room-color').innerHTML = own ? colorPicker(own.color ?? own.team,
     data.players.filter(p => p.id !== player).map(p => p.color ?? p.team)) : ''
   connectColorPicker(color => { preferences.color = color; save(); connection.send({ kind: 'color', color }) })
@@ -635,14 +666,14 @@ function showLobby() {
     bots.max = String(8 - data.players.length)
     if (Number(bots.value) > Number(bots.max)) bots.value = bots.max
     bots.readOnly = data.players.length === 8
+    updateStepLimits(bots)
   } else {
     const brief = $('guest-settings')
     const expanded = brief.querySelector('details')?.open ?? false
     brief.innerHTML = guestBrief({ ...data, rules: readRules(data.rules) })
     brief.querySelector('details')!.open = expanded
-    connectArenaPreview(data.arena)
-    if (!guide.hidden) refreshGuide()
   }
+  updateArenaPreview()
 }
 const connection = new Connection(message => {
   switch (message.kind) {
@@ -665,11 +696,18 @@ const connection = new Connection(message => {
       if (!lobby!.active) {
         pendingStart = undefined
         if (mode !== 'menu') returnToLobby(); else showLobby()
-      } else if (currentPanel === 'result' && previousHost !== player && lobby!.host === player) result()
+      } else if (previousHost !== player && lobby!.host === player) {
+        if (currentPanel === 'result') result()
+        else if (currentPanel === 'pause') pause()
+      }
       break
     }
     case 'started': {
       const initial = message.frame as Frame
+      if (message.restarted && mode === 'local' && !pendingStart) {
+        restartView(initial)
+        break
+      }
       const loading = pendingStart = { latest: initial, trails: initial.trails.slice(), events: initial.events.slice() }
       void renderReady.then(() => {
         if (pendingStart !== loading) return
@@ -725,18 +763,16 @@ const connection = new Connection(message => {
   if (mode === 'local') metrics.rtts.add(latency)
 })
 
-function begin(next: 'solo' | 'local', arenaId: string, settings: Rules) {
+function resetRoundView() {
   audio?.trails?.silence()
-  mode = next
-  arena = arenaById(arenaId)
-  rules = readRules(settings)
-  minimumSpeed = rules.minimumSpeed / 3.6
+  audio?.clearGrid()
   view?.arenaScene(arena)
   frame = undefined
   renderFrames.length = 0
   pendingTrails.length = 0
   remoteRenderTick = undefined
   cameraRider = undefined
+  rearView = false
   crash = undefined
   spectating = false
   $('hud').classList.remove('spectating')
@@ -746,10 +782,28 @@ function begin(next: 'solo' | 'local', arenaId: string, settings: Rules) {
   pendingAbility = 0
   inputQueue = []
   seenEventId = 0
+  waitingInput = undefined
+  $('feed').textContent = ''
+  $('teams').replaceChildren()
+  lastHud = -Infinity
+}
+function restartView(initial: Frame) {
+  controls.clear()
+  centerLook()
+  releaseBoard()
+  resetRoundView()
+  if (currentPanel === 'restart' || (mode === 'solo' && currentPanel === 'pause')) hidePanel()
+  accept(initial)
+}
+function begin(next: 'solo' | 'local', arenaId: string, settings: Rules) {
+  mode = next
+  arena = arenaById(arenaId)
+  rules = readRules(settings)
+  minimumSpeed = rules.minimumSpeed / 3.6
+  resetRoundView()
   metrics = new RaceMetrics()
   callbackCount = callbackSumMs = framesSkippedByCap = 0
   snapshotCount = snapshotSumMs = 0
-  waitingInput = undefined
   tailMarker = 0
   peakTails = observedRingStage = 0
   controls.seq = 0
@@ -758,9 +812,6 @@ function begin(next: 'solo' | 'local', arenaId: string, settings: Rules) {
   $('hud').hidden = false
   wakeLock.setActive(true)
   $('race-map').textContent = arena.name
-  $('feed').textContent = ''
-  $('teams').replaceChildren()
-  lastHud = -Infinity
   hidePanel()
   void audio?.unlock().catch(console.warn)
 }
@@ -821,6 +872,11 @@ function accept(next: Frame, joining = false) {
     else if (!joining && next.suddenDeath && !frame?.suddenDeath) audio?.cue('sudden')
   }
   if (frame && next.round !== frame.round) {
+    if (currentPanel === 'restart') {
+      pause()
+      status('上一局已结束，未重新开始。')
+    }
+    if (currentPanel === 'pause') $('pause-round').textContent = String(next.round)
     predicted = undefined
     inputQueue = []
     pendingAbility = 0
@@ -948,7 +1004,8 @@ function accept(next: Frame, joining = false) {
 function teardown() {
   audio?.trails?.silence()
   releaseBoard()
-  resetLook()
+  releaseLookInput()
+  centerLook()
   pendingStart = undefined
   mode = 'menu'
   wakeLock.setActive(false)
@@ -975,18 +1032,43 @@ function home() {
   hidePanel()
 }
 function returnToLobby() { teardown(); showLobby() }
+function restartRound() {
+  if (!frame || frame.phase === 'finished' || graphicsLost) return
+  const round = frame.round
+  if (mode === 'solo') {
+    worker?.postMessage({ kind: 'restart', round })
+    return
+  }
+  if (mode !== 'local' || lobby?.host !== player) return
+  panel('重新开始第 ' + round + ' 局？', `
+    <div class="match-caption">全房间将从起点重新倒计时。本局成绩清零，保留之前各局的成绩。</div>
+    <div class="actions">
+      <button type="button" id="cancel-restart" class="secondary">取消</button>
+      <button type="button" id="confirm-restart" class="primary">确认重开</button>
+    </div>`, 'restart')
+  $('cancel-restart').onclick = closePanel
+  $('cancel-restart').focus({ preventScroll: true })
+  $('confirm-restart').onclick = () => {
+    if (connection.reconnecting) { status('正在重连，请稍后重试'); return }
+    connection.send({ kind: 'restart', round })
+  }
+}
 function pause() {
   if (mode === 'menu') return
+  const canRestart = mode === 'solo' || lobby?.host === player
   panel(mode === 'solo' ? '比赛暂停' : '比赛菜单', `
-    <div class="match-caption">${escape(arena.name)} · 第 ${Number(frame?.round ?? 1)} / ${rules.rounds} 局${mode === 'local' ? ' · 联机比赛继续进行' : ''}</div>
+    <div class="match-caption">${escape(arena.name)} · 第 <span id="pause-round">${Number(frame?.round ?? 1)}</span> / ${rules.rounds} 局${mode === 'local' ? ' · 联机比赛继续进行' : ''}</div>
     <div class="actions">
-    <button id="continue" type="button" class="primary">继续比赛</button><button id="race-config" type="button" class="secondary">设置</button>
+    <button id="continue" type="button" class="primary">继续比赛</button>
+    ${canRestart ? '<button id="restart-round" type="button" class="secondary">重新开始</button>' : ''}
+    <button id="race-config" type="button" class="secondary">设置</button>
     <button id="quit" type="button" class="quiet">${mode === 'local' && !connection.server && lobby?.host === player ? '解散房间' : '离开比赛'}</button></div>
     <div class="pause-tools"><button id="pause-board" type="button" class="secondary">战况</button>
       <button id="pause-report" type="button" class="secondary">下载性能记录</button></div>`, 'pause')
   if (!awakeButton.hidden) $('pause-report').after(awakeButton)
   updateTouch()
   $('continue').onclick = hidePanel
+  if (canRestart) $('restart-round').onclick = restartRound
   $('continue').focus({ preventScroll: true })
   $('pause-board').onclick = () => {
     panel('本场战况', '<div id="menu-board"></div><button type="button" class="secondary" id="board-back">← 返回</button>', 'standings')
@@ -1001,6 +1083,7 @@ function pause() {
   if (graphicsLost) graphicsStatus()
 }
 function graphicsStatus() {
+  if (currentPanel === 'pause' && $('restart-round')) $<HTMLButtonElement>('restart-round').disabled = graphicsLost
   if (currentPanel === 'pause' && mode === 'solo') {
     $<HTMLButtonElement>('continue').disabled = graphicsLost
     status(graphicsLost ? '正在恢复画面，比赛已暂停' : '画面已恢复，可以继续比赛')
@@ -1019,14 +1102,14 @@ function setGraphicsLost(lost: boolean) {
     releaseBoard()
     controls.clear()
     controls.releaseGamepad()
-    resetLook()
+    releaseLookInput()
   }
   updateTouch()
   syncRacingActivity()
   graphicsStatus()
 }
 function togglePause() {
-  if (currentPanel === 'pause' || currentPanel === 'standings') closePanel()
+  if (currentPanel === 'pause' || currentPanel === 'standings' || currentPanel === 'restart') closePanel()
   else if (mode !== 'menu' && !dialog.open && !controls.editing) pause()
 }
 function teamLabel(team: number, riders: Rider[]) {
@@ -1108,7 +1191,7 @@ function refreshGyro(error?: string) {
     : gyro.ready ? '左右倾斜设备预览转向，保持自然握姿可重新校准'
     : '横握设备，启用时将当前角度设为直行'
 }
-function showSettings() {
+function showSettings(incoming?: string) {
   const active = document.activeElement as HTMLElement | null
   const tab = active?.getAttribute('data-tab')
   const name = active?.getAttribute('name')
@@ -1133,7 +1216,7 @@ function showSettings() {
       save()
       if (victory) updateVictory()
       syncAudio()
-    })
+    }, incoming)
     return
   }
   bindDisplay(status)
@@ -1268,7 +1351,9 @@ function showSettings() {
   }
 }
 function closePanel() {
-  if (exitGuide()) return
+  const sub = dialog.querySelector<HTMLDialogElement>('dialog[open]')
+  if (sub) { sub.close(); return }
+  if (currentPanel === 'restart') { pause(); $('restart-round')?.focus({ preventScroll: true }); return }
   if (currentPanel === 'standings') { pause(); $('pause-board').focus({ preventScroll: true }); return }
   if (currentPanel === 'lan') connection.close()
   if (currentPanel === 'room' || currentPanel === 'result') { home(); return }
@@ -1730,7 +1815,8 @@ function presentTrails(tick: number) {
   if (ready) view?.trailUpdate(pendingTrails.splice(0, ready), 0, false)
 }
 function menuScope() {
-  return dialog.open ? dialog : controls.editing ? $('layout-bar') : mode === 'menu' ? $('home') : null
+  if (dialog.open) return dialog.querySelector<HTMLDialogElement>('dialog[open]') ?? dialog
+  return controls.editing ? $('layout-bar') : mode === 'menu' ? $('home') : null
 }
 
 function followRider(id: string | undefined) {
@@ -1818,7 +1904,8 @@ function animation(now: number) {
   }
   if (!frame) return
   if (measuringRace && measuredInterval !== undefined && interval > 0 && interval < 1000) metrics.frame(now, interval, view.renderScale)
-  const rear = controls.sampleRearView()
+  // Keep the last rendered direction while solo input is suspended, even when looking back.
+  if (!idle) rearView = controls.sampleRearView()
   const targetTick = clamp(frame.tick - presentationDelay() + Math.max(0, now - received) / inputPeriod, renderFrames[0]?.tick ?? frame.tick, frame.tick)
   const adjustment = remoteRenderTick === undefined ? 1 : clamp(1 + (targetTick - remoteRenderTick - dt * TICK_HZ) * .1, .8, 1.2)
   remoteRenderTick = clamp(remoteRenderTick === undefined ? targetTick : remoteRenderTick + dt * TICK_HZ * adjustment,
@@ -1860,11 +1947,11 @@ function animation(now: number) {
     centerLook()
     canvas.dataset.view = perspective
   }
-  if (canvas.dataset.rear !== String(rear)) canvas.dataset.rear = String(rear)
+  if (canvas.dataset.rear !== String(rearView)) canvas.dataset.rear = String(rearView)
   const renderStart = performance.now()
   presentTrails(remoteRenderTick)
   view.showSkillBalls(frame.skillBalls ?? [], now)
-  const renderTiming = view.race(riders, cameraRider, !impact && controls.first, !impact && rear, frame.ring, dt,
+  const renderTiming = view.race(riders, cameraRider, !impact && controls.first, !impact && rearView, frame.ring, dt,
     frame.phase === 'playing' ? frame.tick + clamp((now - received) / inputPeriod, 0, 2) : Infinity, minimumSpeed,
     impact ? 0 : lookYaw, impact ? 0 : lookPitch,
     local?.id, controls.enabled ? lastDrivingInput?.steer ?? 0 : 0, rules.friendlyFire)
@@ -1914,8 +2001,6 @@ $('teams').addEventListener('pointerdown', event => {
 })
 $('teams').addEventListener('lostpointercapture', event => releaseBoard(event.pointerId))
 window.addEventListener('keyup', event => { if (event.code === 'Tab') releaseBoard('Tab') })
-$('open-guide').onclick = showGuide
-$('guide-back').onclick = exitGuide
 $('close-panel').onclick = closePanel
 $('report').onclick = downloadReport
 $('previous-rider').onclick = () => stepSpectator(-1)
@@ -1946,10 +2031,10 @@ window.addEventListener('keydown', event => {
     navigateMenuByKey(event, scope)
     if (event.defaultPrevented) return
   }
-  if (event.code === 'Escape' && !event.repeat && !event.defaultPrevented && !document.pointerLockElement
-      && (currentPanel === 'pause' || (!dialog.open && mode !== 'menu' && !controls.editing))) {
+  if (event.code === 'Escape' && !event.defaultPrevented && (currentPanel === 'pause' || controls.enabled)) {
     event.preventDefault()
-    togglePause()
+    if (!event.repeat) togglePause()
+    return
   }
   if (spectating && !event.repeat && controls.enabled) {
     if (preferences.keys.left.includes(event.code)) stepSpectator(-1)
@@ -1994,12 +2079,32 @@ for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) window.
 document.addEventListener('mousemove', event => {
   if (controls.enabled && document.pointerLockElement === canvas) moveLook(event.movementX, event.movementY)
 })
+// The browser can consume Escape before keydown reaches the game. Only open
+// the menu here: keydown or another exit event may have already opened it.
+function pauseAfterBrowserExit() {
+  if (controls.enabled && canPresent() && document.hasFocus()) pause()
+}
 document.addEventListener('pointerlockchange', () => {
-  if (document.pointerLockElement === canvas && controls.enabled) lookDrag = undefined
-  else resetLook()
+  if (document.pointerLockElement === canvas && controls.enabled) {
+    mouseLookLocked = true
+    lookDrag = undefined
+    return
+  }
+  // Entering a menu, losing focus and leaving the race disarm this in releaseLookInput.
+  const unlocked = mouseLookLocked && !document.pointerLockElement
+  releaseLookInput()
+  if (unlocked) pauseAfterBrowserExit()
 })
-window.addEventListener('resize', () => { heldFrame = false; view?.resize(); refreshDisplay() })
-window.addEventListener('blur', () => { waitingInput = undefined; resetLook(); releaseBoard() })
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement) pauseAfterBrowserExit()
+})
+window.addEventListener('resize', () => {
+  heldFrame = false
+  view?.resize()
+  refreshDisplay()
+  if (dialog.open && $('arena-preview')) updateArenaPreview()
+})
+window.addEventListener('blur', () => { waitingInput = undefined; releaseLookInput(); releaseBoard() })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) audio?.trails?.silence()
   previousRender = 0
@@ -2012,27 +2117,40 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     waitingInput = undefined
     releaseBoard()
-    resetLook()
+    releaseLookInput()
   }
 })
 // Some mobile audio sessions require a fresh gesture after an interruption.
 for (const type of ['pointerdown', 'touchend', 'keydown']) window.addEventListener(type, () => audio?.resumeIfNeeded())
+function openMusicLink() {
+  if (!location.hash.startsWith(MUSIC_HASH) || mode !== 'menu' || lobby || connection.joining
+    || connection.reconnecting || controls.editing) return false
+  const code = location.hash.slice(MUSIC_HASH.length)
+  history.replaceState(history.state, '', location.pathname + location.search)
+  settingsBack = false
+  openTab = 'music'
+  showSettings(code)
+  return true
+}
 const initialInvite = roomInvite(new URLSearchParams(location.search))
-if (initialInvite.code || initialInvite.server !== undefined) openLanes()
+const hasInvite = initialInvite.code || initialInvite.server !== undefined
+const musicOpened = !hasInvite && openMusicLink()
+if (hasInvite) openLanes()
+window.addEventListener('hashchange', openMusicLink)
 bindLandscape(landscape, () => {
   controls.clear()
   controls.releaseGamepad()
   cancelBind()
   gyro.recenter(true)
   releaseBoard()
-  resetLook()
+  releaseLookInput()
   waitingInput = undefined
   previousAnimation = previousRender = 0
   updateTouch()
   syncRacingActivity()
 })
 if (preferences.touchMode === 'gyro') gyro.restore()
-connection.restore(initialInvite)
+if (!musicOpened) connection.restore(initialInvite)
 const artReady = loadArt().then(art => {
   audio = new Audio(art, preferences)
   syncAudio()

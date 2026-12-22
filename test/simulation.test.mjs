@@ -669,6 +669,85 @@ test('a racer with a pending respawn keeps their team eligible', () => {
   assert.ok(match.riders[0].protectedUntil > match.tick)
 })
 
+test('restarting a live round restores the starting grid and clears only transient game state', () => {
+  const match = get({ lives: 3, shrinking: false })
+  match.input('a', { ...NEUTRAL, seq: 17, throttle: 1 })
+  position(match.riders[0], 0, 39, 0, 38)
+  addTrail(match, wall)
+  advance(match, ticks(1 / 30))
+  const old = match.snapshot()
+  assert.equal(old.events.length, 1)
+  assert.equal(old.riders[1].kills, 1)
+  assert.ok(old.skillBalls.length && old.activeTrails)
+  match.riders[1].skill = { held: 'boost' }
+  assert.equal(match.restartRound(1), true)
+  const fresh = match.snapshot()
+  assert.equal(fresh.round, 1)
+  assert.equal(fresh.tick, old.tick)
+  assert.equal(fresh.phase, 'countdown')
+  assert.equal(fresh.phaseLeft, PHYSICS.countdown)
+  assert.equal(fresh.time, 0)
+  assert.equal(fresh.ring, arena.ring)
+  assert.equal(fresh.winner, null)
+  assert.equal(fresh.removedThrough, old.trailCursor)
+  assert.deepEqual(fresh.trails, [])
+  assert.deepEqual(fresh.events, [])
+  assert.deepEqual(fresh.skillBalls, [])
+  assert.ok(fresh.riders.every((r, i) => r.alive && r.lives === 3 && r.kills === 0 && !r.skill && !r.respawnAt
+    && r.x === arena.spawns[i].x && r.z === arena.spawns[i].z && r.speed === 0 && r.protectedUntil > match.phaseEnd))
+  advance(match, ticks(1))
+  assert.equal(match.restartRound(1), true)
+  assert.equal(match.snapshot().phaseLeft, PHYSICS.countdown)
+  advance(match, ticks(PHYSICS.countdown))
+  assert.equal(match.riders[0].ack, 17)
+  assert.equal(match.riders[0].speed, 0, 'pre-restart throttle was cleared')
+  match.riders[0].protectedUntil = 0
+  position(match.riders[0], 0, 39, 0, 38)
+  addTrail(match, { ...wall, id: old.trailCursor + 1 })
+  advance(match, ticks(1 / 30))
+  assert.ok(match.snapshot().events[0].id > old.events[0].id)
+})
+
+test('a retry during the result window rolls back just this round, including kill credit and music', () => {
+  const match = get({ lives: 1, rounds: 2, shrinking: false })
+  const clip = { url: 'https://example.org/win.mp3', start: 3 }
+  match.setVictory('b', [clip])
+  function win() {
+    match.riders[0].protectedUntil = 0
+    position(match.riders[0], 0, 39, 0, 38)
+    addTrail(match, { ...wall, id: match.snapshot().trailCursor + 1 })
+    advance(match, ticks(1 / 30))
+    assert.equal(match.phase, 'break')
+    assert.deepEqual(match.snapshot().victory, clip)
+  }
+  win()
+  advance(match, match.phaseEnd - match.tick + ticks(PHYSICS.countdown))
+  win()
+  assert.equal(match.scores[1], 2)
+  assert.equal(match.riders[1].kills, 2)
+  assert.equal(match.restartRound(1), false, 'a stale request must not touch a later round')
+  assert.equal(match.restartRound(2), true)
+  assert.equal(match.round, 2)
+  assert.equal(match.scores[1], 1)
+  assert.equal(match.riders[1].kills, 1)
+  assert.equal(match.snapshot().victory, undefined)
+  advance(match, ticks(PHYSICS.countdown))
+  win()
+  advance(match, match.phaseEnd - match.tick)
+  assert.equal(match.phase, 'finished')
+  assert.equal(match.scores[1], 2)
+  assert.equal(match.restartRound(2), false)
+})
+
+test('restarting never resurrects a departed driver', () => {
+  const match = get({}, [...drivers, { id: 'c', team: 2, name: 'Chris' }])
+  match.withdraw('c')
+  match.restartRound(1)
+  assert.equal(match.riders[2].alive, false)
+  assert.equal(match.riders[2].lives, 0)
+  assert.deepEqual(match.snapshot().events, [])
+})
+
 test('only surviving teammates can drive during a round break and separate wins tie the match', () => {
   const roster = [drivers[0], { id: 'ally', team: 0, name: 'Ally' }, drivers[1], { id: 'rival', team: 1, name: 'Rival' }]
   const match = get({ lives: 2, rounds: 2, respawnTime: .2, shrinking: false }, roster)

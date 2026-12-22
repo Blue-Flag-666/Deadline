@@ -2,6 +2,8 @@ import { MAX_BACKGROUND, MAX_VICTORY, MIN_WIN_SECONDS, MUSIC_NAME_LENGTH, WIN_SE
 import type { Preferences } from './input.ts'
 import { inspectAudio } from './audioRange.ts'
 import { clipEnvelope, clipMedia, linkPlayer } from './linkAudio.ts'
+import { hasMusic, type MusicItem } from './musicCode.ts'
+import { musicShare } from './musicShare.ts'
 import { snapSelection } from './musicTimeline.ts'
 import { escape } from './templates.ts'
 
@@ -29,9 +31,10 @@ function title(url: string) {
   try { return decodeURIComponent(file) } catch { return file }
 }
 
-export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (victory: boolean) => void) {
+export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (victory: boolean) => void, incoming?: string) {
   form.innerHTML = `<section class="settings-card music-editor">
-    <label for="music-url">音乐链接</label>
+    <div class="music-editor-heading"><label for="music-url">音乐链接</label>
+      <button type="button" class="secondary" data-share-music>分享与导入</button></div>
     <div class="music-url"><input id="music-url" type="url" required maxlength="4096" spellcheck="false"
       placeholder="粘贴音频直链，如 https://example.com/music.mp3"><button class="primary" type="submit">载入</button></div>
     <div id="music-sharing" role="status"></div>
@@ -115,6 +118,7 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
   let seconds = WIN_SECONDS
   let drag: { id: number; offset?: number } | undefined
   let segment = false
+  let shareDone: ((error?: string) => void) | undefined
 
   templates.forEach(({ name, url }, index) => {
     find('[data-fill="' + index + '"]').onclick = () => {
@@ -163,14 +167,32 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
           <button type="button" class="quiet" data-remove="${i}" aria-label="移除${label}第 ${i+1} 项">移除</button>
         </div>`
       }).join('')
-      return `<section class="settings-card" data-list="${kind}"><div class="music-line">
-        <strong>${label} · ${list.length} / ${bg ? MAX_BACKGROUND : MAX_VICTORY}</strong></div>
-        <small>${bg ? '循环播放' : '同步随机播放'}</small>
+      return `<section class="settings-card" data-list="${kind}">
+        <label class="music-line toggle">
+          <strong>${label} · ${list.length} / ${bg ? MAX_BACKGROUND : MAX_VICTORY}</strong>
+          <input type="checkbox" role="switch" name="${kind}Enabled" aria-label="启用${label}">
+        </label>
+        <small></small>
         ${rows || '<b>' + (bg ? '游戏原声' : '未设置') + '</b>'}</section>`
     }).join('')
     for (const kind of ['background', 'victory'] as const) {
       const list = prefs[kind]
       const section = find('[data-list="' + kind + '"]')
+      const key = kind === 'background' ? 'backgroundEnabled' : 'victoryEnabled'
+      const toggle = section.querySelector<HTMLInputElement>('[role=switch]')!
+      const status = section.querySelector('small')!
+      const describe = () => {
+        const bg = kind === 'background'
+        status.textContent = toggle.checked ? (bg ? '循环播放' : '同步随机播放')
+          : (bg && list.length ? '已关闭 · 播放游戏原声' : '已关闭')
+      }
+      toggle.checked = prefs[key]
+      describe()
+      toggle.onchange = () => {
+        prefs[key] = toggle.checked
+        describe()
+        save(kind === 'victory')
+      }
       section.onclick = event => {
         const target = (event.target as HTMLElement).closest('button')
         if (!target || target.disabled) return
@@ -322,7 +344,9 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
   back.onclick = () => seek(head - .1)
   forward.onclick = () => seek(head + .1)
 
-  function stop(pause = false) {
+  function stop(pause = false, error?: string) {
+    const done = shareDone
+    shareDone = undefined
     playJob?.abort()
     playJob = undefined
     clearTimeout(timer)
@@ -337,31 +361,37 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
     play.textContent = '播放'
     play.setAttribute('aria-pressed', 'false')
     preview.textContent = '试听片段'
+    done?.(error)
   }
 
-  async function listen(clip: boolean) {
-    if (!track) return
-    if (clip || segment) stop()
-    const song = track
-    if (!clip && head >= song.duration) position(0)
-    const from = clip ? start : head
-    const length = seconds
+  async function listen(clip: boolean, shared?: MusicItem, done?: (error?: string) => void) {
+    const song = shared ?? track
+    if (!song) return
+    if (shared || clip || segment) stop()
+    shareDone = done
+    if (!shared && !clip && head >= song.duration) position(0)
+    const cut = shared && 'start' in shared ? shared : undefined
+    const from = shared ? cut?.start ?? 0 : clip ? start : head
+    const length = shared ? cut?.seconds ?? WIN_SECONDS : seconds
     const job = playJob = new AbortController()
     segment = clip
-    play.textContent = '暂停'
-    play.setAttribute('aria-pressed', 'true')
-    if (clip) preview.textContent = '停止试听'
-    const failed = () => {
-      if (job.signal.aborted) return
-      stop()
-      note.textContent = '无法试听，请检查链接或换一个允许外部播放的音源。'
+    if (!shared) {
+      play.textContent = '暂停'
+      play.setAttribute('aria-pressed', 'true')
+      if (clip) preview.textContent = '停止试听'
     }
+    const fail = (message: string) => {
+      if (job.signal.aborted) return
+      stop(false, message)
+      if (!shared) note.textContent = message
+    }
+    const failed = () => fail('无法试听，请检查链接或换一个允许外部播放的音源。')
     try {
       ctx ??= new AudioContext()
       void ctx.resume()
       // Keep the continuous player across pauses. Only the one-shot preview
       // uses the same bounded request and fade as the in-game victory cue.
-      const media = clip ? await clipMedia({ url: song.url, start: from, seconds: length }, job.signal, layout)
+      const media = clip ? await clipMedia({ url: song.url, start: from, seconds: length }, job.signal, shared ? undefined : layout)
         : { url: song.url, offset: 0 }
       if (job.signal.aborted) return
       if (!output) {
@@ -373,20 +403,19 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
       const audio = stream.audio
       const finish = () => {
         if (job.signal.aborted) return
-        position(clip ? from + length : song.duration)
+        if (!shared) position(clip ? from + length : song.duration)
         stop()
       }
       audio.onloadedmetadata = () => {
-        const offset = clip ? media.offset : head
+        const offset = clip ? media.offset : shared ? 0 : head
         if (offset) audio.currentTime = offset
       }
       audio.onended = finish
       audio.onerror = failed
       audio.onplaying = () => {
         if (job.signal.aborted || audio.seeking) return
-        if (audio.currentTime + .1 < (clip ? media.offset : head)) {
-          stop()
-          note.textContent = '此音源无法跳转到选定位置，请更换链接或选择从头播放。'
+        if (audio.currentTime + .1 < (clip ? media.offset : shared ? 0 : head)) {
+          fail('此音源无法跳转到选定位置，请更换链接或选择从头播放。')
           return
         }
         if (clip) {
@@ -395,6 +424,7 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
           clearTimeout(timer)
           timer = window.setTimeout(finish, left * 1000)
         }
+        if (shared) return
         const draw = () => {
           if (!audio.seeking) position(clip ? from + Math.max(0, audio.currentTime - media.offset) : audio.currentTime)
           animation = requestAnimationFrame(draw)
@@ -409,7 +439,7 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
   preview.onclick = () => segment ? stop() : void listen(true)
   background.onclick = () => {
     if (!track || prefs.background.length >= MAX_BACKGROUND) return
-    if (prefs.background.some(song => song.url === track!.url)) {
+    if (hasMusic(prefs, track)) {
       note.textContent = '这首歌已在背景歌单中。'
       return
     }
@@ -423,7 +453,7 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
     if (!track || track.duration < MIN_WIN_SECONDS) return
     const list = prefs.victory
     if (list.length >= MAX_VICTORY) return
-    if (list.some(clip => clip.url === track!.url && clip.start === start && (clip.seconds ?? WIN_SECONDS) === seconds)) {
+    if (hasMusic(prefs, { ...track, start, seconds })) {
       note.textContent = '这个片段已在获胜音乐中。'
       return
     }
@@ -498,7 +528,22 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
   const onHidden = () => { if (document.hidden) stop() }
   document.addEventListener('visibilitychange', onHidden)
   slots()
+  const disposeShare = musicShare(form, prefs, {
+    current: () => {
+      if (!track) return []
+      const song = { ...track, name: nameInput.value.trim() || undefined }
+      return song.duration >= MIN_WIN_SECONDS ? [song, { ...song, start, seconds }] : [song]
+    },
+    describe: song => ({
+      name: song.name || title(song.url),
+      range: 'start' in song ? clipRange(song.start, song.seconds) : time(song.duration),
+    }),
+    play: (song, done) => void listen('start' in song, song, done),
+    stop: () => stop(),
+    save: victory => { save(victory); slots() },
+  }, incoming)
   return () => {
+    disposeShare()
     document.removeEventListener('visibilitychange', onHidden)
     reset()
     void ctx?.close()
