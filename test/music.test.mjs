@@ -45,7 +45,7 @@ function setup(t) {
   t.after(() => { delete globalThis.window })
   t.mock.method(globalThis, 'fetch', async () => new Response('loop'))
   const music = node()
-  const player = new Music(context, new URL('https://example.test/'), music, node())
+  const player = new Music(context, new URL('https://example.test/'), music)
   return { context, player, streams, loops, music, timers, poll: () => poll?.() }
 }
 
@@ -242,6 +242,23 @@ test('respawn restores the current mix once, without resetting either track or c
   assert.equal(loops.length, 1)
   assert.equal(loops[0].time, 9)
   assert.deepEqual(music.gain.events, [])
+})
+
+test('a custom playlist still schedules Redline and its respawn fade without starting the default songs', async t => {
+  const { player, context, streams, loops } = setup(t)
+  player.sync('playing', true, false, true)
+  player.scheduleSudden(5)
+  await setImmediate()
+  context.currentTime = 5
+  player.sync('sudden', true, true, true)
+  assert.deepEqual(Object.keys(streams), [])
+  assert.equal(loops.length, 1)
+  assert.equal(loops[0].time, 5)
+  context.currentTime = 10
+  player.sync('sudden', true, false, true)
+  assert.deepEqual(loops[0].output.output.gain.events.at(-1), ['ramp', 1, 11.5])
+  player.sync('break', true, false, true)
+  assert.equal(loops[0].stopped, 11.5)
 })
 
 test('a regular finish fades from the current mix and cancels pending sudden death', async t => {

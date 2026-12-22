@@ -1,5 +1,6 @@
 import { SUDDEN_COUNTDOWN_SECONDS } from '../config/defaults.ts'
 import type { Frame } from '../shared/protocol.ts'
+import { MUSIC_FADE } from '../shared/soundtrack.ts'
 
 export type MusicScene = 'lobby' | 'sudden' | Frame['phase']
 
@@ -9,13 +10,12 @@ export function musicScene(menu: boolean, frame?: Pick<Frame, 'phase' | 'suddenD
   return frame?.phase ?? 'countdown'
 }
 
-const files = { lobby: 'strings', playing: 'horse-rap', death: 'deathcam' }
+const files = { lobby: 'strings', playing: 'horse-rap' }
 const bpm = { lobby: 130, playing: 131, sudden: 140 }
 const drumFillBpm = 131
-const fadeIn = { lobby: 2, playing: 1.5, respawn: 1.5 }
+const fadeIn = { lobby: 2, playing: MUSIC_FADE, respawn: MUSIC_FADE }
 const suddenDownbeat = .5 // Position of the first downbeat in the loop file.
 const crossfadeSeconds = .18
-const roundFadeOut = 1.5
 type Track = keyof typeof files
 type Voice = { audio: HTMLAudioElement; gain: GainNode; stop?: number }
 
@@ -25,10 +25,8 @@ export class Music {
   private ctx: AudioContext
   private root: URL
   private music: GainNode
-  private cues: GainNode
   private voices = new Map<Track, Voice>()
   private current?: Voice
-  private death?: Voice
   private active = false
   private dead = false
   private riderLevel: GainNode
@@ -42,11 +40,10 @@ export class Music {
   private fill?: AudioBufferSourceNode
   private lastFillAt = -Infinity
 
-  constructor(ctx: AudioContext, root: URL, music: GainNode, cues: GainNode) {
+  constructor(ctx: AudioContext, root: URL, music: GainNode) {
     this.ctx = ctx
     this.root = root
     this.music = music
-    this.cues = cues
     // Death and respawn affect both race tracks without changing the volume
     // slider, the countdown crossfade or the playback positions.
     this.riderLevel = ctx.createGain()
@@ -93,17 +90,14 @@ export class Music {
     const existing = this.voices.get(track)
     if (existing) return existing
     const audio = new window.Audio()
-    audio.loop = track !== 'death'
+    audio.loop = true
     audio.preload = 'auto'
     audio.src = new URL('art/audio/' + files[track] + '.mp3', this.root).href
     const gain = this.ctx.createGain()
     gain.gain.value = 0
-    const bus = track === 'playing' ? this.raceLevel : track === 'death' ? this.cues : this.music
+    const bus = track === 'playing' ? this.raceLevel : this.music
     this.ctx.createMediaElementSource(audio).connect(gain).connect(bus)
     const voice = { audio, gain }
-    if (!audio.loop) {
-      audio.onended = audio.onerror = () => { this.death = undefined }
-    }
     this.voices.set(track, voice)
     return voice
   }
@@ -221,20 +215,16 @@ export class Music {
 
   // A mobile browser may block play until the next user gesture.
   resume() {
-    if (!this.active) return
-    for (const voice of [this.current, this.death]) {
-      if (!voice?.audio.paused || voice.audio.error) continue
-      void voice.audio.play().catch(error => {
-        if (error.name === 'AbortError') return
-        if (voice === this.death) this.stopDeath()
-        if (error.name !== 'NotAllowedError') console.warn(error)
-      })
-    }
+    const audio = this.current?.audio
+    if (!this.active || !audio?.paused || audio.error) return
+    void audio.play().catch(error => {
+      if (error.name !== 'AbortError' && error.name !== 'NotAllowedError') console.warn(error)
+    })
   }
 
-  sync(scene: MusicScene, active: boolean, dead = false) {
+  sync(scene: MusicScene, active: boolean, dead = false, custom = false) {
     this.active = active
-    const endFade = scene === 'break' && !dead ? roundFadeOut : 0
+    const endFade = scene === 'break' && !dead ? MUSIC_FADE : 0
     const level = this.riderLevel.gain
     if (endFade) {
       // Freeze the mix if the round ends during respawn or the countdown.
@@ -249,7 +239,7 @@ export class Music {
     }
     this.dead = dead
     // Keep Overdrive playing through zero, even if Redline is still decoding.
-    let next = scene === 'lobby' || scene === 'playing' ? this.voice(scene) : undefined
+    let next = !custom && (scene === 'lobby' || scene === 'playing') ? this.voice(scene) : undefined
     if (active && scene === 'sudden' && this.current === this.voices.get('playing')) next = this.current
     if (next !== this.current) {
       if (this.current) this.fadeOut(this.current, endFade)
@@ -267,34 +257,16 @@ export class Music {
       this.queueSudden(this.ctx.currentTime - this.suddenOffset)
     }
     window.clearInterval(this.fillTimer)
-    if (active && !dead && (scene === 'lobby' || scene === 'playing' || scene === 'sudden')) {
+    if (active && !dead && (scene === 'sudden' || (!custom && (scene === 'lobby' || scene === 'playing')))) {
       this.fillTimer = window.setInterval(() => this.vary(scene), 250)
     } else if (!active || dead) {
       this.fill?.stop(this.ctx.currentTime + .05)
     }
     if (!active) {
       next?.audio.pause()
-      this.death?.audio.pause()
       return
     }
     this.resume()
-    if (scene === 'countdown') this.voice('playing')
-    if (scene === 'countdown' || scene === 'playing' || scene === 'sudden') this.voice('death')
-  }
-
-  eliminated() {
-    if (!this.active) return
-    const voice = this.voice('death')
-    if (voice.audio.error) return
-    this.death = voice
-    this.start(voice)
-    voice.gain.gain.setTargetAtTime(.77, this.ctx.currentTime, .02)
-    this.resume()
-  }
-
-  stopDeath() {
-    if (!this.death) return
-    this.fadeOut(this.death)
-    this.death = undefined
+    if (!custom && scene === 'countdown') this.voice('playing')
   }
 }

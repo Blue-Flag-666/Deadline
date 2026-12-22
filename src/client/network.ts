@@ -1,5 +1,6 @@
 import { PHYSICS } from '../config/defaults.ts'
 import type { Driver, Frame, Input } from '../shared/protocol.ts'
+import { shareableMusic, victoryClip, type Victory } from '../shared/soundtrack.ts'
 import { COMPACT_FRAME_PROTOCOL, SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE, packInput,
   riderIdentity, TrailAssembly, unpackFrame, unpackRosterFrame } from '../shared/wire.ts'
 import { hostBrowserRoom, joinBrowserRoom, ROOM_FULL, ROOM_UNAVAILABLE, type RoomSocket } from './browser-room.ts'
@@ -17,7 +18,7 @@ export class Connection {
   private closing = false
   private compactInput = false
   private lostAt = 0
-  private previous?: { kind: string; code?: string; name?: string; color?: number }
+  private previous?: { kind: string; code?: string; name?: string; color?: number; victory?: Victory[] }
   get reconnecting() { return this.lostAt > 0 }
   get reconnectSeconds() { return Math.max(0, Math.ceil((PHYSICS.reconnectMs + this.lostAt - performance.now()) / 1000)) }
   get joining() { return !this.closing && this.socket !== undefined && this.socket.readyState !== WebSocket.CLOSED && !this.token }
@@ -46,7 +47,7 @@ export class Connection {
     this.startReconnectWindow()
     this.connect()
   }
-  open(first: { kind: 'create' | 'join'; code?: string; name: string; color?: number }, server?: string) {
+  open(first: { kind: 'create' | 'join'; code?: string; name: string; color?: number; victory?: Victory[] }, server?: string) {
     this.close()
     if ((first.kind === 'join' || first.code) && !roomCodePattern.test(first.code ?? '')) throw new Error('房间号需要 6 位英文字母或数字')
     if (server === undefined && typeof RTCPeerConnection !== 'function') throw new Error('此浏览器不支持 P2P，请选择独立服务器')
@@ -75,6 +76,8 @@ export class Connection {
     const timeout = this.server ? window.setTimeout(() => socket.close(), 12_000) : undefined
     const assembly = new TrailAssembly()
     let drivers: Driver[] = []
+    let victory: Victory | undefined
+    let victoryRound = 0
     socket.addEventListener('open', () => {
       if (this.socket !== socket) return
       const first = this.token ? { kind: 'resume', ...this.token } : this.previous!
@@ -96,6 +99,19 @@ export class Connection {
       }
       if (data.kind === 'started' || data.kind === 'compact-frame' || data.kind === 'frame') {
         if (!assembly.finish(data.frame, data.trailCount)) { socket.close(); return }
+        // A fresh socket gets the clip in its full snapshot, including on reconnect.
+        const frame = data.frame as Frame
+        if (frame.phase === 'break') {
+          if (victoryRound !== frame.round) {
+            const clip = victoryClip(frame.victory)
+            victory = clip && shareableMusic(clip.url, location.origin) ? clip : undefined
+            victoryRound = frame.round
+          }
+          frame.victory = victory
+        } else {
+          victoryRound = 0
+          victory = undefined
+        }
         if (data.kind === 'started' && this.reconnecting) this.ready()
         else if (data.trailCount) this.onStatus('已连接')
       }

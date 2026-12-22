@@ -1,5 +1,6 @@
 import { ARENAS } from './maps.ts'
 import { Match } from './simulation.ts'
+import { victoryClips } from './soundtrack.ts'
 import { randomRoomCode, roomCodePattern } from './roomCode.ts'
 import { COMPACT_FRAME_PROTOCOL, packFrame, packRosterFrame, SEAT_REPLACED_CLOSE_CODE, splitFrame, TRAILS_PER_BATCH, unpackInput } from './wire.ts'
 import { COLORS, DEFAULT_ROOM, PHYSICS, TICK_HZ, SNAPSHOT_HZ, PEER_SNAPSHOT_HZ, readRules } from '../config/defaults.ts'
@@ -53,6 +54,7 @@ export function createRoomRuntime(options = {}) {
     send(client, { kind: 'joined', id: seat.driver.id, token: seat.token, lobby: roomState(room), compactInput: true })
     if (room.match) {
       const frame = room.match.snapshot()
+      seat.victoryRound = frame.victory ? frame.round : 0
       send(client, { kind: 'started', arena: room.arena, rules: room.rules, frame })
       seat.lastTick = frame.tick
       seat.lastTrail = frame.trailCursor ?? frame.trails.at(-1)?.id ?? frame.removedThrough
@@ -116,7 +118,7 @@ export function createRoomRuntime(options = {}) {
           const usedColors = new Set([...target.players.values()].map(p => p.driver.color))
           const color = validColor(data.color) && !usedColors.has(data.color) ? data.color : colorSlots.find(index => !usedColors.has(index))
           const nextSeat = { driver: { id, name: name || '车手', team: position, color },
-            token: randomHex(24), lastTrail: 0, lastEvent: 0 }
+            victory: victoryClips(data.victory), token: randomHex(24), lastTrail: 0, lastEvent: 0 }
           target.host ??= id
           target.players.set(id, nextSeat)
           attach(target, nextSeat, client)
@@ -125,6 +127,15 @@ export function createRoomRuntime(options = {}) {
         if (!room || !seat || seat.client !== client) return
         if (data.kind === 'leave') { remove(room, seat); client.room = client.seat = undefined; return }
         if (data.kind === 'input') { room.match?.input(seat.driver.id, data.input); return }
+        if (data.kind === 'victory') {
+          const next = victoryClips(data.victory)
+          if (!next.length && data.victory !== null && !(Array.isArray(data.victory) && !data.victory.length)) return
+          if (next.length === seat.victory.length && next.every((clip, i) =>
+            clip.url === seat.victory[i].url && clip.start === seat.victory[i].start && clip.seconds === seat.victory[i].seconds)) return
+          seat.victory = next
+          room.match?.setVictory(seat.driver.id, next)
+          return
+        }
         if (data.kind === 'compact-input') {
           const input = unpackInput(data.input)
           if (input) room.match?.input(seat.driver.id, input)
@@ -159,12 +170,14 @@ export function createRoomRuntime(options = {}) {
           }
           if (new Set(drivers.map(p => p.team)).size < 2) throw new Error('至少需要两支队伍，请邀请玩家或加入 AI')
           room.match = new Match({ arena: room.arena, drivers, rules: room.rules })
+          for (const p of room.players.values()) room.match.setVictory(p.driver.id, p.victory)
           startMatchTimer()
           announce(room)
           for (const p of room.players.values()) {
             p.lastTrail = 0
             p.lastEvent = 0
             p.lastTick = 0
+            p.victoryRound = 0
             if (p.client?.readyState === 1) {
               send(p.client, { kind: 'started', arena: room.arena, rules: room.rules, frame: room.match.snapshot() })
             } else {
@@ -226,10 +239,13 @@ export function createRoomRuntime(options = {}) {
           needsFinalDelivery ||= match.phase === 'finished'
           continue
         }
-        const key = seat.lastTrail + ':' + seat.lastEvent
+        // Send the winning URL once over the reliable channel, not at snapshot rate.
+        const sentVictory = match.phase === 'break' && seat.victoryRound === match.round
+        const key = seat.lastTrail + ':' + seat.lastEvent + (sentVictory ? ':v' : '')
         let payload = snapshots.get(key)
         if (!payload) {
           const frame = match.snapshot(seat.lastTrail, seat.lastEvent)
+          if (sentVictory) delete frame.victory
           payload = { frame, trailCursor: frame.trailCursor ?? seat.lastTrail, eventCursor: frame.events.at(-1)?.id ?? seat.lastEvent }
           snapshots.set(key, payload)
         }
@@ -244,6 +260,7 @@ export function createRoomRuntime(options = {}) {
               : (payload.json ??= JSON.stringify({ kind: 'frame', frame: payload.frame }))
           seat.client.send(text)
         }
+        if (payload.frame.victory) seat.victoryRound = match.round
         seat.lastTrail = payload.trailCursor
         seat.lastEvent = payload.eventCursor
         seat.lastTick = match.tick

@@ -161,11 +161,6 @@ button:hover:where(:not(.menu)) { filter: brightness(1.14) }
 .build-id { position: absolute; right: var(--edge-right); bottom: calc(env(safe-area-inset-bottom) + 12px);
   font: 600 12px/16px var(--mono); color: #93aaba; letter-spacing: .07em; text-shadow: 0 1px 4px #000; pointer-events: none }
 .build-id b { color: #d1e7f3; letter-spacing: .035em }
-.scene-label { position: absolute; right: var(--edge-right); bottom: calc(env(safe-area-inset-bottom) + 38px); text-align: right;
-  background: #080e17dc; border-right: 2px solid var(--cyan); padding: 9px 14px }
-.scene-label b, .scene-label small { display: block }
-.scene-label b { font: italic 800 20px var(--mono); letter-spacing: .05em; margin-top: 2px }
-.scene-label small { font-size: 11px; color: #9db6c5 }
 dialog {
   width: min(610px, calc(100% - 26px)); max-height: calc(100dvh - 32px); overflow: auto; margin: auto;
   background: #0c1723; color: #e9f5fa; border: 1px solid #345568; border-top: 2px solid var(--cyan);
@@ -283,10 +278,145 @@ summary { cursor: pointer; color: var(--cyan); font-size: 13px }
 @media (max-width: 1030px) { #preferences[data-section="input"] { grid-template-columns: minmax(0, 1fr) } }
 @media (max-width: 720px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr) }
-  .settings-nav { grid-template-columns: repeat(3, minmax(0, 1fr)); z-index: 2; background: #0b111bf5; padding-block: 4px }
+  .settings-nav { grid-template-columns: repeat(4, minmax(0, 1fr)); z-index: 2; background: #0b111bf5; padding-block: 4px }
   .settings-nav button { text-align: center; padding-inline: 4px; font-size: 13px }
 }
 @media (max-width: 530px) { #preferences { grid-template-columns: minmax(0, 1fr) } }
+#preferences[data-section="music"] { grid-template-columns: minmax(0, 1fr); font-size: 14px }
+.music-editor > label { display: block; font-size: 17px; font-weight: 700; margin-bottom: 12px }
+.music-slots { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px }
+.music-slots section { display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 8px }
+.music-slots section > b { line-height: 38px; color: #dce9f1; font-size: 17px }
+.music-line, .music-track, .music-ticks, .music-url, .music-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0 }
+.music-line { min-height: 29px; color: var(--cyan) }
+.music-line button { padding: 5px 10px; font-size: 12px }
+.music-row { display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 60px; padding-right: 8px;
+  background: #06121d9c; border: 1px solid #6ceaf51c; border-radius: 8px }
+.music-row:has(.music-saved:hover), .music-row:focus-within { border-color: var(--cyan) }
+.music-row .quiet { padding: 7px; min-width: 32px; min-height: 36px; font-size: 13px; white-space: nowrap }
+.music-row input { margin-left: 8px }
+.music-saved { background: transparent; padding: 8px 5px 8px 10px; text-align: left; border: 0;
+  flex: 1; min-width: 0; display: grid; grid-template-columns: 19px minmax(0,1fr); gap: 3px; align-items: center }
+.music-saved span { grid-row: span 2; font-family: var(--mono); color: var(--cyan); font-size: 12px }
+.music-saved b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.music-track input, .music-row input { flex: 1; min-width: 0; height: 40px; border-radius: 8px }
+.music-track label { color: #c9dae5; font-size: 14px; white-space: nowrap }
+.music-row .secondary { font-size: 13px; padding: 7px 10px }
+.music-url input { flex: 1; min-width: 0; border-radius: 8px; height: 44px }
+.music-url button { padding-inline: 25px; flex: none; height: 44px }
+.music-slots small, #music-sharing, #music-note, .music-ticks { color: #a6bfcd; font-size: 13px; line-height: 1.5 }
+#music-note, #music-sharing { display: block; margin-top: 10px; overflow-wrap: anywhere }
+#music-sharing:empty { margin-top: 0 }
+.music-examples { margin-top: 14px; border-top: 1px solid #cce7fc21; padding-top: 12px }
+.music-examples summary { width: fit-content; color: var(--cyan); font-size: 14px; font-weight: 650; padding: 3px 0 }
+.music-example { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 13px 0 }
+.music-example + .music-example { border-top: 1px solid #cce7fc14 }
+.music-example:last-child { padding-bottom: 2px }
+.music-example > div:first-child { min-width: 0; flex: 1 1 330px }
+.music-example small { display: inline-block; max-width: 100%; margin-left: 10px; color: #a6bfcd; font-size: 12px; line-height: 1.6 }
+.music-examples code { font: 13px/1.5 var(--mono); user-select: text; overflow-wrap: anywhere }
+.music-example code { display: block; margin-top: 5px; color: #cedfea }
+.music-example mark { background: transparent; color: var(--cyan); font-weight: 700 }
+.music-example > div:last-child { display: flex; gap: 7px; margin-left: auto }
+.music-example button { font-size: 13px; padding: 8px; min-width: 62px }
+@media (max-width: 610px) {
+  .music-example small { display: block; margin: 3px 0 0 }
+  .music-example code { font-size: 12px }
+}
+#music-tools { margin-top: 17px; padding-top: 14px; border-top: 1px solid #cce7fc21; container-type: inline-size }
+#music-clip { margin-top: 16px }
+.music-track { font-size: 16px }
+#music-tools output { color: var(--cyan); font: 600 15px var(--mono); white-space: nowrap }
+.music-strip { position: relative; margin-top: 10px; border: 1px solid #75bfdb40; border-radius: 7px;
+  background: #050e18; cursor: pointer; touch-action: none; user-select: none }
+.music-ruler { position: relative; height: 28px; border-radius: 7px 7px 0 0;
+  background: repeating-linear-gradient(90deg,#a3c8d969 0 1px,transparent 1px 2%) left bottom / 100% 8px no-repeat,
+    repeating-linear-gradient(90deg,#a3c8d9b0 0 1px,transparent 1px 10%) left bottom / 100% 16px no-repeat, #132a3a }
+.music-lane { position: relative; height: 44px; border-top: 1px solid #75bfdb40; border-radius: 0 0 7px 7px;
+  background: repeating-linear-gradient(90deg,#8eb9dc45 0 1px,transparent 1px 2%) left center / 100% 12px no-repeat,
+    repeating-linear-gradient(90deg,#8eb9dc55 0 1px,transparent 1px 10%) left center / 100% 24px no-repeat }
+.music-strip > div:has(input:focus-visible) { outline: 2px solid var(--cyan); outline-offset: 2px }
+.music-strip input { opacity: 0; position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; pointer-events: none }
+.music-window { position: absolute; top: -1px; bottom: -1px; min-width: 1px; border-radius: 5px; background: #32d7f053;
+  box-shadow: inset 0 0 0 2px var(--cyan), 0 0 14px #2faabe48; cursor: grab; container-type: inline-size }
+.music-window::after { content: ''; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+  width: 2px; height: 16px; background: #e9fcff; box-shadow: -4px 0 #e9fcff,4px 0 #e9fcff }
+@container (max-width: 15px) {
+  .music-window::after { width: 14px; height: 14px; border-radius: 4px; background: var(--cyan); box-shadow: 0 0 6px #050e18 }
+}
+.music-window.snapped { box-shadow: inset 0 0 0 2px #fff, 0 0 14px #2faabe48; background: #32d7f088 }
+.music-strip:active { cursor: grabbing }
+.music-strip i { position: absolute; pointer-events: none; top: 0; bottom: 0; width: 2px; transform: translateX(-50%);
+  background: #fff; box-shadow: 0 0 5px #fff9 }
+.music-strip i::before { content: ''; position: absolute; width: 12px; height: 12px; left: -5px; background: #fff;
+  clip-path: polygon(0 0,100% 0,100% 55%,50% 100%,0 55%) }
+.music-ticks { margin-top: 7px; font-size: 12px; text-align: center }
+.music-controls { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 9px;
+  margin-top: 14px; color: #b2c9d6 }
+.music-controls + .music-controls { margin-top: 9px }
+.music-transport, .music-start { grid-column: 2; display: grid; grid-template-columns: 62px 84px 62px;
+  align-items: center; gap: 6px; position: relative }
+.music-duration { display: flex; align-items: center; justify-self: end; gap: 8px; white-space: nowrap }
+.music-spinner { position: relative; width: 86px; margin-right: 8px }
+#music-duration { height: 40px; padding: 4px 32px 4px 4px; text-align: center; appearance: textfield }
+#music-duration::-webkit-inner-spin-button { appearance: none }
+#panel[data-kind="settings"] .music-spinner button { position: absolute; right: 1px; width: 29px; height: 19px;
+  display: grid; place-items: center; padding: 0; min-height: 0; background: #c3e8fb12; border: 0;
+  border-left: 1px solid #bfddf135; border-radius: 0 6px 0 0; color: #cce7f4; outline-offset: -2px }
+.music-spinner button::before { content: ''; width: 9px; height: 6px; background: currentColor; clip-path: polygon(0 100%,50% 0,100% 100%) }
+.music-spinner [data-extend] { top: 1px }
+#panel[data-kind="settings"] .music-spinner [data-shorten] { bottom: 1px; border-radius: 0 0 6px 0; border-top: 1px solid #bfddf135 }
+.music-spinner [data-shorten]::before { transform: rotate(180deg) }
+#panel[data-kind="settings"] .music-spinner button:enabled:hover { color: var(--cyan); background: #6ceaf524 }
+.music-controls button { padding: 8px 10px; min-height: 40px; font-size: 13px }
+.music-controls [data-play] { color: var(--cyan); font-weight: 700; font-size: 15px }
+.music-controls [data-play]::before { content: ''; display: inline-block; width: 10px; height: 12px; margin-right: 7px;
+  background: currentColor; clip-path: polygon(0 0,100% 50%,0 100%) }
+.music-controls [data-play][aria-pressed=true]::before { clip-path: none; background: linear-gradient(90deg,currentColor 36%,transparent 36% 64%,currentColor 64%) }
+.music-transport button:not([data-play]) { font-size: 17px; padding: 5px }
+.music-start button { padding-inline: 4px; white-space: nowrap }
+.music-start input { width: 100%; min-width: 0; text-align: center; padding: 5px; appearance: textfield }
+.music-start input::-webkit-inner-spin-button { appearance: none }
+.music-actions { grid-column: 3; justify-content: flex-end; gap: 8px; white-space: nowrap }
+.music-actions button { padding: 9px 12px; font-size: 14px }
+.music-actions button:disabled { background: #313c47; border-color: #45515d; color: #8997a3; opacity: 1; filter: none }
+@container (max-width: 710px) {
+  .music-duration label span { display: none }
+  .music-duration { gap: 6px }
+  .music-spinner { width: 80px; margin-right: 4px }
+}
+@container (max-width: 660px) {
+  .music-transport, .music-start { grid-template-columns: 49px 70px 49px; gap: 4px }
+  .music-controls { gap: 6px }
+  .music-controls button { padding-inline: 4px; white-space: nowrap }
+  .music-actions { gap: 5px }
+  .music-actions button { font-size: 13px; padding-inline: 6px }
+}
+@container (max-width: 520px) {
+  .music-controls { grid-template-columns: 1fr auto }
+  .music-transport { grid-column: 1 }
+  .music-actions { grid-column: 2 }
+  .music-clip-controls .music-actions { grid-column: 1 / -1 }
+  .music-duration { justify-self: start }
+}
+@container (max-width: 358px) {
+  .music-duration { gap: 3px }
+  .music-spinner { width: 72px; margin-right: 0 }
+  .music-transport, .music-start { grid-template-columns: 46px 60px 46px; gap: 3px }
+  .music-controls button { font-size: 12px }
+  .music-track { flex-wrap: wrap }
+  .music-track input { min-width: 120px }
+  .music-track output { margin-left: auto }
+}
+@media (max-width: 900px) {
+  .music-slots { grid-template-columns: minmax(0,1fr) }
+}
+@media (max-width: 670px) {
+  .music-slots { gap: 8px }
+  .music-slots section { padding: 10px 14px; gap: 4px }
+  #music-tools output { font-size: 13px }
+}
 @media (prefers-reduced-motion: reduce) { .menu-arrow { transition: none } }
 table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13px }
 th, td { padding: 6px; border-bottom: 1px solid #294453; text-align: left }
@@ -631,7 +761,7 @@ td button { width: 100%; text-align: left; padding: 7px }
 .drag-area { position: absolute; inset: 19% 42% 4% 0; pointer-events: none; touch-action: none }
 #touch[data-mode=drag]:not(.editing) .drag-area { pointer-events: auto }
 #touch[data-mode=drag]:not(.editing) .touch-steer, #touch[data-mode=gyro]:not(.editing) .touch-steer { display: none }
-#touch.editing { background: #05101a80 }
+#touch.editing { background: #05101a40 }
 #touch.editing .touch-button { border-style: dashed; cursor: grab }
 #layout-bar { position: fixed; top: max(16px, env(safe-area-inset-top)); left: 50%; width: max-content; max-width: 100%;
   transform: translateX(-50%); display: flex; align-items: center; gap: 7px; background: #0b1b29; border: 1px solid #43697b;
@@ -688,14 +818,12 @@ td button { width: 100%; text-align: left; padding: 7px }
     margin: 0; translate: 0 -50%; gap: 5px }
   .hero .menu { min-height: clamp(45px, 7vh, 76px) }
   .hero .menu strong { font-size: clamp(19px, 3.5vw, 26px) }
-  .scene-label { left: var(--pad); right: auto; bottom: calc(env(safe-area-inset-bottom) + 12px) }
 }
 @media (max-width: 600px) and (orientation: portrait) {
   .race-data b { font-size: 12px }
   .team span { max-width: 40px }
 }
 @media (max-height: 550px) and (orientation: portrait) {
-  .scene-label { display: none }
   .hero-copy nav { gap: 2px }
   .hero .menu { min-height: 42px; padding-block: 5px }
   .hero .menu strong { font-size: 17px }
@@ -707,7 +835,6 @@ td button { width: 100%; text-align: left; padding: 7px }
   .hero { padding-top: 0; padding-bottom: 0 }
   .hero-copy { --wordmark-size: clamp(36px, 9vw, 116px) }
   .hero nav { gap: 5px; max-width: min(307px, 40vw); margin-top: clamp(20px, 3.1vw, 35px) }
-  .scene-label { bottom: calc(env(safe-area-inset-bottom) + 31px) }
 }
 @media (max-height: 530px) {
   .menu { min-height: 43px; padding: 5px 12px; font-size: 13px }

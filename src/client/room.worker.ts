@@ -1,5 +1,5 @@
 import { createRoomRuntime } from '../shared/rooms.mjs'
-import { COMPACT_FRAME_PROTOCOL } from '../shared/wire.ts'
+import { COMPACT_FRAME_PROTOCOL, MAX_CLIENT_MESSAGE } from '../shared/wire.ts'
 
 let rooms: ReturnType<typeof createRoomRuntime> | undefined
 
@@ -49,7 +49,7 @@ self.onmessage = ({ data: options, ports: [port] }: MessageEvent) => {
   }
   rooms.connect(client)
   port.onmessage = ({ data }) => {
-    if (typeof data === 'string' && data.length <= 16_384) {
+    if (typeof data === 'string' && data.length <= MAX_CLIENT_MESSAGE) {
       handlers.get('message')?.(data)
     }
     else if (typeof data?.buffered === 'number') {

@@ -3,7 +3,9 @@ import type { Art } from './art.ts'
 import type { Volumes } from './input.ts'
 import { POWERTRAIN as P, SUDDEN_COUNTDOWN_SECONDS } from '../config/defaults.ts'
 import { startPowertrain } from '../shared/powertrain.ts'
-import type { Rider } from '../shared/protocol.ts'
+import type { Frame, Rider } from '../shared/protocol.ts'
+import type { Soundtrack } from '../shared/soundtrack.ts'
+import { OnlineMusic } from './onlineMusic.ts'
 import { createExhaust } from './exhaust.ts'
 import { createBikeExplosion } from './explosion.ts'
 import { createTrailAudio } from './trailAudio.ts'
@@ -18,6 +20,10 @@ export class Audio {
   private dead = false
   private scene: MusicScene = 'lobby'
   private music?: Music
+  private online?: OnlineMusic
+  private preview = false
+  private result?: Frame
+  private readonly gridTicks: AudioBufferSourceNode[] = []
   private readonly suddenTicks: AudioBufferSourceNode[] = []
   private suddenEnd?: number
   private idleTimer?: number
@@ -38,27 +44,34 @@ export class Audio {
   private boom?: AudioBuffer
   private engineBuffer?: AudioBufferSourceNode
   private noiseBuffer?: AudioBuffer
-  constructor(private art: Art, private levels: Volumes) {}
+  constructor(private art: Art, private levels: Volumes & Soundtrack) {}
   mix() {
     if (!this.context || !this.channels) return
     const now = this.context.currentTime
     for (const key of Object.keys(this.channels) as (keyof Volumes)[]) {
-      const muted = key === 'volume' && !this.active
+      const muted = key === 'volume' && !this.active || key === 'musicVolume' && this.preview
       const value = muted ? 0 : this.levels[key]
       this.channels[key].gain.setTargetAtTime(value, now, .012)
     }
   }
-  setActive(active: boolean, scene: MusicScene, dead: boolean) {
+  setActive(active: boolean, scene: MusicScene, dead: boolean, frame?: Frame, editingMusic = false) {
     this.active = active
+    this.preview = editingMusic
     this.scene = scene
     this.dead = dead
+    this.result = scene === 'break' ? frame : undefined
     const ctx = this.context
     if (!ctx) return
+    if (!active || scene !== 'countdown') {
+      for (const tick of this.gridTicks) tick.stop()
+      this.gridTicks.length = 0
+    }
     if (!active || scene !== 'playing') this.clearSuddenTicks()
     clearTimeout(this.idleTimer)
     this.mix()
-    if (!dead) this.music?.stopDeath()
-    this.music?.sync(scene, active, dead)
+    const musicActive = active && !editingMusic
+    this.online?.sync(scene, musicActive, dead, this.levels.background.map(song => song.url), frame)
+    this.music?.sync(scene, musicActive, dead, this.online?.custom)
     if (scene === 'lobby' || !active) {
       this.trails?.silence()
       this.ride(undefined, false)
@@ -76,6 +89,7 @@ export class Audio {
     if (!this.context) { void this.unlock().catch(console.warn); return }
     if (this.active && this.context && this.context.state !== 'running') void this.context.resume().catch(console.warn)
     this.music?.resume()
+    this.online?.resume()
   }
   async unlock() {
     if (this.context) { this.resumeIfNeeded(); return }
@@ -97,7 +111,10 @@ export class Audio {
     }
     this.channels = { volume: this.master, musicVolume: channel(this.master), motorVolume: channel(this.master), wallVolume: channel(blastMix),
       hitVolume: channel(blastMix), cueVolume: channel(this.master) }
-    this.music = new Music(ctx, siteRoot, this.channels.musicVolume, this.channels.cueVolume)
+    this.music = new Music(ctx, siteRoot, this.channels.musicVolume)
+    this.online = new OnlineMusic(ctx, this.channels.musicVolume, () => {
+      this.music?.sync(this.scene, this.active && !this.preview, this.dead)
+    }, () => this.active && !this.preview ? this.levels.volume * this.levels.musicVolume : 0)
     this.trails = createTrailAudio(ctx, this.channels.wallVolume)
     this.speed = ctx.createGain()
     this.speed.gain.value = 0
@@ -134,7 +151,7 @@ export class Audio {
     this.intake.connect(this.intakeFilter).connect(this.intakeGain).connect(this.speed)
     this.engine.start()
     this.intake.start()
-    this.setActive(this.active, this.scene, this.dead)
+    this.setActive(this.active, this.scene, this.dead, this.result, this.preview)
     await ctx.resume()
     this.noiseBuffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * .7), ctx.sampleRate)
     const samples = this.noiseBuffer.getChannelData(0)
@@ -239,6 +256,16 @@ export class Audio {
     source.start(ctx.currentTime + delay)
     return source
   }
+  scheduleGrid(remaining: number) {
+    if (this.gridTicks.length || !this.active || this.context?.state !== 'running') return
+    // Keep the three cues a second apart even if the first race render
+    // temporarily stalls the main thread. Skip elapsed cues after a pause.
+    for (const [digit, name] of [[3, 'three'], [2, 'two'], [1, 'one']] as const) {
+      if (remaining < digit - .05) continue
+      const tick = this.cue(name, Math.max(0, remaining - digit))
+      if (tick) this.gridTicks.push(tick)
+    }
+  }
   private clearSuddenTicks() {
     for (const tick of this.suddenTicks) tick.stop()
     this.suddenTicks.length = 0
@@ -296,7 +323,6 @@ export class Audio {
     const at = ctx.currentTime + 128 / ctx.sampleRate
     if (victim !== undefined) this.trails?.onExplosion(victim, local, at)
     source.start(at)
-    if (local && this.dead && this.levels.cueVolume) this.music?.eliminated()
     source.onended = () => gain.disconnect()
   }
 }

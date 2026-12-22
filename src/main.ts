@@ -16,7 +16,9 @@ import type { View } from './client/render.ts'
 import { RaceMetrics, type InputSource } from './client/raceMetrics.ts'
 import { loadArt } from './client/art.ts'
 import { Audio } from './client/audio.ts'
-import { suddenDeathCountdown } from './client/cues.ts'
+import { shareableMusic, victoryClips } from './shared/soundtrack.ts'
+import { musicSettings } from './client/musicSettings.ts'
+import { startCountdown, suddenDeathCountdown } from './client/cues.ts'
 import { musicScene } from './client/music.ts'
 import { Connection } from './client/network.ts'
 import { roomInvite, SERVER_ADDRESS_KEY } from './client/serverAddress.ts'
@@ -50,7 +52,6 @@ $('app').innerHTML = `
           <button id="settings" class="menu" type="button"><strong>设置</strong><span class="menu-arrow" aria-hidden="true">→</span></button>
         </nav>
       </div>
-      <div class="scene-label"><div><small>子午环</small><b>VECTOR</b></div></div>
     </section>
     <small class="build-id">BUILD <b>${import.meta.env.VITE_BUILD_HASH}</b></small>
     <a class="repo-link" href="https://github.com/Blue-Flag-666/Deadline" target="_blank" rel="noopener noreferrer"
@@ -182,7 +183,8 @@ let peakTails = 0
 let observedRingStage = 0
 let seenEventId = 0
 let lastHud = 0
-let openTab: 'graphics' | 'input' | 'touch' = 'graphics'
+let openTab: 'graphics' | 'music' | 'input' | 'touch' = 'graphics'
+let closeMusic: (() => void) | undefined
 let settingsBack = false
 let binding = false
 let resultShown = false
@@ -216,6 +218,8 @@ function status(text: string) {
   $('status').hidden = text === ''
 }
 function panel(title: string, html: string, kind: string) {
+  closeMusic?.()
+  closeMusic = undefined
   releaseBoard()
   resetLook()
   exitGuide()
@@ -237,6 +241,8 @@ function panel(title: string, html: string, kind: string) {
 }
 function hidePanel() {
   if (graphicsLost && mode === 'solo' && currentPanel === 'pause') return
+  closeMusic?.()
+  closeMusic = undefined
   exitGuide()
   cancelBind()
   controls.releaseGamepad()
@@ -248,9 +254,18 @@ function hidePanel() {
 function canPresent() { return !document.hidden && !graphicsLost && !landscape.open }
 function soloPaused() { return !canPresent() || dialog.open || controls.editing }
 function syncAudio() {
-  const active = canPresent() && frame?.phase !== 'finished' && (mode !== 'solo' || !soloPaused())
+  const active = canPresent() && (frame?.phase === 'finished' || mode !== 'solo' || !soloPaused())
   const dead = (frame?.phase === 'playing' || frame?.phase === 'break') && frame.riders.find(r => r.id === player)?.alive === false
-  audio?.setActive(active, musicScene(mode === 'menu', frame), dead)
+  const editingMusic = currentPanel === 'settings' && openTab === 'music'
+  audio?.setActive(active, musicScene(mode === 'menu', frame), dead, frame, editingMusic)
+}
+function roomVictory() {
+  return victoryClips(preferences.victory).filter(clip => shareableMusic(clip.url, location.origin))
+}
+function updateVictory() {
+  const message = { kind: 'victory', victory: lobby ? roomVictory() : victoryClips(preferences.victory) }
+  if (lobby) connection.send(message)
+  else worker?.postMessage(message)
 }
 function syncRacingActivity() {
   heldFrame = false
@@ -262,6 +277,7 @@ function setTouchLayout(editing: boolean) {
   controls.clear()
   controls.editing = editing
   controls.build()
+  $('home').hidden = editing || mode !== 'menu'
   $('layout-bar').hidden = !editing
   updateTouch()
 }
@@ -468,7 +484,7 @@ async function solo(start: StartData) {
     worker.addEventListener('error', () => { home(); toast('单机模拟加载失败') })
     soloMatch = start
     begin('solo', start.arena, start.rules)
-    worker.postMessage({ kind: 'start', start })
+    worker.postMessage({ kind: 'start', start, victory: victoryClips(preferences.victory) })
     syncRacingActivity()
   } catch (error) { status((error as Error).message) }
   finally { if (submit) submit.disabled = false }
@@ -531,7 +547,8 @@ function openLanes() {
     preferences.name = $<HTMLInputElement>('driver-name').value.trim() || '车手'
     save()
     const code = kind === 'join' || dedicated ? room.value.trim() : undefined
-    const first = { kind, ...(code ? { code: code.toUpperCase() } : {}), name: preferences.name, color: preferences.color }
+    const first = { kind, ...(code ? { code: code.toUpperCase() } : {}), name: preferences.name, color: preferences.color,
+      victory: roomVictory() }
     try { connection.open(first, dedicated ? address.value : undefined) } catch (error) { status((error as Error).message) }
   }
   $('create-room').onclick = () => open('create')
@@ -638,6 +655,7 @@ const connection = new Connection(message => {
       }
       player = message.id
       lobby = message.lobby
+      updateVictory()
       if (!lobby!.active) showLobby()
       break
     }
@@ -794,13 +812,12 @@ function accept(next: Frame, joining = false) {
   if (mode === 'solo' && dialog.open) heldFrame = false
   if (joining) audio?.trails?.silence()
   const visible = canPresent()
+  const seconds = startCountdown(next)
+  const digitChanged = seconds !== startCountdown(frame) || (seconds > 0 && frame?.round !== next.round)
   if (visible) {
     if (next.phase === 'countdown') audio?.trails?.ready()
     const wasCounting = frame?.phase === 'countdown' && frame.round === next.round
-    if (next.phase === 'countdown' && next.phaseLeft > 0 && (!wasCounting || Math.ceil(next.phaseLeft) !== Math.ceil(frame!.phaseLeft))) {
-      const seconds = Math.ceil(next.phaseLeft)
-      audio?.cue(seconds === 1 ? 'one' : seconds === 2 ? 'two' : 'three')
-    } else if (wasCounting && next.phase === 'playing') audio?.cue('go')
+    if (wasCounting && next.phase === 'playing') audio?.cue('go')
     else if (!joining && next.suddenDeath && !frame?.suddenDeath) audio?.cue('sudden')
   }
   if (frame && next.round !== frame.round) {
@@ -854,6 +871,7 @@ function accept(next: Frame, joining = false) {
   const self = next.riders.find(r => r.id === player)
   const lastSelf = previousRiders?.find(r => r.id === player)
   if (musicChanged || joining || self?.alive !== lastSelf?.alive) syncAudio()
+  if (visible && next.phase === 'countdown') audio?.scheduleGrid(next.phaseLeft)
   if (visible && next.phase === 'playing' && rules.shrinking && !next.suddenDeath) {
     audio?.scheduleSuddenCountdown(suddenDeathStart(rules) - next.time, phaseChanged && !joining)
   }
@@ -919,7 +937,7 @@ function accept(next: Frame, joining = false) {
       audio?.explode(event.victim === player, distance, event.victim)
     }
   }
-  if (visible && (warningChanged || (musicChanged && next.suddenDeath))) {
+  if (visible && (digitChanged || warningChanged || (phaseChanged && next.phase === 'countdown') || (musicChanged && next.suddenDeath))) {
     // Don't delay a changed digit until the next throttled 3D frame.
     lastHud = -Infinity
     renderHud(arrivedAt, next.riders.find(r => r.id === cameraRider) ?? self, next.riders)
@@ -1110,6 +1128,14 @@ function showSettings() {
     }
   })
   const form = $<HTMLFormElement>('preferences')
+  if (openTab === 'music') {
+    closeMusic = musicSettings(form, preferences, victory => {
+      save()
+      if (victory) updateVictory()
+      syncAudio()
+    })
+    return
+  }
   bindDisplay(status)
   refreshPadOptions()
   refreshGyro()
@@ -1560,14 +1586,17 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
     outsideWarning.hidden = true
   }
   else if (frame.phase === 'countdown') {
-    notice = String(Math.max(1, Math.ceil(frame.phaseLeft)))
-    if (!preferences.auto && own?.alive && !lastDrivingInput?.throttle) hint = `按住 ${actionHint('throttle')} 加速`
+    const digit = startCountdown(frame)
+    if (digit) {
+      notice = String(digit)
+      if (!preferences.auto && own?.alive && !lastDrivingInput?.throttle) hint = `按住 ${actionHint('throttle')} 加速`
+    }
   }
   else if (frame.phase === 'break') {
     const winner = frame.winner === null ? '本局平局' : teamLabel(frame.winner, frame.riders) + ' 赢得本局'
     const activity = own?.alive ? '自由驾驶' : target ? '观战' : '等待结算'
     notice = winner
-    hint = activity + ' · ' + Math.ceil(frame.phaseLeft) + ' 秒'
+    hint = activity + ' · ' + Math.ceil(frame.phaseLeft * 2) / 2 + ' 秒'
   }
   else if (showSuddenDeathNotice) notice = '进入突然死亡'
   else if (own && !own.alive && own.lives) {
@@ -1742,7 +1771,7 @@ function animation(now: number) {
   }
   // Keep polling input for menu navigation. Only the 3D backdrop can rest.
   // In a live room even the pause menu must keep following the host.
-  const idle = frame?.phase === 'finished' || (mode !== 'local' && (dialog.open || controls.editing))
+  const idle = frame?.phase === 'finished' || (mode !== 'local' && dialog.open) || (mode === 'solo' && controls.editing)
     || (mode === 'menu' && view.reducedMotion.matches)
   if (idle && heldFrame) {
     previousAnimation = previousRender = 0
@@ -1783,7 +1812,7 @@ function animation(now: number) {
   if ((measuringRace || (mode === 'menu' && !idle && preferences.preset === 'auto' && canvas.classList.contains('render-ready')))
       && view.measure(dt, resolutionBudgetMs / 1000)) refreshDisplay()
   if (mode === 'menu') {
-    view.menu(dt)
+    view.menu(dt, controls.editing)
     heldFrame = idle && canvas.classList.contains('render-ready') && view.scene.isReady()
     return
   }
@@ -2031,7 +2060,7 @@ renderReady = Promise.all([artReady, import('./client/render.ts')]).then(async (
   renderer.engine.onContextRestoredObservable.add(() => setGraphicsLost(false))
   view = renderer
   renderer.arenaScene(ARENAS[0])
-  renderer.menu(0)
+  renderer.menu(0, controls.editing)
   await renderer.scene.whenReadyAsync()
   canvas.classList.add('render-ready')
   $('loading').hidden = true

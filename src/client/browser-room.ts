@@ -1,4 +1,4 @@
-import { SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE } from '../shared/wire.ts'
+import { MAX_CLIENT_MESSAGE, SEAT_REPLACED_CLOSE_CODE, SERVER_SHUTDOWN_CLOSE_CODE } from '../shared/wire.ts'
 import { ROOM_ICE } from '../config/defaults.ts'
 import { randomRoomCode } from '../shared/roomCode.ts'
 import { candidateStage, DirectPeer, observeFamily, type PeerSignal } from './directPeer.ts'
@@ -248,7 +248,7 @@ export function hostBrowserRoom() {
         channel.onbufferedamountlow = () => port?.postMessage({ buffered: channel.bufferedAmount, received: 0 })
         worker.postMessage('connect', [bridge.port2])
       }
-      receiveChannel(channel, text => { if (!text.startsWith('!')) port?.postMessage(text) }, close, 16_384)
+      receiveChannel(channel, text => { if (!text.startsWith('!')) port?.postMessage(text) }, close, MAX_CLIENT_MESSAGE)
       try { await link.publish('offer') } catch { close() }
     }
   }

@@ -23,7 +23,7 @@ export const PHYSICS = {
   wallThickness: 0.135, trailSpacing: 1.25, trailSpeed: DEFAULT_MINIMUM_KMH / 3.6, ownClearance: 3.1,
   // Sit just behind the rear tire and its illuminated tread at z = -1.303.
   trailAnchor: { y: -0.50, z: -1.31 },
-  turnRate: 2.25, cellSize: 8, countdown: 3, launchProtection: 1, roundBreak: 4, reconnectMs: 30_000,
+  turnRate: 2.25, cellSize: 8, countdown: 4, launchProtection: 1, roundBreak: 7.5, reconnectMs: 30_000,
 }
 export const CAMERA = {
   fovDegrees: 90, speedReference: 150 / 3.6, mouseRadiansPerCount: .003,

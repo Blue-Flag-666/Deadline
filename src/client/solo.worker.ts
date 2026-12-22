@@ -20,14 +20,16 @@ function setRunning(running: boolean) {
   }
 }
 self.addEventListener('message', event => {
-  const data = event.data as { kind: string; start: StartData; input: Input; id: string; paused: boolean }
+  const data = event.data as { kind: string; start: StartData; input: Input; id: string; paused: boolean; victory?: unknown }
   if (data.kind === 'start') {
     match = new Match(data.start)
+    match.setVictory('me', data.victory)
     marker = eventMarker = 0
     self.postMessage(match.snapshot())
     setRunning(true)
   }
   if (data.kind === 'input') match?.input(data.id, data.input)
+  if (data.kind === 'victory') match?.setVictory('me', data.victory)
   if (data.kind === 'pause') setRunning(!data.paused && !!match && match.phase !== 'finished')
 })
 function tick() {

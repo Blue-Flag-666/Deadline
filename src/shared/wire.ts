@@ -2,6 +2,8 @@ import type { Driver, Frame, Input, Rider, Trail, TrailPoint } from './protocol.
 import { RULE_LIMITS, TICK_HZ } from '../config/defaults.ts'
 
 export const COMPACT_FRAME_PROTOCOL = 'deadline-frame.v1'
+// A join or preferences update can carry five 4096-character music links.
+export const MAX_CLIENT_MESSAGE = 24 * 1024
 export const SEAT_REPLACED_CLOSE_CODE = 4001
 export const SERVER_SHUTDOWN_CLOSE_CODE = 4002
 

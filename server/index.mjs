@@ -3,7 +3,7 @@ import { createServer as http } from 'node:http'
 import { createServer as https } from 'node:https'
 import { WebSocketServer, WebSocket } from 'ws'
 import { createRoomRuntime } from '../src/shared/rooms.mjs'
-import { COMPACT_FRAME_PROTOCOL, SERVER_SHUTDOWN_CLOSE_CODE } from '../src/shared/wire.ts'
+import { COMPACT_FRAME_PROTOCOL, MAX_CLIENT_MESSAGE, SERVER_SHUTDOWN_CLOSE_CODE } from '../src/shared/wire.ts'
 
 function integer(value, fallback, max) {
   const n = Number(value ?? fallback)
@@ -70,7 +70,7 @@ export function createDeadlineServer({ maxRooms = 16, origins = [], tls, roomCod
   const rooms = createRoomRuntime({ dedicated: true, maxRooms, roomCode })
   const server = tls ? https(tls) : http()
   const sockets = new WebSocketServer({
-    noServer: true, perMessageDeflate: false, maxPayload: 16_384,
+    noServer: true, perMessageDeflate: false, maxPayload: MAX_CLIENT_MESSAGE,
     handleProtocols: () => COMPACT_FRAME_PROTOCOL,
   })
   server.on('request', (req, res) => {

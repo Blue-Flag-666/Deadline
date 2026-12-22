@@ -4,6 +4,7 @@ import { arenaById, rampSurface } from './maps.ts'
 import type { Arena, PickupSpawn, Point, Spawn } from './maps.ts'
 import { bodyAngles, clamp, collideVehicles, drive, mix, skillBallHit, trailPoint, wallHit, wallIsAirborneAtHit } from './physics.ts'
 import { NEUTRAL } from './protocol.ts'
+import { victoryClips, type Victory } from './soundtrack.ts'
 import type { Elimination, Frame, Input, Rider, Skill, SkillBall, StartData, Trail } from './protocol.ts'
 import { BOT_STEP_TICKS, BotDrivers } from './bots.ts'
 import type { WallProbe } from './bots.ts'
@@ -110,6 +111,8 @@ export class Match {
   phaseEnd = P.countdown * TICK_HZ
   startedAt = 0
   winner: number | null = null
+  private readonly choices = new Map<string, Victory[]>()
+  private victory?: Victory
   scores: Record<number, number> = {}
   private readonly inputs = new Map<string, Input>()
   private readonly withdrawn = new Set<string>()
@@ -142,6 +145,12 @@ export class Match {
       ack: 0, kills: 0,
     }, this.arena.spawns[i], this.phaseEnd))
     for (const rider of this.riders) this.scores[rider.team] = 0
+  }
+  setVictory(id: string, value: unknown) {
+    if (!this.riders.some(r => r.id === id && !r.bot)) return
+    const clips = victoryClips(value)
+    if (clips.length) this.choices.set(id, clips)
+    else this.choices.delete(id)
   }
   input(id: string, value: Input) {
     if (this.afk.has(id)) return
@@ -454,6 +463,11 @@ export class Match {
       lastTeam = r.team
     }
     this.winner = lastTeam
+    // Freeze one clip per round. Prefer a surviving teammate, then seat order.
+    const team = this.riders.filter(r => r.team === lastTeam && !this.withdrawn.has(r.id) && this.choices.has(r.id))
+    const dj = team.find(r => r.alive) ?? team[0]
+    const clips = dj && this.choices.get(dj.id)
+    this.victory = clips && clips[Math.floor(Math.random() * clips.length)]
     if (this.winner !== null) this.scores[this.winner]++
     this.phase = 'break'
     for (const slot of this.skillSpawns) { slot.ball = undefined; slot.refreshAt = 0 }
@@ -473,6 +487,7 @@ export class Match {
     return { tick: this.tick, time, round: this.round, phase: this.phase,
       phaseLeft: Math.max(0, (this.phaseEnd - this.tick) / TICK_HZ), ring, ringStage: stage,
       ...(this.phase === 'playing' && this.suddenDeath ? { suddenDeath: true } : {}),
+      ...(this.phase === 'break' && this.victory ? { victory: this.victory } : {}),
       riders: this.riders.map(r => ({ ...r })), scores: { ...this.scores }, winner: this.winner,
       events: afterEvent >= this.eventId ? [] : this.events.filter(event => event.id > afterEvent),
       skillBalls: this.skillSpawns.flatMap(slot => slot.ball ? [slot.ball] : []),

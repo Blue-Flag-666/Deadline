@@ -130,8 +130,8 @@ export function sliderText(name: string, value: number) {
   if (name.startsWith('size-')) return value + ' px'
   return value + '°'
 }
-export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
-  const tabs = `<nav class="settings-nav" aria-label="设置分类">${Object.entries({ graphics: '画质与音量', input: '键盘与手柄', touch: '触屏与陀螺仪' }).map(([id, name]) =>
+export function settings(p: Preferences, tab: 'graphics' | 'music' | 'input' | 'touch') {
+  const tabs = `<nav class="settings-nav" aria-label="设置分类">${Object.entries({ graphics: '画质与音量', music: '音乐', input: '键盘与手柄', touch: '触屏与陀螺仪' }).map(([id, name]) =>
     `<button data-tab="${id}" ${id === tab ? 'aria-current="true"' : ''} type="button">${name}</button>`).join('')}</nav>`
   const card = (title: string, contents: string) => `<section class="settings-card"><h3>${title}</h3>${contents}</section>`
   const toggle = (name: string, text: string, value: boolean) => `<label class="toggle"><span>${text}</span><input name="${name}" type="checkbox" ${checked(value)}></label>`
@@ -141,7 +141,8 @@ export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
     `<label class="field"><span>${text}</span><select name="${name}">${Object.entries(values).map(([id, label]) =>
       `<option value="${id}" ${selected(String(value), id)}>${label}</option>`).join('')}</select></label>`
   let fields
-  if (tab === 'graphics') {
+  if (tab === 'music') fields = ''
+  else if (tab === 'graphics') {
     const g = p.graphics
     const fps = [0, 30, 60, 90, 120, 144].includes(g.fps) ? g.fps : 'custom'
     fields = `<section class="display-state" aria-label="当前显示">
@@ -174,7 +175,7 @@ export function settings(p: Preferences, tab: 'graphics' | 'input' | 'touch') {
       ${toggle('auto', '自动加速（刹车优先）', p.auto)}
       ${slider('dragSensitivity', '拖动灵敏度', p.dragSensitivity, .3, 2.5, .1)}
       ${slider('touchLookSensitivity', '滑动环视灵敏度', p.touchLookSensitivity, .1, 3, .05)}
-      <small>在赛场空白处滑动环视。使用拖动转向时，在右侧滑动环视。</small>
+      <small>空白处滑动环视。使用拖动转向时，屏幕右侧滑动环视。</small>
     </div>`) + card('陀螺仪', `<div class="fields">
       ${slider('gyroSensitivity', '陀螺仪灵敏度', p.gyroSensitivity, .3, 3, .1)}
       ${slider('gyroDeadzone', '陀螺仪死区（度）', p.gyroDeadzone, 0, 15, 1)}

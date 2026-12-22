@@ -681,6 +681,7 @@ test('only surviving teammates can drive during a round break and separate wins 
     match.step()
     assert.equal(match.phase, 'break')
     assert.equal(match.winner, team)
+    assert.equal(match.snapshot().phaseLeft, 7.5)
   }
   finishRound(0, rider => rider.id === 'a')
   const ally = match.riders[1]
@@ -694,13 +695,17 @@ test('only surviving teammates can drive during a round break and separate wins 
   assert.equal(match.riders[1].z, allyZ)
   assert.equal(match.snapshot().activeTrails, 0)
 
-  advance(match, match.phaseEnd - match.tick)
+  advance(match, ticks(7.5) - ticks(.4) - 1)
+  assert.equal(match.phase, 'break')
+  match.step()
   assert.equal(match.phase, 'countdown')
   assert.equal(match.winner, null)
   assert.ok(match.riders.every(rider => rider.alive && rider.lives === 2))
   advance(match, ticks(PHYSICS.countdown))
   finishRound(1, rider => rider.team === 1)
-  advance(match, ticks(PHYSICS.roundBreak))
+  advance(match, ticks(7.5) - 1)
+  assert.equal(match.phase, 'break')
+  match.step()
   const final = match.snapshot()
   assert.equal(final.phase, 'finished')
   assert.deepEqual(final.scores, { 0: 1, 1: 1 })

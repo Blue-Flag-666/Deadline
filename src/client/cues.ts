@@ -1,6 +1,12 @@
 import { SUDDEN_COUNTDOWN_SECONDS, suddenDeathStart, type Rules } from '../config/defaults.ts'
 import type { Frame, Skill } from '../shared/protocol.ts'
 
+// The first second of every grid is quiet, including the end of a victory clip.
+export function startCountdown(frame?: Pick<Frame, 'phase' | 'phaseLeft'>) {
+  if (frame?.phase !== 'countdown' || frame.phaseLeft <= 0 || frame.phaseLeft > 3) return 0
+  return Math.ceil(frame.phaseLeft)
+}
+
 // Drive both the central banner and the beep from the same simulation second.
 export function suddenDeathCountdown(frame: Frame, rules: Rules) {
   if (frame.phase !== 'playing' || !rules.shrinking || frame.suddenDeath) return 0

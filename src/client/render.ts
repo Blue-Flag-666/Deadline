@@ -1303,7 +1303,7 @@ export class View {
       this.camera.rotation.set(elevation - tilt, azimuth, 0)
     }
   }
-  menu(dt: number) {
+  menu(dt: number, drivingPreview = false) {
     this.camera.fov = CAMERA.fovDegrees * Math.PI / 180
     this.camera.minZ = .09
     this.camera.rotation.z = 0
@@ -1311,7 +1311,7 @@ export class View {
     const t = this.showcaseTime += motion
     if (t >= this.showcaseNextAttempt) {
       this.showcaseNextAttempt += SHOWCASE.attemptInterval
-      if (Math.random() < SHOWCASE.jumpChance) {
+      if (!drivingPreview && Math.random() < SHOWCASE.jumpChance) {
         this.showcaseJump = { start: t, takeoffSide: Math.random() < .5 ? 1 : -1 }
         this.effects.skill(showcasePose(t, this.showcaseJump.takeoffSide), 'jump')
       }
@@ -1363,6 +1363,15 @@ export class View {
         this.showcaseJump = undefined
       }
     }
+    // The layout editor follows a real showcase bike without starting a match.
+    if (drivingPreview) this.track(riders[0], false, false, motion, 0, 0)
+    else this.showcaseCamera(t, riders)
+    this.boundary?.mesh.setEnabled(false)
+    this.boundaryWall?.setEnabled(false)
+    this.effects.draw(this.camera, motion, this.graphics.particles)
+    this.renderScene()
+  }
+  private showcaseCamera(t: number, riders: Rider[]) {
     const angle = t * SHOWCASE.spin
     const sin = Math.sin(angle), cos = Math.cos(angle)
     const x = sin * SHOWCASE.radius, z = cos * SHOWCASE.radius
@@ -1380,10 +1389,6 @@ export class View {
     const screenOffset = portrait ? .05 : .365
     this.camera.setTarget(new Vector3(x + dz * screenOffset, .64 + lift * (portrait ? .49 : .36), z - dx * screenOffset))
     if (portrait) this.camera.rotation.x += Math.atan(.12 / aspect)
-    this.boundary?.mesh.setEnabled(false)
-    this.boundaryWall?.setEnabled(false)
-    this.effects.draw(this.camera, motion, this.graphics.particles)
-    this.renderScene()
   }
   get renderScale() { return this.resolution.scale }
   measure(dt: number, target: number) {
