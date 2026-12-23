@@ -395,11 +395,17 @@ try {
     await assertVisibleScene(send, evaluate)
     await evaluate("document.querySelector('#settings').click(); true")
     await checkMenuPage('settings')
+    assert.equal(await evaluate("document.querySelector('[name=backend]').value"),
+      process.env.DEADLINE_BACKEND === 'webgl' ? 'webgl' : 'webgpu')
     assert.equal(await evaluate("getComputedStyle(document.querySelector('#preferences')).gridTemplateColumns.split(' ').length >= 2"),
       true, 'desktop settings use multiple columns')
     await evaluate("document.querySelector('[data-tab=input]').click(); true")
     assert.equal(await evaluate("document.querySelector('[data-tab=input]').getAttribute('aria-current')==='true' && !!document.querySelector('#pad-device')"), true)
+    const desktop = await evaluate("({ width: innerWidth, height: innerHeight })")
+    const waitForSize = ({ width, height }) => eventually(() => evaluate(
+      `innerWidth === ${width} && innerHeight === ${height}`), `resize to ${width}×${height}`)
     await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 760, deviceScaleFactor: 1, mobile: false })
+    await waitForSize({ width: 390, height: 760 })
     await evaluate("document.querySelector('[data-tab=touch]').click(); document.querySelector('#preferences details').open = true; true")
     assert.equal(await evaluate(`(() => {
       const panel = document.querySelector('#panel');
@@ -409,6 +415,7 @@ try {
     for (const size of [{ width: 480, height: 320 }, { width: 568, height: 320 }, { width: 667, height: 375 }, null]) {
       if (size) await send('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 1, mobile: false })
       else await send('Emulation.clearDeviceMetricsOverride')
+      await waitForSize(size ?? desktop)
       await evaluate("document.querySelector('#solo').click(); true")
       await checkMenuPage('solo')
       await checkRaceLayout(evaluate)

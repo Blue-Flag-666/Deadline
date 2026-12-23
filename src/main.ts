@@ -2168,7 +2168,8 @@ const artReady = loadArt().then(art => {
   return art
 })
 renderReady = Promise.all([artReady, import('./client/render.ts')]).then(async ([art, { View }]) => {
-  const renderer = await View.create(canvas, art, viewSettings(), new URLSearchParams(location.search).get('gpuTiming') === '1')
+  const initialGraphics = viewSettings()
+  const renderer = await View.create(canvas, art, initialGraphics, new URLSearchParams(location.search).get('gpuTiming') === '1')
   canvas = renderer.engine.getRenderingCanvas() ?? canvas
   // Settings are already interactive while the engine and meshes are downloading.
   renderer.apply(viewSettings())
@@ -2183,7 +2184,7 @@ renderReady = Promise.all([artReady, import('./client/render.ts')]).then(async (
   canvas.classList.add('render-ready')
   $('loading').hidden = true
   const webGpu = renderer.engine.isWebGPU
-  const fallback = !webGpu && preferences.graphics.backend === 'webgpu'
+  const fallback = !webGpu && initialGraphics.backend === 'webgpu'
   canvas.dataset.runtime = (webGpu ? 'WEBGPU' : 'WEBGL 2') + ' · 准备就绪' + (fallback ? '（WebGPU 不可用）' : '')
   canvas.dataset.gpu = JSON.stringify(renderer.adapterInfo())
   refreshDisplay()

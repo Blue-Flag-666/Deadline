@@ -44,7 +44,7 @@ import { Resolution } from './resolution.ts'
 import { SHOWCASE, showcasePose, type ShowcaseJump } from './showcase.ts'
 
 export type Graphics = { scale: number; bloom: boolean; shadows: boolean; particles: boolean; dynamic: boolean;
-  fps: number; shake: boolean; backend: 'auto' | 'webgl' | 'webgpu' }
+  fps: number; shake: boolean; backend: 'webgpu' | 'webgl' }
 type RenderSettings = Graphics & { automaticTouch: boolean }
 export type RenderTiming = { drawCalls: number; trailUploadMs: number; trailUploadBytes: number; sceneSubmitMs: number;
   gpuFrameMs?: number; gpuPassMs?: number }

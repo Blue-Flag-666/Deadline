@@ -33,7 +33,7 @@ export function defaults(): Preferences {
     musicVolume: .45, motorVolume: 1, wallVolume: 1, hitVolume: 1, cueVolume: 1,
     background: [], victory: [], backgroundEnabled: true, victoryEnabled: true,
     deadzone: .18, mouseSensitivity: 1, name: '车手', color: 0, preset: 'auto', graphics: { ...QUALITY.medium, dynamic: true, fps: 0,
-      shake: true, backend: 'auto' }, touchMode: 'joystick', opacity: .76,
+      shake: true, backend: 'webgpu' }, touchMode: 'joystick', opacity: .76,
     gyroSensitivity: 1, gyroDeadzone: 3, dragSensitivity: 1, touchLookSensitivity: 1, positions: structuredClone(TOUCH_DEFAULTS) }
 }
 const STORE = 'deadline/preferences/v1'

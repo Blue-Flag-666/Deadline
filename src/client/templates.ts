@@ -212,7 +212,7 @@ export function settings(p: Preferences, tab: 'graphics' | 'music' | 'input' | '
       <button id="fullscreen" class="secondary" type="button" hidden></button>
     </section>` + card('显示', `<div class="fields">
       ${choices('preset', '画质档位', p.preset, { auto: '自动', low: '低', medium: '中', high: '高', custom: '自定义' })}
-      ${choices('backend', '渲染后端（重开游戏后生效）', g.backend, { auto: '自动（WebGL 2）', webgl: 'WebGL 2', webgpu: '优先 WebGPU' })}
+      ${choices('backend', '渲染后端（刷新页面后生效）', g.backend, { webgpu: '优先 WebGPU', webgl: 'WebGL 2（兼容模式）' })}
       ${choices('fps-preset', '帧率上限', fps, { 0: '不限帧（跟随浏览器）', 30: '30 FPS', 60: '60 FPS', 90: '90 FPS', 120: '120 FPS', 144: '144 FPS', custom: '自定义' })}
       <label class="field" id="fps-custom" ${fps !== 'custom' ? 'hidden' : ''}><span>自定义帧率</span><input type="number" min="1" max="1000" name="fps" value="${g.fps || 60}"></label>
       ${slider('scale', g.dynamic ? '渲染比例上限' : '渲染比例', g.scale, .5, 1.75, .01)}
