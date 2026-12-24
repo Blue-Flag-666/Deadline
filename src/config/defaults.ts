@@ -33,9 +33,9 @@ export const CAMERA = {
   chaseMaxElevation: 85 * Math.PI / 180, chaseMaxLookUp: 30 * Math.PI / 180,
 }
 export const NEON_LIGHT = {
-  wallEmission: .92, hdrWallEmission: 1.22, wallEdge: .16, allyOpacity: .28,
+  wallEmission: 1, hdrWallEmission: 1.33, wallEdge: .16, allyOpacity: .28,
   bloomKernel: 24,
-  teamEmission: 1.42, headlampEmission: 1.58,
+  teamEmission: 1.54, headlampEmission: 1.58,
   tailColor: '#a32a3e', brakeColor: '#ff6673', brakeEmission: 1.14,
 }
 export const SKILL_BALL = {
