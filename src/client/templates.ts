@@ -213,7 +213,10 @@ export function settings(p: Preferences, tab: 'graphics' | 'music' | 'input' | '
     </section>` + card('显示', `<div class="fields">
       ${choices('preset', '画质档位', p.preset, { auto: '自动', low: '低', medium: '中', high: '高', custom: '自定义' })}
       ${choices('backend', '渲染后端（刷新页面后生效）', g.backend, { webgpu: '优先 WebGPU', webgl: 'WebGL 2（兼容模式）' })}
-      ${choices('hdr', 'HDR 输出（刷新页面后生效）', g.hdr, { auto: '自动（支持时开启）', off: '关闭（SDR）' })}
+      <div class="hdr-control">
+        ${choices('hdr', 'HDR 输出（刷新页面后生效）', g.hdr, { auto: '自动', off: '关闭（SDR）' })}
+        <button class="secondary" type="button" id="test-hdr" aria-haspopup="dialog" disabled>检测 HDR</button>
+      </div>
       ${choices('fps-preset', '帧率上限', fps, { 0: '不限帧（跟随浏览器）', 30: '30 FPS', 60: '60 FPS', 90: '90 FPS', 120: '120 FPS', 144: '144 FPS', custom: '自定义' })}
       <label class="field" id="fps-custom" ${fps !== 'custom' ? 'hidden' : ''}><span>自定义帧率</span><input type="number" min="1" max="1000" name="fps" value="${g.fps || 60}"></label>
       ${slider('scale', g.dynamic ? '渲染比例上限' : '渲染比例', g.scale, .5, 1.75, .01)}

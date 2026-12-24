@@ -1,4 +1,5 @@
 import { siteRoot } from './site.ts'
+import { bindHdrTest } from './hdrTest.ts'
 
 const workerUrl = new URL('sw.js', siteRoot)
 const canCache = import.meta.env.PROD && window.isSecureContext && 'serviceWorker' in navigator
@@ -71,6 +72,7 @@ export function refreshDisplay() {
   if (!size) return
   const surface = document.getElementById('world') as HTMLCanvasElement
   const backend = surface.dataset.runtime?.split(' · ')[0]
+  document.querySelector<HTMLButtonElement>('#test-hdr')!.disabled = !backend
   size.textContent = backend ? `${backend} · ${surface.dataset.dynamicRange} · ${surface.width} × ${surface.height}` : '正在加载竞技场'
   if (surface.dataset.runtime?.includes('WebGPU 不可用')) size.textContent += '（WebGPU 不可用）'
 
@@ -94,6 +96,7 @@ export function bindDisplay(status: (message: string) => void) {
     } catch { status('浏览器未允许切换全屏') }
     refreshDisplay()
   }
+  return bindHdrTest(document.getElementById('test-hdr') as HTMLButtonElement)
 }
 
 // Wait for the first rendered scene so offline downloads don't delay the start.

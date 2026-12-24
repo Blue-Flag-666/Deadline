@@ -419,6 +419,13 @@ try {
     await assertVisibleScene(send, evaluate)
     await evaluate("document.querySelector('#settings').click(); true")
     await checkMenuPage('settings')
+    await evaluate("document.querySelector('#test-hdr').click(); true")
+    assert.ok(await evaluate(`(() => {
+      const test = document.querySelector('#hdr-test')
+      const hdr = document.querySelector('#world').dataset.dynamicRange === 'HDR'
+      return test.open && !test.querySelector('.hdr-pattern').hidden && test.querySelector('#compare-white').hidden === !hdr
+    })()`), 'highlight check follows the active output')
+    await evaluate("document.querySelector('#hdr-test header button').click(); true")
     assert.equal(await evaluate("document.querySelector('[name=backend]').value"),
       process.env.DEADLINE_BACKEND === 'webgl' ? 'webgl' : 'webgpu')
     assert.equal(await evaluate("getComputedStyle(document.querySelector('#preferences')).gridTemplateColumns.split(' ').length >= 2"),

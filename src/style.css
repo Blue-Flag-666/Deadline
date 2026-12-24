@@ -228,6 +228,29 @@ summary { cursor: pointer; color: var(--cyan); font-size: 13px }
 .settings-card .field, .settings-card .toggle { color: #dce9f1; font-size: 14px; line-height: 1.5 }
 .settings-card .toggle { min-height: 42px; padding: 7px 0; border: 0; border-bottom: 1px solid #cce7fc14; background: transparent }
 .settings-card .toggle:last-child { border-bottom: 0 }
+.hdr-control { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px 9px }
+.hdr-control .field { display: contents }
+.hdr-control label span { grid-column: 1 / -1 }
+#test-hdr { font-size: 14px; padding: 8px 12px; color: var(--cyan) }
+#hdr-test { width: min(544px, 100vw - 32px); padding: clamp(16px, 3vw, 24px);
+  border: 1px solid #a5ddf44d; border-radius: 18px; background: #0e1824 }
+#hdr-test::backdrop { background: #030914d9 }
+#hdr-test header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+#hdr-title { font-size: 20px; border: 0; padding: 0 }
+#hdr-test header span { color: var(--cyan); font: 600 13px var(--mono) }
+#hdr-test header button { margin-left: auto }
+.hdr-pattern { margin-top: 20px }
+.hdr-pattern canvas { display: block; width: 100%; height: auto; border-radius: 10px }
+.hdr-pattern div { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 10px; text-align: center; font-size: 14px }
+#hdr-hint { margin: 16px 0 0; color: #c4d6df; min-height: 2lh; line-height: 1.65; font-size: 14px }
+#compare-white { width: 100%; margin-top: 18px; min-height: 42px }
+@media (max-height: 420px), (max-width: 420px) {
+  #hdr-test { padding: 12px; width: min(448px, 100vw - 24px) }
+  #hdr-test header { gap: 8px }
+  #hdr-title { font-size: 17px }
+  .hdr-pattern, .hdr-pattern div, #hdr-hint, #compare-white { margin-top: 8px }
+  .hdr-pattern div, #hdr-hint { font-size: 13px; line-height: 1.45 }
+}
 #gyro-note { display: block; margin-top: 10px; line-height: 1.6; color: #b7cddc }
 #gyro-meter { position: relative; height: 4px; margin: 16px 7px 22px; border-radius: 4px; background: #a7d8ee38 }
 #gyro-meter::before, #gyro-meter::after { content: ''; position: absolute; top: 50%; transform: translate(-50%, -50%) }

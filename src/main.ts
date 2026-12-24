@@ -180,7 +180,7 @@ let observedRingStage = 0
 let seenEventId = 0
 let lastHud = 0
 let openTab: 'graphics' | 'music' | 'input' | 'touch' = 'graphics'
-let closeMusic: (() => void) | undefined
+let closeSettings: (() => void) | undefined
 let settingsBack = false
 let binding = false
 let resultShown = false
@@ -216,8 +216,8 @@ function status(text: string) {
   if (text && notice.parentElement !== dialog) notice.scrollIntoView({ block: 'nearest' })
 }
 function panel(title: string, html: string, kind: string) {
-  closeMusic?.()
-  closeMusic = undefined
+  closeSettings?.()
+  closeSettings = undefined
   releaseBoard()
   releaseLookInput()
   currentPanel = kind
@@ -242,8 +242,8 @@ function panel(title: string, html: string, kind: string) {
 }
 function hidePanel() {
   if (graphicsLost && mode === 'solo' && currentPanel === 'pause') return
-  closeMusic?.()
-  closeMusic = undefined
+  closeSettings?.()
+  closeSettings = undefined
   cancelBind()
   controls.releaseGamepad()
   dialog.close()
@@ -1213,14 +1213,14 @@ function showSettings(incoming?: string) {
   })
   const form = $<HTMLFormElement>('preferences')
   if (openTab === 'music') {
-    closeMusic = musicSettings(form, preferences, victory => {
+    closeSettings = musicSettings(form, preferences, victory => {
       save()
       if (victory) updateVictory()
       syncAudio()
     }, incoming)
     return
   }
-  bindDisplay(status)
+  closeSettings = bindDisplay(status)
   refreshPadOptions()
   refreshGyro()
   form.oninput = event => {
