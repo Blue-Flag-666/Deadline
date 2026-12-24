@@ -71,7 +71,7 @@ export function refreshDisplay() {
   if (!size) return
   const surface = document.getElementById('world') as HTMLCanvasElement
   const backend = surface.dataset.runtime?.split(' · ')[0]
-  size.textContent = backend ? `${backend} · ${surface.width} × ${surface.height}` : '正在加载竞技场'
+  size.textContent = backend ? `${backend} · ${surface.dataset.dynamicRange} · ${surface.width} × ${surface.height}` : '正在加载竞技场'
   if (surface.dataset.runtime?.includes('WebGPU 不可用')) size.textContent += '（WebGPU 不可用）'
 
   const offline = document.getElementById('offline-state')!

@@ -33,7 +33,7 @@ export function defaults(): Preferences {
     musicVolume: .45, motorVolume: 1, wallVolume: 1, hitVolume: 1, cueVolume: 1,
     background: [], victory: [], backgroundEnabled: true, victoryEnabled: true,
     deadzone: .18, mouseSensitivity: 1, name: '车手', color: 0, preset: 'auto', graphics: { ...QUALITY.medium, dynamic: true, fps: 0,
-      shake: true, backend: 'webgpu' }, touchMode: 'joystick', opacity: .76,
+      shake: true, backend: 'webgpu', hdr: 'auto' }, touchMode: 'joystick', opacity: .76,
     gyroSensitivity: 1, gyroDeadzone: 3, dragSensitivity: 1, touchLookSensitivity: 1, positions: structuredClone(TOUCH_DEFAULTS) }
 }
 const STORE = 'deadline/preferences/v1'
@@ -63,6 +63,7 @@ export function readPreferences(): Preferences {
     const g = saved.graphics
     if (g) {
       if (g.backend === 'webgl' || g.backend === 'webgpu') prefs.graphics.backend = g.backend
+      if (g.hdr === 'off') prefs.graphics.hdr = 'off'
       prefs.graphics.fps = Math.round(number(g.fps, 0, 0, 1000))
       prefs.graphics.scale = number(g.scale, prefs.graphics.scale, .5, 1.75)
       for (const key of ['bloom', 'shadows', 'particles', 'dynamic', 'shake'] as const) {

@@ -1261,6 +1261,7 @@ function showSettings(incoming?: string) {
       controls.releaseGamepad()
       refreshPadOptions()
     } else if (name === 'backend') preferences.graphics.backend = field.value as Preferences['graphics']['backend']
+    else if (name === 'hdr') preferences.graphics.hdr = field.value === 'off' ? 'off' : 'auto'
     else if (name === 'fps' || name === 'scale') {
       if (field.value === '') return
       preferences.graphics[name] = number()
@@ -1716,7 +1717,7 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
 }
 function downloadReport() {
   const result = { recordedAt: new Date().toISOString(), build: import.meta.env.VITE_BUILD_HASH, browser: navigator.userAgent,
-    screen: [screen.width, screen.height], devicePixelRatio, backend: view?.engine.name,
+    screen: [screen.width, screen.height], devicePixelRatio, backend: view?.engine.name, dynamicRange: canvas.dataset.dynamicRange,
     gpu: view?.adapterInfo(), renderSize: [view?.engine.getRenderWidth(), view?.engine.getRenderHeight()],
     viewport: [innerWidth, innerHeight],
     arena: arena.id, mode, ipFamily: connection.socket?.family, rules, graphics: preferences.graphics, ...metrics.report(),
@@ -2172,6 +2173,10 @@ renderReady = Promise.all([artReady, import('./client/render.ts')]).then(async (
   const initialGraphics = viewSettings()
   const renderer = await View.create(canvas, art, initialGraphics, new URLSearchParams(location.search).get('gpuTiming') === '1')
   canvas = renderer.engine.getRenderingCanvas() ?? canvas
+  renderer.bindDynamicRange(canvas, () => {
+    heldFrame = false
+    refreshDisplay()
+  })
   // Settings are already interactive while the engine and meshes are downloading.
   renderer.apply(viewSettings())
   canvas.dataset.bikeModel = renderer.modelSource

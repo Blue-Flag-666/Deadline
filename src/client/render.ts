@@ -37,6 +37,7 @@ import type { Art } from './art.ts'
 import { ChaseCollision, RAIL } from './cameraCollision.ts'
 import { Horizon } from './horizon.ts'
 import { GroundLight } from './groundLight.ts'
+import { canTryHdr, configureHdr, hdrDisplay, HdrEmission, hdrFormat } from './hdr.ts'
 import { TeamMarkers } from './teamMarkers.ts'
 import { RaceEffects } from './raceEffects.ts'
 import { TrailMeshes } from './trailMeshes.ts'
@@ -44,7 +45,7 @@ import { Resolution } from './resolution.ts'
 import { SHOWCASE, showcasePose, type ShowcaseJump } from './showcase.ts'
 
 export type Graphics = { scale: number; bloom: boolean; shadows: boolean; particles: boolean; dynamic: boolean;
-  fps: number; shake: boolean; backend: 'webgpu' | 'webgl' }
+  fps: number; shake: boolean; backend: 'webgpu' | 'webgl'; hdr: 'auto' | 'off' }
 type RenderSettings = Graphics & { automaticTouch: boolean }
 export type RenderTiming = { drawCalls: number; trailUploadMs: number; trailUploadBytes: number; sceneSubmitMs: number;
   gpuFrameMs?: number; gpuPassMs?: number }
@@ -124,7 +125,7 @@ export class View {
   private arenaModel?: View['bikeModel']
   private levelRevision = 0
   private readonly graphics: RenderSettings
-  constructor(readonly engine: AbstractEngine, art: Art, graphics: RenderSettings, measureGpu: boolean) {
+  constructor(readonly engine: AbstractEngine, art: Art, graphics: RenderSettings, measureGpu: boolean, private readonly hdrSurface: boolean) {
     this.graphics = { ...graphics }
     this.resolution.configure(graphics.scale, graphics.dynamic, graphics.automaticTouch)
     this.art = art
@@ -145,8 +146,9 @@ export class View {
       }
     }
     this.tails = new TrailMeshes(this.scene, (color, safe) => {
+      const emission = this.hdrSurface && !safe ? NEON_LIGHT.hdrWallEmission : NEON_LIGHT.wallEmission
       const material = this.mat('light wall', COLORS[color % COLORS.length],
-        NEON_LIGHT.wallEmission * (safe ? .62 : 1), safe ? NEON_LIGHT.allyOpacity : 1)
+        emission * (safe ? .62 : 1), safe ? NEON_LIGHT.allyOpacity : 1)
       material.disableLighting = true
       return material
     })
@@ -174,29 +176,40 @@ export class View {
   }
   static async create(canvas: HTMLCanvasElement, art: Art, graphics: RenderSettings, measureGpu: boolean) {
     let engine: AbstractEngine | undefined
+    let hdrSurface = false
     if (graphics.backend === 'webgpu' && window.isSecureContext && ('gpu' in navigator)) {
-      let candidate: AbstractEngine | undefined
       try {
         const [{ WebGPUEngine }] = await Promise.all([
           import('@babylonjs/core/Engines/webgpuEngine'),
           import('@babylonjs/core/Engines/WebGPU/Extensions/index'),
         ])
         if (await WebGPUEngine.IsSupportedAsync) {
-          const next = new WebGPUEngine(canvas, { antialias: true, enableAllFeatures: false, powerPreference: 'high-performance',
-            deviceDescriptor: measureGpu ? { requiredFeatures: ['timestamp-query'] } : undefined })
-          candidate = next
-          await next.initAsync()
-          engine = next
+          const tryHdr = graphics.hdr === 'auto' && canTryHdr()
+          // Most displays go directly to the native 8-bit swap chain. If only
+          // HDR fails, retry WebGPU in SDR before falling back to WebGL 2.
+          for (const hdr of tryHdr ? [true, false] : [false]) {
+            let candidate: WebGPUEngine | undefined
+            try {
+              candidate = new WebGPUEngine(canvas, { antialias: true, enableAllFeatures: false, powerPreference: 'high-performance',
+                swapChainFormat: hdr ? hdrFormat : undefined,
+                deviceDescriptor: measureGpu ? { requiredFeatures: ['timestamp-query'] } : undefined })
+              await candidate.initAsync()
+              if (hdr && !await configureHdr(canvas, true)) throw new Error('HDR canvas unavailable')
+              engine = candidate
+              hdrSurface = hdr
+              break
+            } catch (error) {
+              console.warn(hdr ? 'WebGPU HDR' : 'WebGPU', error)
+              try { candidate?.dispose() } catch (disposeError) { console.warn('WebGPU cleanup', disposeError) }
+              // An acquired canvas cannot be reused for WebGL.
+              const replacement = canvas.cloneNode(false) as HTMLCanvasElement
+              canvas.replaceWith(replacement)
+              canvas = replacement
+            }
+          }
         }
       } catch (error) {
         console.warn('WebGPU', error)
-        if (candidate) {
-          try { candidate.dispose() } catch (disposeError) { console.warn('WebGPU cleanup', disposeError) }
-          // A canvas that acquired a WebGPU context cannot acquire a WebGL context.
-          const replacement = canvas.cloneNode(false) as HTMLCanvasElement
-          canvas.replaceWith(replacement)
-          canvas = replacement
-        }
       }
     }
     if (!engine) {
@@ -204,7 +217,7 @@ export class View {
       if (webgl.webGLVersion < 2) { webgl.dispose(); throw new Error('此浏览器需要启用 WebGL 2') }
       engine = webgl
     }
-    const view = new View(engine, art, graphics, measureGpu)
+    const view = new View(engine, art, graphics, measureGpu, hdrSurface)
     const driverModel = art.driver ? view.loadModel(art.driver).catch(error => { console.warn(error); return undefined }) : undefined
     if (art.bike) {
       try {
@@ -224,6 +237,27 @@ export class View {
     if (view.driverModel && art.driver) view.driverSource = art.driver
     lightBikeFinishes(view.scene, [view.bikeModel, view.driverModel])
     return view
+  }
+  bindDynamicRange(canvas: HTMLCanvasElement, changed: () => void) {
+    canvas.dataset.dynamicRange = this.hdrSurface ? 'HDR' : 'SDR'
+    if (!this.hdrSurface) return
+    // A restored device gets Babylon's standard presentation configuration.
+    // Keep the existing attachments when moving a live match between screens.
+    const update = async () => {
+      const enabled = hdrDisplay.matches
+      const configured = await configureHdr(canvas, enabled).catch(() => false)
+      if (enabled !== hdrDisplay.matches) return
+      if (!configured && enabled) {
+        await configureHdr(canvas, false).catch(() => false)
+        if (!hdrDisplay.matches) return
+      }
+      canvas.dataset.dynamicRange = configured && enabled ? 'HDR' : 'SDR'
+      changed()
+    }
+    this.engine.onContextRestoredObservable.add(update)
+    hdrDisplay.addEventListener('change', update)
+    this.engine.onDisposeObservable.addOnce(() => hdrDisplay.removeEventListener('change', update))
+    if (!hdrDisplay.matches) void update()
   }
   adapterInfo() {
     const engine = this.engine as AbstractEngine & { getInfo?: () => { vendor: string; renderer: string; version: string } }
@@ -245,6 +279,7 @@ export class View {
     material.alpha = alpha
     material.backFaceCulling = false
     if (emission > .7) material.disableLighting = true
+    if (this.hdrSurface && emission > 1 && alpha === 1) new HdrEmission(material)
     this.materials.set(key, material)
     return material
   }
@@ -258,7 +293,7 @@ export class View {
     Object.assign(this.graphics, graphics)
     if (graphics.bloom && !this.glow) {
       this.glow = new GlowLayer('emissive bleed', this.scene, { mainTextureRatio: .42, blurKernelSize: NEON_LIGHT.bloomKernel })
-      this.glow.intensity = .55
+      this.glow.intensity = this.hdrSurface ? .36 : .55
       // The bloom buffer is already downsampled. Submit each visible rider
       // once with its opaque silhouette and matching lights, preserving depth.
       const visible: AbstractMesh[] = []
@@ -807,7 +842,7 @@ export class View {
       if (visual.skill !== ball.skill) {
         const color = SKILL_BALL.types[ball.skill].color
         visual.shell.material = this.mat('skill field', color, .83, .26)
-        visual.core.material = this.mat('skill core', color, .88)
+        visual.core.material = this.mat('skill core', color, this.hdrSurface ? 1.16 : .88)
         visual.ring.material = this.mat('skill orbit', color, 1.35)
         const highlight = this.mat('skill glyph', '#fcfaff', 1.4)
         for (const bar of visual.bars) bar.material = highlight
@@ -952,6 +987,9 @@ export class View {
       && !(detail && mesh.isDescendantOf(detail)) && !(driver?.low && mesh.isDescendantOf(driver.detail)))
     for (const mesh of shadowCasters) this.shadow?.addShadowCaster(mesh, false)
     const runningLights = lights.length ? neon.clone(id + '-running lights') : undefined
+    // The per-rider clones animate independently of the source materials.
+    if (this.hdrSurface && runningLights) new HdrEmission(runningLights)
+    if (this.hdrSurface && brakeLight) new HdrEmission(brakeLight)
     for (const light of lights) light.material = runningLights!
     const bike: Bike = { root, body, wheels, yaw: 0, grounded: true, suspension: 0, cockpit, steering, shadowCasters, driver,
       detail, silhouette, distant: false, simpleGlow: false, runningLights, lightColor: neon.emissiveColor, brakeLight, brakeGlow: 0 }

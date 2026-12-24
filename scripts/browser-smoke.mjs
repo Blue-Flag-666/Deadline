@@ -251,6 +251,21 @@ try {
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('deadline/preferences/v1',JSON.stringify({graphics:{backend:${backend}}})); } catch {}` })
   }
   const checkGpuFallback = process.env.DEADLINE_GPU_INIT_FAILURE === '1'
+  // Exercise the real float swap chain on an SDR test machine. Only the
+  // display capability is simulated, never the device or texture format.
+  const hdrTest = process.env.DEADLINE_TEST_HDR
+  if (hdrTest) {
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+      const nativeMatch = window.matchMedia.bind(window)
+      window.matchMedia = q => nativeMatch(q === '(dynamic-range: high)' ? 'all' : q)
+      if (${hdrTest === 'reject'}) {
+        const configure = GPUCanvasContext.prototype.configure
+        GPUCanvasContext.prototype.configure = function (config) {
+          if (config.toneMapping?.mode === 'extended') { window.hdrRejected = true; throw Error('HDR unavailable') }
+          configure.call(this, config)
+        }
+      }` })
+  }
   if (checkGpuFallback) {
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (typeof GPUCanvasContext !== 'undefined') {
       GPUCanvasContext.prototype.configure = function () {
@@ -273,6 +288,15 @@ try {
     assert.deepEqual(actual, ['vector', 'rider'].map(name => new URL('art/models/' + name + '.glb', entryUrl).pathname))
   }
   await checkModels()
+  if (hdrTest) {
+    const hdr = hdrTest !== 'reject'
+    if (!hdr) assert.equal(await evaluate('window.hdrRejected'), true)
+    assert.deepEqual(await evaluate(`(() => {
+      const canvas = document.querySelector('#world')
+      const config = canvas.getContext('webgpu').getConfiguration()
+      return [canvas.dataset.dynamicRange, config.format, config.toneMapping.mode]
+    })()`), hdr ? ['HDR', 'rgba16float', 'extended'] : ['SDR', await evaluate('navigator.gpu.getPreferredCanvasFormat()'), 'standard'])
+  }
   const checkMenuPage = async kind => {
     assert.equal(await evaluate(`(() => {
       const panel = document.querySelector('#panel');
