@@ -1187,6 +1187,7 @@ function refreshGyro(error?: string) {
   button.textContent = gyro.pending ? '正在启用…' : gyro.ready ? '校准当前握姿' : '启用并校准陀螺仪'
   $('gyro-meter').hidden = !gyro.ready
   $('gyro-note').textContent = error ? error + '，已恢复触控转向'
+    : gyro.isIPad ? '校准时请横握 iPad，抬起屏幕朝向自己，左右两侧保持等高'
     : gyro.pending ? '请横握设备并保持平稳'
     : gyro.ready ? '左右倾斜设备预览转向，保持自然握姿可重新校准'
     : '横握设备，启用时将当前角度设为直行'

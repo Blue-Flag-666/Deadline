@@ -18,14 +18,28 @@ function screenAngle() {
   return screen.orientation?.angle ?? (window as Window & { orientation?: number }).orientation ?? 0
 }
 
+// iPadOS can report screen rotation and sensor axes relative to different
+// orientations. With the screen facing the rider, the raised edge identifies
+// screen-up. If the tablet is nearly flat or held diagonally, keep the last map.
+function landscapeSensorAngle(beta: number | null, gamma: number | null) {
+  const rightDown = screenTilt(beta, gamma, 0)
+  const topUp = screenTilt(beta, gamma, 90)
+  if (rightDown === undefined || topUp === undefined) return
+  if (Math.abs(topUp) >= Math.max(12, 2 * Math.abs(rightDown))) return topUp > 0 ? 0 : 180
+  if (Math.abs(rightDown) >= Math.max(12, 2 * Math.abs(topUp))) return rightDown < 0 ? 90 : 270
+}
+
 type Sensor = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<string> }
 
 export class GyroSteering {
+  readonly isIPad = /iPad/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
   private generation = 0
   private listening = false
   private timer?: number
   private settlingUntil = 0
   private angle?: number
+  private sensorOffset = 0
+  private lastReading?: DeviceOrientationEvent
   private tilt = 0
   private center = 0
   pending = false
@@ -44,10 +58,9 @@ export class GyroSteering {
 
   async enable() {
     if (this.pending) return
-    if (this.ready) {
+    if (this.ready && this.lastReading) {
       this.settlingUntil = 0
-      this.center = this.tilt
-      this.changed()
+      this.sample(this.lastReading, true)
       return
     }
     if (!window.isSecureContext) return this.fail('陀螺仪需要 HTTPS 或 localhost')
@@ -82,10 +95,16 @@ export class GyroSteering {
   private waitForReading() {
     this.timer = window.setTimeout(() => this.fail('未收到有效的传感器数据，请检查浏览器权限'), 2500)
   }
-  private sample = (event: DeviceOrientationEvent) => {
+  private sample = (event: DeviceOrientationEvent, manual = false) => {
     if (document.hidden) return
     const angle = screenAngle()
-    const tilt = screenTilt(event.beta, event.gamma, angle)
+    const calibrating = manual || angle !== this.angle || performance.now() < this.settlingUntil
+    // Lock the mapping while driving, even when steering past 45 degrees.
+    if (this.isIPad && calibrating && innerWidth > innerHeight) {
+      const sensorAngle = landscapeSensorAngle(event.beta, event.gamma)
+      if (sensorAngle !== undefined) this.sensorOffset = sensorAngle - angle
+    }
+    const tilt = screenTilt(event.beta, event.gamma, angle + this.sensorOffset)
     if (tilt === undefined) {
       // A single empty event can follow a valid reading on startup.
       if (this.timer === undefined) this.waitForReading()
@@ -95,13 +114,12 @@ export class GyroSteering {
       clearTimeout(this.timer)
       this.timer = undefined
     }
+    this.lastReading = event
     this.tilt = tilt
-    if (this.angle === angle) {
-      if (performance.now() < this.settlingUntil) this.center = tilt
-      return
-    }
-    this.angle = angle
+    if (!calibrating) return
     this.center = tilt
+    if (this.angle === angle && !manual) return
+    this.angle = angle
     this.pending = false
     this.changed()
   }
@@ -115,6 +133,7 @@ export class GyroSteering {
     clearTimeout(this.timer)
     window.removeEventListener('deviceorientation', this.sample)
     this.angle = undefined
+    this.lastReading = undefined
     this.listening = this.pending = false
   }
   private fail(message: string) {
