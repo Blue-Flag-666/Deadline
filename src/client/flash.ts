@@ -12,22 +12,33 @@ export function exposure(event: FlashEvent, viewer: string, visible: (id: string
 // Only the race canvas sits below this layer. HUD, map and controls remain live.
 export class FlashScreen {
   private layer: HTMLElement
-  private started?: number
+  private endTick?: number
   private full = false
+  private capture = false
   private gpu?: GPUCanvasContext
   constructor(layer: HTMLElement) { this.layer = layer }
 
   hit(tick: number, kind: 'full' | 'edges', audio?: Audio) {
-    if (this.full && kind === 'edges' && this.started !== undefined
-        && tick - this.started < (FLASH.hold + FLASH.fade) * TICK_HZ) return
-    this.clear(audio)
-    this.started = tick
-    this.full = kind === 'full'
+    const full = kind === 'full'
+    const end = tick + (FLASH.hold + FLASH.fade) * TICK_HZ
+    if (this.endTick !== undefined) {
+      if (this.full && !full && tick < this.endTick) return
+      if (this.full === full && end <= this.endTick) return
+    }
+    // Extend an uninterrupted white field in place. Once recovery starts,
+    // a fresh hit also takes a new still in reduced mode.
+    if (full && (!this.full || this.endTick === undefined || tick >= this.endTick - FLASH.fade * TICK_HZ)) {
+      this.capture = true
+    }
+    if (this.full) audio?.stopRinging()
+    this.endTick = end
+    this.full = full
   }
 
   clear(audio?: Audio) {
-    if (this.started === undefined) return
-    this.started = undefined
+    if (this.endTick === undefined) return
+    this.endTick = undefined
+    this.full = this.capture = false
     this.layer.hidden = true
     this.layer.replaceChildren()
     this.gpu?.unconfigure()
@@ -38,14 +49,14 @@ export class FlashScreen {
   // Run immediately after scene submission, before the browser discards the
   // drawing buffer. Only the reduced setting needs a single scene copy.
   draw(world: HTMLCanvasElement, tick: number, reduced: boolean, audio?: Audio) {
-    if (this.started === undefined) return
-    const elapsed = Math.max(0, (tick - this.started) / TICK_HZ)
-    const opacity = Math.min(1, (FLASH.hold + FLASH.fade - elapsed) / FLASH.fade)
-    if (opacity <= 0) { this.clear(audio); return }
-    if (this.full) audio?.ring(elapsed)
+    if (this.endTick === undefined) return
+    const remaining = (this.endTick - tick) / TICK_HZ
+    if (remaining <= 0) { this.clear(audio); return }
+    const opacity = Math.min(1, remaining / FLASH.fade)
+    if (this.full) audio?.ring(Math.max(0, FLASH.hold + FLASH.fade - remaining))
     const mode = this.full ? (reduced ? 'freeze' : world.dataset.dynamicRange === 'HDR' ? 'hdr' : 'white') : 'edges'
     const layer = this.layer
-    if (layer.hidden || layer.dataset.mode !== mode) {
+    if (layer.hidden || layer.dataset.mode !== mode || (mode === 'freeze' && this.capture)) {
       layer.replaceChildren()
       this.gpu?.unconfigure()
       this.gpu = undefined
@@ -61,6 +72,7 @@ export class FlashScreen {
         layer.append(image)
       } else if (mode === 'hdr') this.highWhite(world)
     }
+    this.capture = false
     layer.style.opacity = String(opacity * (reduced && !this.full ? .45 : 1))
     layer.classList.toggle('bright', this.full && opacity >= (reduced ? .8 : .45))
   }

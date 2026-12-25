@@ -52,9 +52,9 @@ button:disabled { cursor: default; opacity: .47 }
 #flash[data-mode=freeze] { background: #dce4e9 }
 #flash[data-mode=freeze] canvas { opacity: .53; filter: saturate(.35) }
 #flash[data-mode=edges] {
-  background: #eeffffba; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
-  -webkit-mask-image: radial-gradient(ellipse 50% 50%, transparent 85%, #0004 107%, #000 141%);
-  mask-image: radial-gradient(ellipse 50% 50%, transparent 85%, #0004 107%, #000 141%)
+  background: #eeffffd1; -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px);
+  --edge-fade: radial-gradient(ellipse 50% 50%, transparent 85%, #0005 107%, #000 137%);
+  -webkit-mask-image: var(--edge-fade); mask-image: var(--edge-fade)
 }
 #loading { position: absolute; inset: auto 0 0; height: 3px; background: #69edfb18; overflow: hidden }
 #loading::after { content: ''; display: block; height: 100%; width: 40%; background: linear-gradient(90deg,transparent,#70edff,#ab84ff,transparent);

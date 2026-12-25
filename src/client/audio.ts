@@ -43,7 +43,7 @@ export class Audio {
   private boom?: AudioBuffer
   private flashBang?: AudioBuffer
   private flashRing?: AudioBuffer
-  private ringing?: AudioBufferSourceNode
+  private ringing?: { source: AudioBufferSourceNode; envelope: GainNode }
   private engineBuffer?: AudioBufferSourceNode
   private noiseBuffer?: AudioBuffer
   constructor(private art: Art, private levels: Volumes & MusicPreferences) {}
@@ -247,17 +247,26 @@ export class Audio {
     source.start()
   }
   stopRinging() {
-    this.ringing?.stop()
+    if (!this.ringing) return
+    const { source, envelope } = this.ringing
+    // Avoid cutting through a waveform peak on a second detonation.
+    const now = source.context.currentTime
+    const level = envelope.gain.value
+    envelope.gain.cancelScheduledValues(now)
+    envelope.gain.setValueAtTime(level, now)
+    envelope.gain.linearRampToValueAtTime(0, now + .015)
+    source.stop(now + .015)
     this.ringing = undefined
   }
   ring(elapsed: number) {
     const ctx = this.context
     const duration = FLASH.hold + FLASH.fade
     if (this.ringing || !this.active || ctx?.state !== 'running' || !this.channels || !this.flashRing || elapsed >= duration) return
-    const source = this.ringing = ctx.createBufferSource()
+    const source = ctx.createBufferSource()
     source.buffer = this.flashRing
     const rate = source.playbackRate.value = this.flashRing.duration / duration
     const envelope = ctx.createGain()
+    this.ringing = { source, envelope }
     const now = ctx.currentTime
     envelope.gain.setValueAtTime(.27 * Math.min(1, (duration - elapsed) / FLASH.fade), now)
     if (elapsed < FLASH.hold) envelope.gain.setValueAtTime(.27, now + FLASH.hold - elapsed)
