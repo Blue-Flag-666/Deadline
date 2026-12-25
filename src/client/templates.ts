@@ -171,11 +171,12 @@ export function raceSetup({ arena, rules, bots, difficulty }: Pick<Lobby, 'arena
         <div class="match-fields">
           <div class="opponents">
             ${stepField('bots', 'AI 数量', bots, [solo ? 1 : 0, 7, 1])}
-            <div class="field" role="radiogroup" aria-label="AI 难度"><span>AI 难度</span>
-              <div class="difficulty">${difficulties.map((s, i) => `
-                <label><input type="radio" name="difficulty" value="${i + 1}" ${checked(difficulty === i + 1)}><span>${s}</span></label>`).join('')}
-              </div>
-            </div>
+            <label class="field"><span>AI 难度</span>
+              <span class="difficulty" style="--level:${difficulty - 1}">
+                <input type="range" name="difficulty" min="1" max="${difficulties.length}" step="1" value="${difficulty}">
+                ${difficulties.map(s => `<span aria-hidden="true">${s}</span>`).join('')}
+              </span>
+            </label>
             ${solo ? '' : `<label class="toggle"><span>多人组队</span><input type="checkbox" name="grouped" ${checked(options.grouped)}></label>`}
           </div>
           <div class="basic-rules">${quickRules.map(key => stepField('rule-' + key, titles[key], rules[key], RULE_LIMITS[key])).join('')}</div>

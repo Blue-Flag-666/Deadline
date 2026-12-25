@@ -413,7 +413,14 @@ function connectMatchForm(form: HTMLFormElement) {
   for (const button of form.querySelectorAll<HTMLButtonElement>('[data-step]')) {
     button.onclick = () => stepMenuInput(button.parentElement!.querySelector('input')!, Number(button.dataset.step))
   }
+  const difficulty = form.elements.namedItem('difficulty') as HTMLInputElement
+  const track = difficulty.parentElement!
+  const levels = track.querySelectorAll('span')
   const update = () => {
+    const selected = difficulty.valueAsNumber - 1
+    track.style.setProperty('--level', String(selected))
+    levels.forEach((level, i) => level.classList.toggle('selected', i === selected))
+    difficulty.setAttribute('aria-valuetext', levels[selected].textContent!)
     for (const field of form.querySelectorAll<HTMLInputElement>('.stepper input')) updateStepLimits(field)
     const shrinking = (form.elements.namedItem('rule-shrinking') as HTMLInputElement).checked
     const respawn = (form.elements.namedItem('rule-respawnTime') as HTMLInputElement).value

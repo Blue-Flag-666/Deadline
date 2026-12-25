@@ -577,9 +577,8 @@ td button { width: 100%; text-align: left; padding: 7px }
 .color-picker input:enabled:hover { background-color: #d7effc18 }
 .opponents, .basic-rules { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.5fr); gap: clamp(10px, 1.5vw, 20px) }
 .basic-rules { grid-template-columns: repeat(2, minmax(0,1fr)) minmax(90px,1fr); padding-top: var(--space); border-top: var(--edge) }
-.stepper, .difficulty { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); height: var(--control-height);
-  gap: 3px; padding: 3px; border: 1px solid #a7d4ed3b; border-radius: 9px; background: #07131f }
-.stepper { grid-template-columns: minmax(0,46px) minmax(var(--digits, 34px),1fr) minmax(0,46px); padding: 0; gap: 0 }
+.stepper, .difficulty { display: grid; height: var(--control-height); border: 1px solid #a7d4ed3b; border-radius: 9px; background: #07131f }
+.stepper { grid-template-columns: minmax(0,46px) minmax(var(--digits, 34px),1fr) minmax(0,46px) }
 .opponents .step-field { --digits: 22px }
 .basic-rules .step-field:last-child { --digits: 52px }
 #panel .stepper button { padding: 0; border: 0; color: var(--cyan); background: #b5eaff0a; font: 22px var(--mono); border-radius: 7px }
@@ -587,12 +586,22 @@ td button { width: 100%; text-align: left; padding: 7px }
 #panel .stepper input { appearance: textfield; padding: 0; border: 0; background: transparent;
   text-align: center; font-size: 17px; font-weight: 680; font-variant-numeric: tabular-nums }
 .stepper input::-webkit-inner-spin-button, .stepper input::-webkit-outer-spin-button { appearance: none; margin: 0 }
-.difficulty label { position: relative; display: grid; place-items: center; cursor: pointer }
-#panel .difficulty input { position: absolute; inset: 0; appearance: none; border-radius: 6px; margin: 0; cursor: pointer; border: 1px solid transparent }
-.difficulty span { pointer-events: none; color: #9db7c8 }
-.difficulty input:hover { background: #e0f7ff0d }
-#panel .difficulty input:checked { border-color: #6ceaf564; background: #6ceaf51c }
-.difficulty input:checked + span { color: #9df4fd; font-weight: 750 }
+.difficulty { position: relative; grid-template-columns: repeat(3, minmax(0,1fr)); padding: 3px }
+.difficulty::before {
+  content: ''; position: absolute; grid-area: 1 / 1 / 2 / 2; inset: 0; border-radius: 6px;
+  background: linear-gradient(#255466, #163c4c); border: 1px solid #6ceaf59c;
+  box-shadow: inset 0 1px #c7fbff20, 0 0 10px #6ceaf51a;
+  transform: translateX(calc(var(--level) * 100%)); transition: transform .18s cubic-bezier(.2,.8,.3,1);
+}
+.difficulty span { position: relative; place-self: center; color: #9db7c8; white-space: nowrap; font-weight: 550 }
+.difficulty .selected { color: #affaff; font-weight: 750 }
+.difficulty:has(input:is(:focus-visible, [data-pad-focus]:focus)) { outline: 2px solid var(--cyan); outline-offset: 2px }
+/* Match the native range's travel and hit areas to the three equal segments. */
+.difficulty input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; margin: 0;
+  appearance: none; opacity: 0; cursor: pointer; touch-action: pan-y }
+.difficulty input::-webkit-slider-thumb { appearance: none; width: calc(100% / 3); height: var(--control-height) }
+.difficulty input::-moz-range-thumb { border: 0; width: calc(100% / 3); height: 100% }
+@media (prefers-reduced-motion: reduce) { .difficulty::before { transition: none } }
 .match-rules { margin: 0; padding: 0; border-block: var(--edge) }
 .match-rules summary { display: flex; align-items: center; gap: 12px; padding: 14px 2px; font-size: 15px; font-weight: 650; list-style: none; white-space: nowrap }
 .match-rules summary::-webkit-details-marker { display: none }

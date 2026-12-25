@@ -483,14 +483,17 @@ try {
       await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 })
       await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowUp', code: 'ArrowUp', windowsVirtualKeyCode: 38 })
       assert.equal(await evaluate("document.activeElement.matches('.match-rules summary')"), true, 'navigation skips collapsed rules')
+      await evaluate("document.querySelector('[name=difficulty]').focus()")
+      for (const type of ['keyDown', 'keyUp']) {
+        await send('Input.dispatchKeyEvent', { type, key: 'End', code: 'End', windowsVirtualKeyCode: 35 })
+      }
       assert.equal(await evaluate(`(() => {
         const form = document.querySelector('#match-form')
         const before = new FormData(form)
         form.querySelector('[name=rule-trailTime] + button').click()
-        form.querySelector('[name=difficulty][value="3"]').click()
         const after = new FormData(form)
         return Number(after.get('rule-trailTime')) === Number(before.get('rule-trailTime')) + .5
-          && after.get('difficulty') === '3' && form.checkValidity()
+          && after.get('difficulty') === '3' && form.querySelector('.difficulty .selected').textContent === '专家' && form.checkValidity()
       })()`), true, 'quick controls change the submitted race configuration')
       await evaluate("document.querySelector('#close-panel').click(); true")
       await evaluate("document.querySelector('#lan').click(); true")
