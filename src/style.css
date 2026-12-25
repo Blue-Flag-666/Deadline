@@ -47,6 +47,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 button:disabled { cursor: default; opacity: .47 }
 #world { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; opacity: 0 }
 #world.render-ready { opacity: 1 }
+#flash { position: fixed; inset: 0; pointer-events: none; background: white }
+#flash canvas { display: block; width: 100%; height: 100% }
+#flash[data-mode=freeze] { background: #dce4e9 }
+#flash[data-mode=freeze] canvas { opacity: .53; filter: saturate(.35) }
+#flash[data-mode=edges] {
+  background: #eeffffba; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  -webkit-mask-image: radial-gradient(ellipse 50% 50%, transparent 85%, #0004 107%, #000 141%);
+  mask-image: radial-gradient(ellipse 50% 50%, transparent 85%, #0004 107%, #000 141%)
+}
 #loading { position: absolute; inset: auto 0 0; height: 3px; background: #69edfb18; overflow: hidden }
 #loading::after { content: ''; display: block; height: 100%; width: 40%; background: linear-gradient(90deg,transparent,#70edff,#ab84ff,transparent);
   animation: load-arena 1.3s ease-in-out infinite alternate }
@@ -1019,12 +1028,23 @@ td button { width: 100%; text-align: left; padding: 7px }
   margin: 0 0 .4em auto; padding: .4em .6em; background: #071222e8; box-shadow: inset 0 -2px var(--skill-color); border-radius: 5px }
 #skill-status svg { width: 1.35em; stroke: currentColor; stroke-width: 3; fill: none }
 #skill-status[data-kind=boost] svg { transform: rotate(90deg) }
+#skill-status[data-kind=flash] path:first-child, #skill-status:not([data-kind=flash]) path:last-child { display: none }
 #skill-status.airborne b { opacity: .7 }
 #skill-status span { color: white; margin-left: auto; font-size: .9em }
 .telemetry { position: absolute; left: 50%; bottom: max(6px,env(safe-area-inset-bottom)); transform: translateX(-50%); white-space: nowrap }
 #report { pointer-events: auto; background: transparent; color: #b6cbdae8; text-shadow: 0 2px 6px #000;
   border: 0; padding: 4px 10px; font: 600 12px var(--mono) }
 #report:is(:hover,:focus-visible) { color: #fff }
+/* Keep the live instruments legible without dark halos on the white field. */
+#flash:not([hidden],[data-mode=edges]) ~ :is(#hud,#touch) {
+  &, & *, & *::before, & *::after { text-shadow: none; box-shadow: none }
+  & #radar { filter: none }
+  & .race-top, & .vehicle::before { background: none }
+}
+#flash.bright:not([hidden]) ~ #hud {
+  & :is(.race-data,.race-data small,#notices,#speed,.speed-readout > span,.engine-line,#vehicle-state,#report) { color: #071b2c }
+  & #out.return::before { background: currentColor }
+}
 #touch { position: fixed; inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   pointer-events: none; touch-action: none }
 .touch-button { pointer-events: auto; position: absolute; transform: translate(-50%,-50%); border-radius: 50%; opacity: var(--touch-opacity);

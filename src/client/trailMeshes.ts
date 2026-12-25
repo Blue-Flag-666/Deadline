@@ -1,5 +1,7 @@
 import { type Matrix, Vector3 } from '@babylonjs/core/Maths/math.vector'
 import { BoundingInfo } from '@babylonjs/core/Culling/boundingInfo'
+import type { Ray } from '@babylonjs/core/Culling/ray.core'
+import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh'
 import { VertexBuffer } from '@babylonjs/core/Buffers/buffer'
 import { Mesh } from '@babylonjs/core/Meshes/mesh'
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData'
@@ -97,6 +99,23 @@ function wallGeometry(profile = wallProfile, stations = [0, 1]) {
   return result
 }
 export class TrailMeshes {
+  private readonly buffers = new WeakMap<AbstractMesh, Float32Array>()
+  // Direct GPU uploads invalidate Babylon's CPU picking copy. Use the live
+  // world-space vertices and only the active indices for flash occlusion.
+  blocksSight(mesh: AbstractMesh, ray: Ray) {
+    const data = this.buffers.get(mesh)
+    if (!data) return
+    const indices = mesh.getIndices()!
+    const a = new Vector3(), b = new Vector3(), c = new Vector3()
+    const count = mesh.subMeshes[0].indexCount
+    for (let i = 0; i < count; i += 3) {
+      Vector3.FromArrayToRef(data, indices[i] * 3, a)
+      Vector3.FromArrayToRef(data, indices[i + 1] * 3, b)
+      Vector3.FromArrayToRef(data, indices[i + 2] * 3, c)
+      if (ray.intersectsTriangle(a, b, c)) return true
+    }
+    return false
+  }
   private readonly tiles = new Map<string, Tile>()
   private readonly segments = new Map<number, Slot>()
   private readonly owners = new Map<string, Set<number>>()
@@ -282,6 +301,7 @@ export class TrailMeshes {
         const mesh = this.mesh('trail tip ' + r.id, confirmed, true)
         mesh.alwaysSelectAsActiveMesh = true
         tip = { mesh, positions: new Float32Array(tipLayout.length), style: confirmed }
+        this.buffers.set(mesh, tip.positions)
         this.tips.set(r.id, tip)
       }
       const span = Math.hypot(b.x - a.x, b.z - a.z)
@@ -316,6 +336,7 @@ export class TrailMeshes {
       if (!slots.length) { mesh.setEnabled(false); continue }
       if (tile.allocated !== positions.length) {
         allocateTile(mesh, positions)
+        this.buffers.set(mesh, positions)
         tile.allocated = positions.length
         tile.boundsDirty = true
         uploadedBytes += positions.byteLength

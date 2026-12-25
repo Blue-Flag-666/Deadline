@@ -7,6 +7,7 @@ import { DEFAULT_RULES, PHYSICS, POWERTRAIN, SKILL_BALL, TICK_HZ, readRules } fr
 import { driveTorque } from '../src/shared/powertrain.ts'
 import { NEUTRAL } from '../src/shared/protocol.ts'
 import { packRosterFrame, unpackRosterFrame } from '../src/shared/wire.ts'
+import { exposure } from '../src/client/flash.ts'
 const arena = arenaById('meridian')
 const flatArena = { ...arena, half: 5000, obstacles: [], ramps: [] }
 const rules = overrides => ({ ...DEFAULT_RULES, ...overrides })
@@ -248,6 +249,37 @@ test('configuration accepts broad ranges and rejects invalid or fractional count
   assert.throws(() => readRules({ lives: 1.42 }))
   assert.throws(() => readRules({ shrinkSpeed: Infinity }))
   assert.throws(() => readRules({ friendlyFire: 1 }))
+})
+
+test('flash uses detonation distances, survives a same-tick crash and is consumed once', () => {
+  const match = get()
+  const [owner, other] = match.riders
+  position(owner, 0, 39.5, 0, 25)
+  position(other, 0, 37, 0, 25)
+  owner.skill = { held: 'flash' }
+  addTrail(match, wall)
+  match.input(owner.id, { ...NEUTRAL, ability: 'activate:1', seq: 1 })
+  match.step()
+  assert.equal(match.riders[0].alive, false)
+  advance(match, 5)
+  const frame = unpackRosterFrame(packRosterFrame(match.snapshot(), true), drivers)
+  assert.equal(frame.flashes.length, 1)
+  const event = structuredClone(frame.flashes[0])
+  assert.equal(match.snapshot(0, 0, event.tick).flashes, undefined)
+  assert.deepEqual(event.distances, { b: 2.5 })
+  assert.equal(exposure(event, 'a', () => true), undefined)
+  assert.equal(exposure(event, 'b', () => false), 'full')
+  event.distances.b = 50
+  assert.equal(exposure(event, 'b', () => false), 'edges')
+  event.distances.b = 50.1
+  assert.equal(exposure(event, 'b', () => false), undefined)
+  assert.equal(exposure(event, 'b', () => true), 'full')
+  event.distances.b = 200
+  assert.equal(exposure(event, 'b', () => true), 'full')
+  event.distances.b = 200.01
+  assert.equal(exposure(event, 'b', () => true), undefined)
+  match.restartRound(1)
+  assert.equal(match.snapshot().flashes, undefined)
 })
 
 test('map data rejects overlapping, out-of-ring and malformed spawn positions', () => {

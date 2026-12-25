@@ -153,6 +153,12 @@ export class RaceEffects {
   private activation(p: Pulse, t: number, opacity: number, particles: boolean) {
     const { center: pos, yaw, tint } = p
     const { center, along, across } = this
+    if (p.kind === 'flash') {
+      const radius = .6 + Math.sqrt(t) * 3.2
+      this.quad(wave, pos, east, north, radius, radius, tint, opacity)
+      this.quad(halo, pos, this.right, this.up, 2, 2, white, opacity * (1 - t))
+      return
+    }
     const jump = p.kind === 'jump'
     const x = Math.sin(yaw), z = Math.cos(yaw)
     along.set(x, 0, z)

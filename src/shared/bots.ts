@@ -1,5 +1,5 @@
-import { PHYSICS as P, SUDDEN_DEATH_OUTSIDE_TIME, TICK_HZ, type Rules } from '../config/defaults.ts'
-import { rampSurface } from './maps.ts'
+import { FLASH, PHYSICS as P, SUDDEN_DEATH_OUTSIDE_TIME, TICK_HZ, type Rules } from '../config/defaults.ts'
+import { blockedByTerrain, rampSurface } from './maps.ts'
 import type { Arena, PickupSpawn, Point, Ramp } from './maps.ts'
 import { clamp, drive, skillBallHit, steeringRate } from './physics.ts'
 import { NEUTRAL } from './protocol.ts'
@@ -36,6 +36,7 @@ function angleDifference(from: number, to: number) {
 
 export class BotDrivers {
   private readonly memory = new Map<string, Memory>()
+  private readonly blinded = new Map<string, { tick: number; input: Input }>()
   private readonly arena: Arena
   private readonly minimumSpeed: number
   private readonly rules: Rules
@@ -55,9 +56,39 @@ export class BotDrivers {
       if (ramp) this.routes.push({ point, ramp, slot })
     }
   }
-  reset(id: string) { this.memory.delete(id) }
+  reset(id: string) {
+    this.memory.delete(id)
+    this.blinded.delete(id)
+  }
+
+  // Bots have no viewport. Approximate a forward-facing 90 degree camera at helmet height.
+  sees(viewer: Rider, source: Rider) {
+    const dx = source.x - viewer.x, dz = source.z - viewer.z, dy = source.y - viewer.y
+    const forward = dx * Math.sin(viewer.yaw) + dz * Math.cos(viewer.yaw)
+    if (forward < Math.abs(dx * Math.cos(viewer.yaw) - dz * Math.sin(viewer.yaw))
+        || Math.abs(dy) > forward * .5625 + .8) return false
+    return !blockedByTerrain(this.arena, { x: viewer.x, y: viewer.y + .82, z: viewer.z },
+      { x: source.x, y: source.y + .82, z: source.z })
+  }
+  flash(id: string, tick: number) {
+    const last = this.memory.get(id)?.input ?? NEUTRAL
+    this.blinded.set(id, { tick, input: { ...NEUTRAL, throttle: Math.max(.4, last.throttle), steer: last.steer * .25 } })
+  }
 
   input(rider: Rider, riders: readonly Rider[], tick: number, zone?: SafeZone): Input {
+    const blind = this.blinded.get(rider.id)
+    const elapsed = blind ? (tick - blind.tick) / TICK_HZ : Infinity
+    if (blind && elapsed < FLASH.hold) return blind.input
+    if (blind && elapsed >= FLASH.hold + FLASH.fade) this.blinded.delete(rider.id)
+    const plan = this.plan(rider, riders, tick, zone)
+    if (blind && elapsed < FLASH.hold + FLASH.fade) {
+      const recovery = (elapsed - FLASH.hold) / FLASH.fade
+      return { ...plan, steer: blind.input.steer + (plan.steer - blind.input.steer) * recovery, brake: plan.brake * recovery }
+    }
+    return plan
+  }
+
+  private plan(rider: Rider, riders: readonly Rider[], tick: number, zone?: SafeZone): Input {
     let memory = this.memory.get(rider.id)
     if (!memory) {
       memory = { input: { ...NEUTRAL, throttle: 1 }, visits: [], seen: new Map() }
@@ -119,6 +150,12 @@ export class BotDrivers {
       for (const steer of new Set([best.input.steer, 0, -1, 1])) {
         const trial = this.evaluate(rider, { steer, pace: 1, brake: 0, ability: 'activate:' + tick }, memory, profile, outlook, tick)
         if (trial.score > best.score + 2) best = trial
+      }
+    }
+    if (rider.skill?.held === 'flash' && target) {
+      const range = Math.hypot(target.distance, rider.y - target.rider.y)
+      if (range < FLASH.near || (range <= FLASH.maxDistance && this.sees(target.rider, rider))) {
+        best.input = { ...best.input, seq: tick, ability: 'activate:' + tick }
       }
     }
     memory.input = best.input

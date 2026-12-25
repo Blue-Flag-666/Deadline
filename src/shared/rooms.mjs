@@ -248,10 +248,10 @@ export function createRoomRuntime(options = {}) {
         }
         // Send the winning URL once over the reliable channel, not at snapshot rate.
         const sentVictory = match.phase === 'break' && seat.victoryRound === match.round
-        const key = seat.lastTrail + ':' + seat.lastEvent + (sentVictory ? ':v' : '')
+        const key = seat.lastTrail + ':' + seat.lastEvent + ':' + seat.lastTick + (sentVictory ? ':v' : '')
         let payload = snapshots.get(key)
         if (!payload) {
-          const frame = match.snapshot(seat.lastTrail, seat.lastEvent)
+          const frame = match.snapshot(seat.lastTrail, seat.lastEvent, seat.lastTick)
           if (sentVictory) delete frame.victory
           payload = { frame, trailCursor: frame.trailCursor ?? seat.lastTrail, eventCursor: frame.events.at(-1)?.id ?? seat.lastEvent }
           snapshots.set(key, payload)

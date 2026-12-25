@@ -1,11 +1,11 @@
-import { PHYSICS as P, SKILL_BALL, SUDDEN_DEATH_OUTSIDE_TIME, TICK_HZ, readRules, suddenDeathStart } from '../config/defaults.ts'
+import { FLASH, PHYSICS as P, SKILL_BALL, SUDDEN_DEATH_OUTSIDE_TIME, TICK_HZ, readRules, suddenDeathStart } from '../config/defaults.ts'
 import { startPowertrain } from './powertrain.ts'
 import { arenaById, rampSurface } from './maps.ts'
 import type { Arena, PickupSpawn, Point, Spawn } from './maps.ts'
 import { bodyAngles, clamp, collideVehicles, drive, mix, skillBallHit, trailPoint, wallHit, wallIsAirborneAtHit } from './physics.ts'
 import { NEUTRAL } from './protocol.ts'
 import { victoryClips, type Victory } from './soundtrack.ts'
-import type { Elimination, Frame, Input, Rider, Skill, SkillBall, StartData, Trail } from './protocol.ts'
+import type { Elimination, FlashEvent, Frame, Input, Rider, Skill, SkillBall, StartData, Trail } from './protocol.ts'
 import { BOT_STEP_TICKS, BotDrivers } from './bots.ts'
 import type { WallProbe } from './bots.ts'
 const SKILLS = Object.keys(SKILL_BALL.types) as Skill[]
@@ -127,6 +127,7 @@ export class Match {
   private anchors = new Map<string, Point>()
   private recent = new Map<string, Trail[]>()
   private events: Elimination[] = []
+  private flashes: FlashEvent[] = []
   private trailId = 0
   private expiredId = 0
   private eventId = 0
@@ -374,7 +375,22 @@ export class Match {
     this.recent.clear()
     for (const rider of this.riders) rider.out = 0
   }
+  private detonate(source: Rider, riders: Rider[]) {
+    // Use the same pre-move poses for everyone, even if a rider dies this tick.
+    const { x, y, z } = source
+    const distances: Record<string, number> = {}
+    for (const rider of riders) {
+      if (!rider.alive || rider === source) continue
+      const distance = Math.hypot(rider.x - x, rider.y - y, rider.z - z)
+      if (!rider.bot) distances[rider.id] = distance
+      else if (distance <= FLASH.maxDistance && (distance < FLASH.near || this.botDrivers.sees(rider, source))) {
+        this.botDrivers.flash(rider.id, this.tick)
+      }
+    }
+    this.flashes.push({ tick: this.tick, owner: source.id, position: { x, y, z }, distances })
+  }
   private countdown() {
+    this.flashes = []
     this.winner = null
     this.victory = undefined
     this.suddenDeath = false
@@ -431,6 +447,7 @@ export class Match {
       suddenIn: this.rules.shrinking && !suddenDeath ? suddenDeathStart(this.rules) - seconds : Infinity,
     } : undefined
     this.expireTrails()
+    while (this.flashes.length && this.tick - this.flashes[0].tick >= TICK_HZ * (FLASH.hold + FLASH.fade)) this.flashes.shift()
     while (this.events.length && this.tick - this.events[0].tick >= TICK_HZ * 8) this.events.shift()
     const old = this.riders
     const moved = old.map(r => {
@@ -447,6 +464,10 @@ export class Match {
       return next
     })
     this.riders = moved
+    for (let i = 0; i < moved.length; i++) {
+      const use = moved[i].skill?.lastUse
+      if (use?.kind === 'flash' && use !== old[i].skill?.lastUse) this.detonate(old[i], old)
+    }
     if (!freeDrive && (!suddenDeath || enteringSuddenDeath)) {
       for (const [index, rider] of moved.entries()) {
         if (rider.alive || this.withdrawn.has(rider.id) || !rider.lives) continue
@@ -507,7 +528,7 @@ export class Match {
     this.phaseEnd = this.tick + P.roundBreak * TICK_HZ
     this.clearRound()
   }
-  snapshot(afterTrail?: number, afterEvent = 0): Frame {
+  snapshot(afterTrail?: number, afterEvent = 0, afterTick = -1): Frame {
     const time = this.phase === 'countdown' ? 0 : Math.max(0, (this.tick - this.startedAt) / TICK_HZ)
     const { ring, stage } = this.phase === 'break' ? { ring: this.arena.ring, stage: 0 } : circle(this.arena, this.rules, time)
     return { tick: this.tick, time, round: this.round, phase: this.phase,
@@ -516,6 +537,8 @@ export class Match {
       ...(this.phase === 'break' && this.victory ? { victory: this.victory } : {}),
       riders: this.riders.map(r => ({ ...r })), scores: { ...this.scores }, winner: this.winner,
       events: afterEvent >= this.eventId ? [] : this.events.filter(event => event.id > afterEvent),
+      ...(this.flashes.length && this.flashes[this.flashes.length - 1].tick > afterTick
+        ? { flashes: this.flashes.filter(f => f.tick > afterTick) } : {}),
       skillBalls: this.skillSpawns.flatMap(slot => slot.ball ? [slot.ball] : []),
       trails: this.trailsSince(afterTrail),
       removedThrough: this.expiredId, removedOwners: Object.fromEntries(this.removedOwners),

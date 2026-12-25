@@ -43,7 +43,12 @@ export const SKILL_BALL = {
   types: {
     jump: { label: '原地起跳', color: '#b484ff' },
     boost: { label: '加速', color: '#ffd065' },
+    flash: { label: '闪光弹', color: '#8ff4ff' },
   },
+}
+export const FLASH = {
+  // The wheel-to-wheel length is about 2.6 m. Distances are centre to centre in 3D.
+  near: 3.9, peripheral: 50, maxDistance: 200, hold: 2, fade: 1,
 }
 export const DEFAULT_RULES = {
   lives: 3, rounds: 3, trailTime: 5, minimumSpeed: DEFAULT_MINIMUM_KMH, friendlyFire: false, shrinking: true,

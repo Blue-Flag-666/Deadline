@@ -4,6 +4,7 @@ import type { Input, StartData } from '../shared/protocol.ts'
 let match: Match | undefined
 let marker = 0
 let eventMarker = 0
+let lastTick = 0
 let timer: ReturnType<typeof setInterval> | undefined
 let last = 0
 let lag = 0
@@ -24,7 +25,7 @@ self.addEventListener('message', event => {
   if (data.kind === 'start') {
     match = new Match(data.start)
     match.setVictory('me', data.victory)
-    marker = eventMarker = 0
+    marker = eventMarker = lastTick = 0
     self.postMessage(match.snapshot())
     setRunning(true)
   }
@@ -50,7 +51,8 @@ function tick() {
     if ((match.phase as string) === 'finished') break
   }
   if (match.tick % (TICK_HZ / SNAPSHOT_HZ) && (match.phase as string) !== 'finished') return
-  const frame = match.snapshot(marker, eventMarker)
+  const frame = match.snapshot(marker, eventMarker, lastTick)
+  lastTick = frame.tick
   self.postMessage(frame)
   marker = frame.trailCursor ?? frame.trails.at(-1)?.id ?? Math.max(marker, frame.removedThrough)
   eventMarker = frame.events.at(-1)?.id ?? eventMarker

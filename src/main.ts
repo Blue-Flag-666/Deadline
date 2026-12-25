@@ -15,6 +15,7 @@ import type { View } from './client/render.ts'
 import { RaceMetrics, type InputSource } from './client/raceMetrics.ts'
 import { loadArt } from './client/art.ts'
 import { Audio } from './client/audio.ts'
+import { exposure, FlashScreen } from './client/flash.ts'
 import { shareableMusic, victoryClips } from './shared/soundtrack.ts'
 import { musicSettings } from './client/musicSettings.ts'
 import { MUSIC_HASH } from './client/musicCode.ts'
@@ -32,6 +33,7 @@ const wordmarkLetters = [...'DEADLINE'].map(letter =>
   `<span${letter === 'I' ? ' class="wordmark-trail"' : ''}>${letter}</span>`).join('')
 $('app').innerHTML = `
   <canvas id="world" aria-label="3D 竞技场"></canvas>
+  <div id="flash" aria-hidden="true" hidden></div>
   <main id="home">
     <div id="loading" role="progressbar" aria-label="正在加载竞技场"></div>
     <section class="hero">
@@ -69,7 +71,7 @@ $('app').innerHTML = `
     <div id="feed" aria-live="polite"></div>
     <canvas id="radar" width="336" height="336" aria-label="俯视小地图"></canvas>
     <div class="vehicle" id="instruments">
-      <div id="skill-status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l8-6 8 6M4 10l8-6 8 6"/></svg><b></b><span></span></div>
+      <div id="skill-status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l8-6 8 6M4 10l8-6 8 6"/><path d="M12 1v22M1 12h22M5 5l14 14M5 19 19 5"/></svg><b></b><span></span></div>
       <div id="spectator" hidden>
         <button type="button" id="previous-rider" aria-label="观战上一名车手">‹</button>
         <small id="vehicle-label" aria-live="polite"></small>
@@ -104,6 +106,7 @@ $('app').innerHTML = `
   </dialog>
 `
 let canvas = $<HTMLCanvasElement>('world')
+const flash = new FlashScreen($('flash'))
 let lookYaw = 0
 let lookPitch = 0
 let rearView = false
@@ -764,6 +767,7 @@ const connection = new Connection(message => {
 })
 
 function resetRoundView() {
+  flash.clear(audio)
   audio?.trails?.silence()
   audio?.clearGrid()
   view?.arenaScene(arena)
@@ -900,6 +904,18 @@ function accept(next: Frame, joining = false) {
   const musicChanged = phaseChanged || frame?.suddenDeath !== next.suddenDeath
   const warning = suddenDeathCountdown(next, rules)
   const warningChanged = warning && (!frame || frame.round !== next.round || warning !== suddenDeathCountdown(frame, rules))
+  if (!previousRiders || next.phase === 'countdown' || joining) flash.clear(audio)
+  // Read the last displayed camera and meshes before applying removals. The
+  // host can send the same event in multiple snapshots, even after a crash.
+  if (visible && !joining && frame && next.flashes) {
+    for (const event of next.flashes) {
+      if (event.tick <= frame.tick) continue
+      audio?.detonate()
+      const hit = exposure(event, player, id => !!view?.canSeeRider(id))
+      if (hit) flash.hit(event.tick, hit, audio)
+      view?.effects.skill({ ...event.position, yaw: 0 }, 'flash')
+    }
+  }
   frame = next
   received = arrivedAt
   if (next.full) pendingTrails.length = 0
@@ -917,10 +933,10 @@ function accept(next: Frame, joining = false) {
       if (!use || !rider.alive) continue
       const previous = previousRiders[i]?.id === rider.id ? previousRiders[i] : previousRiders.find(r => r.id === rider.id)
       if (use.seq <= (previous?.skill?.lastUse?.seq ?? 0)) continue
-      view?.effects.skill(rider, use.kind)
+      if (use.kind !== 'flash') view?.effects.skill(rider, use.kind)
       if (rider.id === player) {
         usedBySelf = true
-        audio?.cue(use.kind)
+        if (use.kind !== 'flash') audio?.cue(use.kind)
       }
     }
   }
@@ -1002,6 +1018,7 @@ function accept(next: Frame, joining = false) {
   if (phaseChanged || spectatorChanged) syncInputTimer()
 }
 function teardown() {
+  flash.clear(audio)
   audio?.trails?.silence()
   releaseBoard()
   releaseLookInput()
@@ -1266,7 +1283,7 @@ function showSettings(incoming?: string) {
       if (field.value === '') return
       preferences.graphics[name] = number()
       if (name === 'scale') markCustom()
-    } else if (name === 'bloom' || name === 'shadows' || name === 'particles' || name === 'dynamic' || name === 'shake') {
+    } else if (name === 'bloom' || name === 'shadows' || name === 'particles' || name === 'dynamic' || name === 'shake' || name === 'reduceFlash') {
       preferences.graphics[name] = bool()
       if (['bloom', 'shadows', 'particles', 'dynamic'].includes(name)) markCustom()
     } else if (name === 'auto') preferences.auto = bool()
@@ -1633,16 +1650,17 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   const touchSkill = $('touch').querySelector<HTMLButtonElement>('.touch-skill')
   const held = own?.alive ? own.skill?.held : undefined
   const skill = held && SKILL_BALL.types[held]
+  const ready = !!held && (held === 'flash' || !!own?.grounded)
   skillHud.hidden = !skill
   if (skill) {
     skillHud.style.setProperty('--skill-color', skill.color)
     skillHud.dataset.kind = held
     hudText(skillHud.querySelector('b')!, skill.label)
-    skillHud.classList.toggle('airborne', !own?.grounded)
-    hudText(skillHud.querySelector('span')!, !own?.grounded ? '落地后可用' : actionHint('skill'))
+    skillHud.classList.toggle('airborne', !ready)
+    hudText(skillHud.querySelector('span')!, ready ? actionHint('skill') : '落地后可用')
   }
   if (touchSkill) {
-    touchSkill.dataset.ready = String(!!held && !!own?.grounded)
+    touchSkill.dataset.ready = String(ready)
     if (skill) touchSkill.style.setProperty('--skill-color', skill.color)
   }
   const outsideWarning = $('out')
@@ -1957,6 +1975,7 @@ function animation(now: number) {
     frame.phase === 'playing' ? frame.tick + clamp((now - received) / inputPeriod, 0, 2) : Infinity, minimumSpeed,
     impact ? 0 : lookYaw, impact ? 0 : lookPitch,
     local?.id, controls.enabled ? lastDrivingInput?.steer ?? 0 : 0, rules.friendlyFire)
+  flash.draw(canvas, frame.tick, preferences.graphics.reduceFlash, audio)
   if (measuringRace) metrics.render(performance.now() - renderStart, renderTiming)
   if (waitingInput?.predictedAt !== undefined && local && predicted && predicted.ack > waitingInput.sequence) {
     metrics.input(waitingInput.source, waitingInput.at, waitingInput.predictedAt, performance.now())

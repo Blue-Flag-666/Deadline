@@ -7,6 +7,7 @@ import { EngineInstrumentation } from '@babylonjs/core/Instrumentation/engineIns
 import type { PerfCounter } from '@babylonjs/core/Misc/perfCounter'
 import { Scene } from '@babylonjs/core/scene'
 import { Camera } from '@babylonjs/core/Cameras/camera'
+import { Ray } from '@babylonjs/core/Culling/ray.core'
 import { FreeCamera } from '@babylonjs/core/Cameras/freeCamera'
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color'
 import { Quaternion, Vector3 } from '@babylonjs/core/Maths/math.vector'
@@ -30,7 +31,7 @@ import { CreateGround } from '@babylonjs/core/Meshes/Builders/groundBuilder'
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder'
 import { CAMERA, COLORS, NEON_LIGHT, PHYSICS as P, SKILL_BALL, TICK_HZ } from '../config/defaults.ts'
 import type { Arena, Point, Ramp } from '../shared/maps.ts'
-import { bowlArcRadius, bowlHeight, bowlSlope } from '../shared/maps.ts'
+import { blockedByTerrain, bowlArcRadius, bowlHeight, bowlSlope } from '../shared/maps.ts'
 import type { Elimination, Rider, Skill, SkillBall, Trail } from '../shared/protocol.ts'
 import { bodyAngles, clamp, trailPoint } from '../shared/physics.ts'
 import type { Art } from './art.ts'
@@ -45,7 +46,7 @@ import { Resolution } from './resolution.ts'
 import { SHOWCASE, showcasePose, type ShowcaseJump } from './showcase.ts'
 
 export type Graphics = { scale: number; bloom: boolean; shadows: boolean; particles: boolean; dynamic: boolean;
-  fps: number; shake: boolean; backend: 'webgpu' | 'webgl'; hdr: 'auto' | 'off' }
+  fps: number; shake: boolean; reduceFlash: boolean; backend: 'webgpu' | 'webgl'; hdr: 'auto' | 'off' }
 type RenderSettings = Graphics & { automaticTouch: boolean }
 export type RenderTiming = { drawCalls: number; trailUploadMs: number; trailUploadBytes: number; sceneSubmitMs: number;
   gpuFrameMs?: number; gpuPassMs?: number }
@@ -825,16 +826,14 @@ export class View {
         const shell = CreateSphere('skill field', { diameter: 1.85, segments: 12 }, this.scene)
         const core = CreateSphere('skill core', { diameter: .84, segments: 6 }, this.scene)
         const ring = CreateTorus('skill orbit', { diameter: 2.3, thickness: .085, tessellation: 24 }, this.scene)
-        const mark = new TransformNode('skill chevrons', this.scene)
+        const mark = new TransformNode('skill glyph', this.scene)
         mark.parent = root
-        const bars = [-.35, .35].flatMap(y => [-1, 1].map(side => {
-          const bar = CreateBox('skill chevron', { width: .64, height: .13, depth: .12 }, this.scene)
+        const bars = Array.from({ length: 4 }, () => {
+          const bar = CreateBox('skill bar', { width: .64, height: .13, depth: .12 }, this.scene)
           bar.parent = mark
-          bar.position.set(.22 * side, y, 0)
-          bar.rotation.z = -side * .72
           bar.isPickable = false
           return bar
-        }))
+        })
         for (const part of [shell, core, ring]) { part.parent = root; part.isPickable = false }
         visual = { root, shell, core, ring, mark, bars, y }
         this.skillBalls.set(ball.id, visual)
@@ -845,7 +844,14 @@ export class View {
         visual.core.material = this.mat('skill core', color, this.hdrSurface ? 1.16 : .88)
         visual.ring.material = this.mat('skill orbit', color, 1.35)
         const highlight = this.mat('skill glyph', '#fcfaff', 1.4)
-        for (const bar of visual.bars) bar.material = highlight
+        visual.bars.forEach((bar, i) => {
+          const side = i % 2 ? 1 : -1
+          const flash = ball.skill === 'flash'
+          bar.position.set(flash ? 0 : .22 * side, flash ? 0 : i < 2 ? -.35 : .35, 0)
+          bar.rotation.z = flash ? i * Math.PI / 4 : -side * .72
+          bar.scaling.x = flash ? (i % 2 ? 1.55 : 2.25) : 1
+          bar.material = highlight
+        })
         visual.skill = ball.skill
       }
       const spin = now * .0016 + visual.root.position.z
@@ -1145,6 +1151,56 @@ export class View {
   explode(event: Elimination, local: boolean) {
     this.effects.explode(event)
     if (local) this.shake = this.art.explosion.shake
+  }
+  // Query only on detonation, using the last presented camera and bike LOD.
+  // A wheel or helmet can still be visible when the centre is off screen.
+  canSeeRider(id: string) {
+    const root = this.bikes.get(id)?.root
+    if (!root?.isEnabled()) return false
+    const active = this.scene.getActiveMeshes()
+    const parts: AbstractMesh[] = [], solids: AbstractMesh[] = []
+    for (let i = 0; i < active.length; i++) {
+      const mesh = active.data[i]
+      if (!mesh.getTotalVertices() || !mesh.isEnabled() || !mesh.isVisible || !(mesh.layerMask & this.camera.layerMask)) continue
+      if (mesh.isDescendantOf(root)) parts.push(mesh)
+      else if (mesh.visibility === 1 && mesh.material && !mesh.material.needAlphaBlendingForMesh(mesh)) solids.push(mesh)
+    }
+    const eye = this.camera.globalPosition
+    const ray = new Ray(eye, new Vector3())
+    const world = new Vector3(), clip = new Vector3()
+    const vp = this.scene.getTransformMatrix()
+    const near = this.engine.isNDCHalfZRange ? 0 : -1
+    // Avoid repeating a triangle query for every seam of a fully hidden bike.
+    // Screen bins shrink with distance and the previous occluder is tried first.
+    const bins = new Set<number>()
+    const scale = Math.max(1, Vector3.Distance(eye, root.position)) * 5
+    const blocks = (solid: AbstractMesh) => {
+      const box = solid.getBoundingInfo().boundingBox
+      if (!solid.alwaysSelectAsActiveMesh && !ray.intersectsBoxMinMax(box.minimumWorld, box.maximumWorld)) return false
+      return this.tails.blocksSight(solid, ray) ?? ray.intersectsMesh(solid, true).hit
+    }
+    for (const mesh of parts) {
+      const vertices = mesh.getVerticesData('position')
+      if (!vertices) continue
+      const step = 3 * Math.max(1, Math.floor(vertices.length / (3 * 24)))
+      for (let i = 0; i < vertices.length; i += step) {
+        Vector3.TransformCoordinatesFromFloatsToRef(vertices[i], vertices[i + 1], vertices[i + 2], mesh.getWorldMatrix(), world)
+        Vector3.TransformCoordinatesToRef(world, vp, clip)
+        if (Math.abs(clip.x) > 1 || Math.abs(clip.y) > 1 || clip.z < near || clip.z > 1) continue
+        const bin = Math.floor(clip.x * scale) * 65536 + Math.floor(clip.y * scale)
+        if (bins.has(bin)) continue
+        // Reject cover cheaply before testing the detailed meshes and trails.
+        if (this.arena && !this.arenaModel && blockedByTerrain(this.arena, eye, world)) continue
+        bins.add(bin)
+        world.subtractToRef(eye, ray.direction)
+        ray.length = ray.direction.length()
+        ray.direction.normalize()
+        const blocker = solids.findIndex(blocks)
+        if (blocker < 0) return true
+        if (blocker > 0) [solids[0], solids[blocker]] = [solids[blocker], solids[0]]
+      }
+    }
+    return false
   }
   private renderScene() {
     this.engine.beginFrame()

@@ -132,7 +132,7 @@ export function drive(rider: Rider, input: Input, arena: Arena, dt = DT, minimum
         }
       }
       // A rejected input is acknowledged too. Keep the last success across snapshots.
-      skill = held && (jump || boostReady)
+      skill = held && (jump || boostReady || held === 'flash')
         ? { usedSeq, lastUse: { seq: usedSeq, kind: held } }
         : { ...skill, usedSeq }
     }

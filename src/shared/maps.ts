@@ -92,6 +92,26 @@ export function bowlSlope(arena: Arena, x: number, z: number, dx: number, dz: nu
   const arc = bowlArcRadius(arena)
   return run * (x * dx + z * dz) / (radius * Math.sqrt(arc * arc - run * run))
 }
+// Clip a sightline against the footprint of each solid, then compare the
+// heights at entry and exit. Ramp height is linear along the segment.
+export function blockedByTerrain(arena: Arena, from: Point, to: Point) {
+  const dx = to.x - from.x, dz = to.z - from.z, dy = to.y - from.y
+  function blocks(o: Barrier, slope = 0) {
+    const x = o.x - from.x, z = o.z - from.z
+    if ((!dx && Math.abs(x) > o.w / 2) || (!dz && Math.abs(z) > o.d / 2)) return false
+    const u = dx ? x / dx : .5, v = dz ? z / dz : .5
+    const w = dx ? o.w / (2 * Math.abs(dx)) : .5, d = dz ? o.d / (2 * Math.abs(dz)) : .5
+    const enter = Math.max(0, u - w, v - d), exit = Math.min(1, u + w, v + d)
+    if (enter > exit) return false
+    const above = from.y - (slope ? o.h / 2 - z * slope : o.h)
+    const rise = dy - dz * slope
+    return above + rise * (rise < 0 ? exit : enter) <= 0
+  }
+  for (const o of arena.obstacles) if (blocks(o)) return true
+  for (const r of arena.ramps) if (blocks(r, r.direction * r.h / r.d)) return true
+  return false
+}
+
 export function rampSurface(arena: Arena, x: number, z: number) {
   if (arena.bowlDepth) {
     const radius = Math.hypot(x, z)

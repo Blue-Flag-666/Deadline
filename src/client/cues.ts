@@ -1,5 +1,5 @@
 import { SUDDEN_COUNTDOWN_SECONDS, suddenDeathStart, type Rules } from '../config/defaults.ts'
-import type { Frame, Skill } from '../shared/protocol.ts'
+import type { Frame } from '../shared/protocol.ts'
 
 // The first second of every grid is quiet, including the end of a victory clip.
 export function startCountdown(frame?: Pick<Frame, 'phase' | 'phaseLeft'>) {
@@ -14,7 +14,7 @@ export function suddenDeathCountdown(frame: Frame, rules: Rules) {
   return seconds > 0 && seconds <= SUDDEN_COUNTDOWN_SECONDS ? seconds : 0
 }
 
-export type Cue = 'three' | 'two' | 'one' | 'go' | 'pickupJump' | 'pickupBoost' | Skill
+export type Cue = 'three' | 'two' | 'one' | 'go' | 'pickupJump' | 'pickupBoost' | 'jump' | 'boost'
   | 'contact' | 'landing' | 'outside' | 'suddenTick' | 'sudden'
 
 const lengths: Record<Cue, number> = {

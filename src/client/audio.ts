@@ -1,7 +1,7 @@
 import { createCue, type Cue } from './cues.ts'
 import type { Art } from './art.ts'
 import type { MusicPreferences, Volumes } from './input.ts'
-import { POWERTRAIN as P, SUDDEN_COUNTDOWN_SECONDS } from '../config/defaults.ts'
+import { FLASH, POWERTRAIN as P, SUDDEN_COUNTDOWN_SECONDS } from '../config/defaults.ts'
 import { startPowertrain } from '../shared/powertrain.ts'
 import type { Frame, Rider } from '../shared/protocol.ts'
 import { OnlineMusic } from './onlineMusic.ts'
@@ -41,6 +41,9 @@ export class Audio {
   private previousPop = 0
   private popIndex = 0
   private boom?: AudioBuffer
+  private flashBang?: AudioBuffer
+  private flashRing?: AudioBuffer
+  private ringing?: AudioBufferSourceNode
   private engineBuffer?: AudioBufferSourceNode
   private noiseBuffer?: AudioBuffer
   constructor(private art: Art, private levels: Volumes & MusicPreferences) {}
@@ -62,6 +65,7 @@ export class Audio {
     const ctx = this.context
     if (!ctx) return
     if (!active || scene !== 'countdown') this.clearGrid()
+    if (!active || scene === 'lobby' || scene === 'countdown') this.stopRinging()
     if (!active || scene !== 'playing') this.clearSuddenTicks()
     clearTimeout(this.idleTimer)
     this.mix()
@@ -154,6 +158,8 @@ export class Audio {
     const samples = this.noiseBuffer.getChannelData(0)
     for (let i = 0; i < samples.length; i++) samples[i] = (Math.random() * 2 - 1) * (1 - i / samples.length) ** 4
     const load = async (url: string) => ctx.decodeAudioData(await (await fetch(url)).arrayBuffer())
+    void load(new URL('art/audio/flash-bang.mp3', siteRoot).href).then(buffer => { this.flashBang = buffer }).catch(console.warn)
+    void load(new URL('art/audio/flash-ring.mp3', siteRoot).href).then(buffer => { this.flashRing = buffer }).catch(console.warn)
     if (this.art.explosion.sound) void load(this.art.explosion.sound).then(buffer => { this.boom = buffer }).catch(console.warn)
     if (this.art.engineAudio) void load(this.art.engineAudio).then(buffer => {
       if (!this.speed) return
@@ -231,6 +237,34 @@ export class Audio {
     thump.start(now)
     thump.stop(now + duration)
     thump.onended = () => { envelope.disconnect(); filter.disconnect() }
+  }
+  detonate() {
+    const ctx = this.context
+    if (!this.active || ctx?.state !== 'running' || !this.channels || !this.flashBang) return
+    const source = ctx.createBufferSource()
+    source.buffer = this.flashBang
+    source.connect(this.channels.hitVolume)
+    source.start()
+  }
+  stopRinging() {
+    this.ringing?.stop()
+    this.ringing = undefined
+  }
+  ring(elapsed: number) {
+    const ctx = this.context
+    const duration = FLASH.hold + FLASH.fade
+    if (this.ringing || !this.active || ctx?.state !== 'running' || !this.channels || !this.flashRing || elapsed >= duration) return
+    const source = this.ringing = ctx.createBufferSource()
+    source.buffer = this.flashRing
+    const rate = source.playbackRate.value = this.flashRing.duration / duration
+    const envelope = ctx.createGain()
+    const now = ctx.currentTime
+    envelope.gain.setValueAtTime(.27 * Math.min(1, (duration - elapsed) / FLASH.fade), now)
+    if (elapsed < FLASH.hold) envelope.gain.setValueAtTime(.27, now + FLASH.hold - elapsed)
+    envelope.gain.linearRampToValueAtTime(0, now + duration - elapsed)
+    source.connect(envelope).connect(this.channels.cueVolume)
+    source.onended = () => envelope.disconnect()
+    source.start(now, elapsed * rate)
   }
   private readonly cues = new Map<Cue, AudioBuffer>()
   cue(name: Cue, delay = 0, strength = 1) {

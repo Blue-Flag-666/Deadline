@@ -224,6 +224,7 @@ export function settings(p: Preferences, tab: 'graphics' | 'music' | 'input' | '
       ${toggle('dynamic', '动态分辨率', g.dynamic)}${toggle('bloom', '光墙泛光', g.bloom)}
       ${toggle('shadows', '动态阴影', g.shadows)}${toggle('particles', '完整爆炸粒子', g.particles)}
       ${toggle('shake', '镜头震动', g.shake)}
+      ${toggle('reduceFlash', '减弱闪光（定格画面）', g.reduceFlash)}
     </div>`) + card('音量', `<div class="fields">${(Object.keys(VOLUMES) as (keyof typeof VOLUMES)[])
       .map(key => slider(key, VOLUMES[key], p[key], 0, 1, .01)).join('')}</div>`)
   } else if (tab === 'input') {
