@@ -282,6 +282,47 @@ test('flash uses detonation distances, survives a same-tick crash and is consume
   assert.equal(match.snapshot().flashes, undefined)
 })
 
+function flashEncounter(bot, knownWall = false) {
+  const match = new Match({ arena: 'meridian', drivers: [{ ...drivers[0], bot }, drivers[1]], rules: rules({ shrinking: false }) })
+  match.phase = 'playing'
+  match.tick = 900
+  const [ai, enemy] = match.riders
+  ai.protectedUntil = enemy.protectedUntil = 0
+  position(ai, 0, 30, 0, 26)
+  position(enemy, 15, 78, 15, 0)
+  // The skill and barrier appear between the last ordinary decision and the flash.
+  match.botDrivers.input(ai, match.riders, match.tick)
+  ai.skill = { held: 'jump' }
+  if (knownWall) addTrail(match, wall)
+  enemy.skill = { held: 'flash' }
+  match.input(enemy.id, { ...NEUTRAL, throttle: 1, ability: 'activate:1', seq: 1 })
+  match.step()
+  return match
+}
+
+test('blind beginners flinch, standard riders ease off and experts jump a remembered wall', () => {
+  const [beginner, standard, expert] = [1, 2, 3].map(level => flashEncounter(level, true))
+  for (const match of [beginner, standard, expert]) advance(match, ticks(.25))
+  assert.ok(beginner.riders[0].speed < standard.riders[0].speed - 1)
+  assert.ok(Math.abs(beginner.riders[0].yaw) > Math.abs(standard.riders[0].yaw))
+  assert.equal(expert.riders[0].skill.lastUse?.kind, 'jump')
+  advance(expert, ticks(.5))
+  assert.ok(expert.riders[0].alive && expert.riders[0].z > wall.a.z)
+})
+
+test('blind experts neither see new walls on a second flash nor forget removed walls', () => {
+  const unseen = flashEncounter(3)
+  addTrail(unseen, wall)
+  advance(unseen, ticks(.1))
+  unseen.detonate(unseen.riders[1], unseen.riders)
+  advance(unseen, ticks(.4))
+  assert.equal(unseen.events[0]?.reason, 'trail')
+  const remembered = flashEncounter(3, true)
+  remembered.index.removeOwner('b')
+  advance(remembered, ticks(.25))
+  assert.equal(remembered.riders[0].skill.lastUse?.kind, 'jump')
+})
+
 test('map data rejects overlapping, out-of-ring and malformed spawn positions', () => {
   const overlapping = structuredClone(arena)
   overlapping.spawns[1] = { ...overlapping.spawns[0] }

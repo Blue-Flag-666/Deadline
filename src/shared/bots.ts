@@ -10,6 +10,7 @@ const DT = 1 / PATH_HZ
 export const BOT_STEP_TICKS = TICK_HZ / PATH_HZ
 const WALL_PROBE_STEPS = 5
 const HISTORY_STEP = Math.round(TICK_HZ * .17)
+const BLIND_DECISION_TICKS = TICK_HZ / 6
 const SOLID_BUFFER = 8
 const TURNS = [0, -.26, .26, -.59, .59, -1, 1]
 const TIGHT_TURNS = [-1, 1, -.62, .62]
@@ -25,26 +26,31 @@ type Plan = { steer: number; pace: number; brake: number; ability?: string; exit
 type Evaluation = { input: Input; score: number; safeSteps: number; crossing: number; trapped: boolean }
 type Profile = typeof PROFILES[number]
 type Target = { rider: Rider; distance: number; pressure: number; aimX: number; aimZ: number }
-type SafeZone = { ring: number; outsideTicks: number; closing: number; suddenIn: number }
+export type SafeZone = { ring: number; outsideTicks: number; closing: number; suddenIn: number }
 type Lane = { other: Rider; fx: number; fz: number; speed: number; turn: number; starts: number }
 type PickupRoute = { point: Point; ramp: Ramp; slot: { ball?: SkillBall } }
-type Outlook = { zone?: SafeZone; opponent?: Target; lanes: Lane[]; pickup?: PickupRoute }
+type Outlook = { zone?: SafeZone; opponent?: Target; lanes: Lane[]; pickup?: PickupRoute; probe: WallSensor; blindAge?: number }
 export type WallProbe = { hit: number; close: boolean; ownParallel?: boolean }
+export type WallSensor = (path: Rider[], endTick: number, checkSpace: boolean) => WallProbe
+type BlindDrive = {
+  start: number; tick: number; last: Input; input: Input; speed: number; panic: number
+  forecast?: { self: Rider; at: number; next: number; outlook: Outlook; memory: Memory }
+}
 function angleDifference(from: number, to: number) {
   return Math.atan2(Math.sin(to - from), Math.cos(to - from))
 }
 
 export class BotDrivers {
   private readonly memory = new Map<string, Memory>()
-  private readonly blinded = new Map<string, { tick: number; input: Input }>()
+  private readonly blinded = new Map<string, BlindDrive>()
   private readonly arena: Arena
   private readonly minimumSpeed: number
   private readonly rules: Rules
   private readonly routes: PickupRoute[] = []
-  private readonly probeWalls: (path: Rider[], endTick: number, checkSpace: boolean) => WallProbe
+  private readonly probeWalls: WallSensor
   constructor(arena: Arena, rules: Rules,
     slots: { spawn: PickupSpawn; ball?: SkillBall }[],
-    probeWalls: (path: Rider[], endTick: number, checkSpace: boolean) => WallProbe) {
+    probeWalls: WallSensor) {
     this.arena = arena
     this.minimumSpeed = rules.minimumSpeed / 3.6
     this.rules = rules
@@ -61,6 +67,15 @@ export class BotDrivers {
     this.blinded.delete(id)
   }
 
+  private memoryFor(id: string) {
+    let memory = this.memory.get(id)
+    if (!memory) {
+      memory = { input: { ...NEUTRAL, throttle: 1 }, visits: [], seen: new Map() }
+      this.memory.set(id, memory)
+    }
+    return memory
+  }
+
   // Bots have no viewport. Approximate a forward-facing 90 degree camera at helmet height.
   sees(viewer: Rider, source: Rider) {
     const dx = source.x - viewer.x, dz = source.z - viewer.z, dy = source.y - viewer.y
@@ -70,47 +85,116 @@ export class BotDrivers {
     return !blockedByTerrain(this.arena, { x: viewer.x, y: viewer.y + .82, z: viewer.z },
       { x: source.x, y: source.y + .82, z: source.z })
   }
-  flash(id: string, tick: number) {
-    const last = this.memory.get(id)?.input ?? NEUTRAL
-    this.blinded.set(id, { tick, input: { ...NEUTRAL, throttle: Math.max(.4, last.throttle), steer: last.steer * .25 } })
+  flash(rider: Rider, riders: readonly Rider[], tick: number, zone: SafeZone | undefined, rememberWalls: () => WallSensor) {
+    const previous = this.blinded.get(rider.id)
+    if (previous && tick - previous.tick <= FLASH.hold * TICK_HZ) {
+      previous.tick = tick // Extend blindness without granting a fresh observation.
+      return
+    }
+    const memory = this.memoryFor(rider.id)
+    const last = memory.input
+    const slot = riders.indexOf(rider)
+    const panic = rider.bot === 1 ? Math.sign(last.steer) || ((slot + tick) % 2 ? 1 : -1) : 0
+    const input = { ...NEUTRAL, steer: last.steer, throttle: last.throttle, brake: last.brake }
+    const blind: BlindDrive = { start: tick, tick, last: input, input, panic, speed: rider.speed }
+    if (rider.bot === 3) {
+      // The flash is resolved after inputs, using pre-move positions. Account
+      // for the action already sent, including any skill spent on this tick.
+      const self = drive(rider, last, this.arena, 1 / TICK_HZ, this.minimumSpeed)
+      if (self.skill) self.skill = { ...self.skill }
+      const lanes = this.lanes(rider, riders, memory, tick, PROFILES[2]).map(lane => ({ ...lane, other: { ...lane.other } }))
+      // Stagger the first reaction when a single flash hits several experts.
+      blind.forecast = { self, memory, at: tick + 1, next: tick + 16 + slot * 3,
+        outlook: { lanes, zone: zone && { ...zone }, probe: rememberWalls() } }
+    }
+    this.blinded.set(rider.id, blind)
+  }
+
+  // This path receives no live rider, opponents, skill spawns or zone. Even an
+  // unexpected collision cannot correct the expert's estimate until vision returns.
+  private blindInput(blind: BlindDrive, tick: number): Input {
+    const age = (tick - blind.start) / TICK_HZ
+    const { last, speed, panic, forecast } = blind
+    if (forecast) {
+      if (tick < forecast.next) return blind.input
+      const { memory, outlook } = forecast
+      const zone = outlook.zone && { ...outlook.zone }
+      while (forecast.at < tick) {
+        const step = Math.min(BOT_STEP_TICKS, tick - forecast.at)
+        const self = forecast.self = drive(forecast.self, blind.input, this.arena, step / TICK_HZ, this.minimumSpeed)
+        forecast.at += step
+        if (zone && outlook.zone) {
+          const elapsed = (forecast.at - blind.start) / TICK_HZ
+          zone.ring = Math.max(0, outlook.zone.ring - elapsed * zone.closing)
+          zone.suddenIn = outlook.zone.suddenIn - elapsed
+          if (zone.suddenIn <= 0) {
+            zone.outsideTicks = SUDDEN_DEATH_OUTSIDE_TIME * TICK_HZ
+            if (zone.suddenIn > -step / TICK_HZ) self.out = 0
+          }
+          self.out = Math.hypot(self.x - this.arena.center.x, self.z - this.arena.center.z) > zone.ring ? self.out + step : 0
+        }
+      }
+      forecast.next = tick + BLIND_DECISION_TICKS
+      this.noteVisit(forecast.self, memory, tick)
+      return this.choose(forecast.self, tick, memory, PROFILES[2], { ...outlook, zone, blindAge: age })
+    }
+    const slow = speed < this.minimumSpeed + 6
+    if (panic) {
+      // Beginners flinch, then overcorrect before settling down.
+      const steer = age < .13 ? last.steer : panic * (age < .52 ? .85 : age < .82 ? -.52 : .12)
+      const brake = !slow && age > .13 && age < .42 ? .48 : 0
+      return { ...NEUTRAL, steer, brake, throttle: brake ? 0 : slow ? .7 : .36 }
+    }
+    // Standard riders finish the remembered arc, then coast out of it.
+    const brake = slow || age > .32 ? 0 : Math.min(.35, last.brake)
+    return { ...NEUTRAL, steer: last.steer * clamp((1.05 - age) / .7, 0, 1),
+      brake, throttle: brake ? 0 : slow ? .68 : age < .65 ? .08 : .3 }
   }
 
   input(rider: Rider, riders: readonly Rider[], tick: number, zone?: SafeZone): Input {
     const blind = this.blinded.get(rider.id)
     const elapsed = blind ? (tick - blind.tick) / TICK_HZ : Infinity
-    if (blind && elapsed < FLASH.hold) return blind.input
+    if (blind && elapsed <= FLASH.hold) {
+      blind.input = this.blindInput(blind, tick)
+      return blind.input
+    }
     if (blind && elapsed >= FLASH.hold + FLASH.fade) this.blinded.delete(rider.id)
     const plan = this.plan(rider, riders, tick, zone)
     if (blind && elapsed < FLASH.hold + FLASH.fade) {
       const recovery = (elapsed - FLASH.hold) / FLASH.fade
-      return { ...plan, steer: blind.input.steer + (plan.steer - blind.input.steer) * recovery, brake: plan.brake * recovery }
+      return { ...plan, steer: blind.input.steer + (plan.steer - blind.input.steer) * recovery,
+        brake: blind.input.brake + (plan.brake - blind.input.brake) * recovery,
+        throttle: blind.input.throttle + (plan.throttle - blind.input.throttle) * recovery }
     }
     return plan
   }
 
   private plan(rider: Rider, riders: readonly Rider[], tick: number, zone?: SafeZone): Input {
-    let memory = this.memory.get(rider.id)
-    if (!memory) {
-      memory = { input: { ...NEUTRAL, throttle: 1 }, visits: [], seen: new Map() }
-      this.memory.set(rider.id, memory)
-    }
+    const memory = this.memoryFor(rider.id)
     const profile = PROFILES[clamp((rider.bot ?? 1) - 1, 0, PROFILES.length - 1)]
     // Stagger planning across the interval, especially after a standing start.
     const offset = Math.floor(riders.indexOf(rider) * profile.decisionTicks / riders.length)
     if ((tick + offset) % profile.decisionTicks !== 0 && (memory.visits.length || rider.speed < 2)) return memory.input
-    const { visits } = memory
-    if (!visits.length || tick - visits[visits.length - 1].tick >= HISTORY_STEP) {
-      const last = visits.at(-1)
-      const yaw = last ? last.yaw + angleDifference(last.yaw, rider.yaw) : rider.yaw
-      visits.push({ x: rider.x, z: rider.z, yaw, tick })
-      if (visits.length > 19) visits.shift()
-    }
+    this.noteVisit(rider, memory, tick)
     const target = this.opponent(rider, riders, tick, profile, memory.target)
     memory.target = target?.rider.id
-    const expert = profile.range === Infinity
     const pickup = this.pickupRoute(rider, target, profile, zone)
-    const outlook = { zone, opponent: target, pickup, lanes: this.lanes(rider, riders, memory, tick, profile) }
-    const pace = rider.speed < this.minimumSpeed + 5 ? 1 : profile.pace
+    return this.choose(rider, tick, memory, profile, { zone, opponent: target, pickup,
+      lanes: this.lanes(rider, riders, memory, tick, profile), probe: this.probeWalls })
+  }
+
+  private noteVisit(rider: Rider, { visits }: Memory, tick: number) {
+    const last = visits.at(-1)
+    if (last && tick - last.tick < HISTORY_STEP) return
+    const yaw = last ? last.yaw + angleDifference(last.yaw, rider.yaw) : rider.yaw
+    visits.push({ x: rider.x, z: rider.z, yaw, tick })
+    if (visits.length > 19) visits.shift()
+  }
+
+  private choose(rider: Rider, tick: number, memory: Memory, profile: Profile, outlook: Outlook): Input {
+    const { opponent: target, pickup, blindAge } = outlook
+    const expert = profile.range === Infinity
+    const pace = rider.speed < this.minimumSpeed + 5 ? 1 : blindAge === undefined ? profile.pace : .35
     const closeToBarrier = this.clearance(rider) < SOLID_BUFFER
     const exitCut = !!target && target.pressure > .35 && target.distance < 35
     const plans: Plan[] = TURNS.map(steer => ({ steer, pace, brake: 0, exitCut }))
@@ -145,21 +229,48 @@ export class BotDrivers {
       }
     }
     const chaseBoost = expert && !!target && target.distance > 18 && target.distance < 85
+    const escaping = blindAge !== undefined && outlook.zone && rider.out > 0
+      && (rider.x - this.arena.center.x) * rider.vx + (rider.z - this.arena.center.z) * rider.vz < 0
     if ((rider.skill?.held === 'jump' && rider.grounded && (best.safeSteps < profile.steps || best.crossing > .34))
-        || (rider.skill?.held === 'boost' && rider.grounded && (best.safeSteps < profile.steps || (target?.pressure ?? 0) > .2 || chaseBoost))) {
+        || (rider.skill?.held === 'boost' && rider.grounded && (best.safeSteps < profile.steps || escaping
+          || (blindAge !== undefined && best.crossing > .34) || (target?.pressure ?? 0) > .2 || chaseBoost))) {
       for (const steer of new Set([best.input.steer, 0, -1, 1])) {
         const trial = this.evaluate(rider, { steer, pace: 1, brake: 0, ability: 'activate:' + tick }, memory, profile, outlook, tick)
+        if (blindAge !== undefined && (trial.safeSteps < profile.steps || trial.trapped || trial.crossing > .34)) continue
         if (trial.score > best.score + 2) best = trial
       }
     }
-    if (rider.skill?.held === 'flash' && target) {
-      const range = Math.hypot(target.distance, rider.y - target.rider.y)
-      if (range < FLASH.near || (range <= FLASH.maxDistance && this.sees(target.rider, rider))) {
+    if (rider.skill?.held === 'flash') {
+      // A return flash is only worth risking while the last known heading is fresh.
+      const release = blindAge === undefined
+        ? target && this.flashOpportunity(rider, target.rider, tick, outlook.probe, expert)
+        : blindAge < .7 && outlook.lanes.some(({ other }) => other.team !== rider.team &&
+          this.flashOpportunity(rider, { ...other, x: other.x + other.vx * blindAge,
+            z: other.z + other.vz * blindAge, y: other.y + other.vy * blindAge }, tick, outlook.probe, true))
+      if (release) {
         best.input = { ...best.input, seq: tick, ability: 'activate:' + tick }
       }
     }
     memory.input = best.input
     return memory.input
+  }
+
+  private flashOpportunity(rider: Rider, enemy: Rider, tick: number, probe: WallSensor, expert: boolean) {
+    const range = Math.hypot(enemy.x - rider.x, enemy.y - rider.y, enemy.z - rider.z)
+    if (range > FLASH.maxDistance || (range >= FLASH.near && !this.sees(enemy, rider))) return false
+    if (!expert) return true
+    if (enemy.protectedUntil > tick + TICK_HZ) return false
+    if (range < Math.max(14, enemy.speed * .9) || this.pressure(enemy) > .5) return true
+    // Time the flash for the last chance to dodge a wall on the enemy's line.
+    let from = enemy
+    for (let i = 1; i <= 4; i++) {
+      const t = i * .25
+      const to = { ...enemy, x: enemy.x + enemy.vx * t, z: enemy.z + enemy.vz * t,
+        y: enemy.y + enemy.vy * t - (enemy.grounded ? 0 : P.gravity * t * t * .5) }
+      if (probe([from, to], tick + t * TICK_HZ, false).hit >= 0) return true
+      from = to
+    }
+    return false
   }
 
   private pickupRoute(rider: Rider, target: Target | undefined, profile: Profile, zone?: SafeZone) {
@@ -202,14 +313,15 @@ export class BotDrivers {
     return lanes
   }
 
-  private crossingRisk(next: Rider, lanes: Lane[], seconds: number) {
+  private crossingRisk(next: Rider, lanes: Lane[], seconds: number, age = 0) {
     if (seconds >= 1) return 0
+    const horizon = seconds + age
     let risk = 0
     for (const { other, fx, fz, speed, turn, starts } of lanes) {
       const dx = next.x - other.x, dz = next.z - other.z
       const along = dx * fx + dz * fz
       const arrival = (along - P.trailAnchor.z) / speed
-      if (arrival < starts || arrival > seconds + .04 || seconds - arrival >= this.rules.trailTime) continue
+      if (arrival < starts || arrival > horizon + .04 || horizon - arrival >= this.rules.trailTime) continue
       const drift = turn * Math.max(0, along) * arrival * .45
       const lateral = Math.abs(dx * fz - dz * fx - drift)
       const width = 1.25 + arrival * 2
@@ -290,7 +402,7 @@ export class BotDrivers {
 
   // A safe arc can still end in a pocket. Test short escape lanes beyond
   // the planned turn before committing to a cut or braking into a gap.
-  private trapped(rider: Rider, tick: number, zone?: SafeZone) {
+  private trapped(rider: Rider, tick: number, { zone, probe }: Outlook) {
     if (!rider.grounded) return false
     const reach = clamp(rider.speed * .55, 6, 17)
     const spread = .5 / (1 + rider.speed / 45 + Math.max(0, rider.speed - 28) * .11)
@@ -302,7 +414,7 @@ export class BotDrivers {
       if (zone && zone.outsideTicks <= TICK_HZ
           && Math.hypot(end.x - this.arena.center.x, end.z - this.arena.center.z) > zone.ring) continue
       end.y = rampSurface(this.arena, end.x, end.z).y + P.halfHeight
-      if (this.probeWalls([rider, end], tick + Math.round(TICK_HZ * .55), false).hit < 0) return false
+      if (probe([rider, end], tick + Math.round(TICK_HZ * .55), false).hit < 0) return false
     }
     return true
   }
@@ -380,7 +492,7 @@ export class BotDrivers {
       const stalled = !protectedNow && next.speed < this.minimumSpeed
       if (pickup && !next.grounded && skillBallHit(sample, next, pickup.point) !== undefined) collects = true
       if (!protectedNow && lanes.length && (expert || seconds <= .55)) {
-        crossing = Math.max(crossing, this.crossingRisk(next, lanes, seconds))
+        crossing = Math.max(crossing, this.crossingRisk(next, lanes, seconds, outlook.blindAge))
       }
       if (zone) {
         const distance = Math.hypot(next.x - this.arena.center.x, next.z - this.arena.center.z)
@@ -395,7 +507,7 @@ export class BotDrivers {
       path.push(next)
       if (path.length > WALL_PROBE_STEPS || step === profile.steps - 1 || impact || stalled || expiredOutside) {
         const checkSpace = (step + 1) % (WALL_PROBE_STEPS * 2) === 0 || step === profile.steps - 1
-        const { hit, close, ownParallel } = this.probeWalls(path, futureTick, checkSpace)
+        const { hit, close, ownParallel } = outlook.probe(path, futureTick, checkSpace)
         if (hit !== -1 || impact || stalled || expiredOutside) {
           safeSteps = hit === -1 ? step : step - (path.length - 1 - hit)
           hardContact = hit === -1 && impact && !stalled && !expiredOutside
@@ -457,7 +569,7 @@ export class BotDrivers {
       }
     }
     const wallRisk = (wallPenalty + endBarrierGap ** 2 * .26) * (cuttingAcross ? profile.edgeRisk : 1)
-    const trapped = expert && !penalty && !cuttingAcross && this.trapped(sample, tick + safeSteps * BOT_STEP_TICKS, zone)
+    const trapped = expert && !penalty && !cuttingAcross && this.trapped(sample, tick + safeSteps * BOT_STEP_TICKS, outlook)
     if (zone && (zone.closing || zone.outsideTicks <= TICK_HZ || zone.suddenIn < 4 || rider.out)) {
       // Keep enough room to turn back in at the end of the prediction.
       const dx = sample.x - this.arena.center.x, dz = sample.z - this.arena.center.z

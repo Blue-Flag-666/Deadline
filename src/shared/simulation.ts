@@ -7,7 +7,7 @@ import { NEUTRAL } from './protocol.ts'
 import { victoryClips, type Victory } from './soundtrack.ts'
 import type { Elimination, FlashEvent, Frame, Input, Rider, Skill, SkillBall, StartData, Trail } from './protocol.ts'
 import { BOT_STEP_TICKS, BotDrivers } from './bots.ts'
-import type { WallProbe } from './bots.ts'
+import type { SafeZone, WallProbe, WallSensor } from './bots.ts'
 const SKILLS = Object.keys(SKILL_BALL.types) as Skill[]
 const BOT_WALL_MARGIN = .24
 const BOT_WALL_SPACE = 2.55
@@ -37,6 +37,7 @@ const NO_TRAILS: ReadonlySet<Trail> = new Set()
 const cellKey = (x: number, z: number) => x * 65536 + z
 class TrailIndex {
   private cells = new Map<number, Set<Trail>>()
+  private sharedCells?: Set<number>
   private owners = new Map<string, Set<Trail>>()
   count = 0
   private updateCells(trail: Trail, add: boolean) {
@@ -49,6 +50,10 @@ class TrailIndex {
       for (let z = zStart; z <= zEnd; z++) {
         const key = cellKey(x, z)
         let cell = this.cells.get(key)
+        if (cell && this.sharedCells?.delete(key)) {
+          cell = new Set(cell)
+          this.cells.set(key, cell)
+        }
         if (add) {
           if (!cell) this.cells.set(key, cell = new Set())
           cell.add(trail)
@@ -72,6 +77,15 @@ class TrailIndex {
   }
   removeOwner(owner: string) {
     for (const trail of this.owners.get(owner) ?? []) this.remove(trail)
+  }
+  // Published segments are immutable. Only copy a shared cell on its first
+  // subsequent edit, even if the same flash hits every expert in the arena.
+  snapshot(): Pick<TrailIndex, 'count' | 'near'> {
+    const copy = new TrailIndex()
+    copy.count = this.count
+    copy.cells = new Map(this.cells)
+    this.sharedCells = new Set(this.cells.keys())
+    return copy
   }
   near(a: Point, b: Point, margin = 0): ReadonlySet<Trail> {
     let result: Set<Trail> | undefined
@@ -211,6 +225,7 @@ export class Match {
       ?? candidates.find(legal)
   }
   private eliminate(rider: Rider, reason: Elimination['reason'], trail?: Trail, previous?: Point) {
+    if (rider.bot) this.botDrivers.reset(rider.id)
     this.eliminatedOwners.add(rider.id)
     rider.alive = false
     rider.skill = undefined
@@ -287,13 +302,13 @@ export class Match {
     while (list.length > 4) list.shift()
     this.recent.set(rider.id, list)
   }
-  private lightWall(rider: Rider, old: Point, trails = this.index.near(old, rider), tick = this.tick, margin = 0) {
+  private lightWall(rider: Rider, old: Point, trails = this.index.near(old, rider), tick = this.tick, margin = 0, recent = this.recent) {
     let best: Trail | undefined
     let first = Infinity
     for (const trail of trails) {
       if (trail.until <= tick) continue
       if (trail.owner === rider.id) {
-        if (this.recent.get(rider.id)?.includes(trail)
+        if (recent.get(rider.id)?.includes(trail)
           && Math.hypot(old.x - trail.b.x, old.z - trail.b.z) < P.ownClearance) continue
       } else if (trail.team === rider.team && !this.rules.friendlyFire) continue
       const hit = wallHit(old, rider, trail, margin)
@@ -301,8 +316,9 @@ export class Match {
     }
     return best
   }
-  private botWallProbe(path: Rider[], endTick: number, checkSpace = true): WallProbe {
-    if (!this.index.count) return OPEN_PATH
+  private botWallProbe(path: Rider[], endTick: number, checkSpace = true,
+    index: Pick<TrailIndex, 'count' | 'near'> = this.index, recentByOwner = this.recent): WallProbe {
+    if (!index.count) return OPEN_PATH
     const rider = path[path.length - 1]
     const expert = rider.bot === 3
     let minX = path[0].x, maxX = minX, minZ = path[0].z, maxZ = minZ
@@ -312,17 +328,17 @@ export class Match {
     }
     // Share the spatial search, then sweep every segment of the sampled curve.
     const margin = checkSpace ? (expert ? EXPERT_PARALLEL_SPACE : BOT_OWN_WALL_SPACE) : BOT_WALL_MARGIN
-    const trails = this.index.near({ x: minX, y: 0, z: minZ }, { x: maxX, y: 0, z: maxZ }, margin)
+    const trails = index.near({ x: minX, y: 0, z: minZ }, { x: maxX, y: 0, z: maxZ }, margin)
     if (!trails.size) return OPEN_PATH
     for (let i = 1; i < path.length; i++) {
       const tick = endTick - (path.length - 1 - i) * BOT_STEP_TICKS
-      if (tick >= path[i].protectedUntil && this.lightWall(path[i], path[i - 1], trails, tick, BOT_WALL_MARGIN)) {
+      if (tick >= path[i].protectedUntil && this.lightWall(path[i], path[i - 1], trails, tick, BOT_WALL_MARGIN, recentByOwner)) {
         return { hit: i, close: true }
       }
     }
     if (!checkSpace) return OPEN_PATH
     const forwardX = Math.sin(rider.yaw), forwardZ = Math.cos(rider.yaw)
-    const recent = this.recent.get(rider.id)
+    const recent = recentByOwner.get(rider.id)
     let close = false
     for (const trail of trails) {
       if (trail.until <= endTick) continue
@@ -380,16 +396,26 @@ export class Match {
     this.recent.clear()
     for (const rider of this.riders) rider.out = 0
   }
-  private detonate(source: Rider, riders: Rider[]) {
+  private detonate(source: Rider, riders: Rider[], zone?: SafeZone) {
     // Use the same pre-move poses for everyone, even if a rider dies this tick.
     const { x, y, z } = source
     const distances: Record<string, number> = {}
+    // Only make a copy if a sighted expert is hit. All observers of this
+    // detonation share the same read-only wall data.
+    let snapshot: WallSensor | undefined
+    const rememberWalls = () => {
+      if (snapshot) return snapshot
+      const index = this.index.snapshot()
+      const recent = new Map(Array.from(this.recent, ([id, list]) => [id, list.slice()]))
+      snapshot = (path, tick, space) => this.botWallProbe(path, tick, space, index, recent)
+      return snapshot
+    }
     for (const rider of riders) {
       if (!rider.alive || rider === source) continue
       const distance = Math.hypot(rider.x - x, rider.y - y, rider.z - z)
       if (!rider.bot) distances[rider.id] = distance
       else if (distance <= FLASH.maxDistance && (distance < FLASH.near || this.botDrivers.sees(rider, source))) {
-        this.botDrivers.flash(rider.id, this.tick)
+        this.botDrivers.flash(rider, riders, this.tick, zone, rememberWalls)
       }
     }
     this.flashes.push({ tick: this.tick, owner: source.id, position: { x, y, z }, distances })
@@ -473,7 +499,7 @@ export class Match {
     this.riders = moved
     for (let i = 0; i < moved.length; i++) {
       const use = moved[i].skill?.lastUse
-      if (use?.kind === 'flash' && use !== old[i].skill?.lastUse) this.detonate(old[i], old)
+      if (use?.kind === 'flash' && use !== old[i].skill?.lastUse) this.detonate(old[i], old, zone)
     }
     if (!freeDrive && (!suddenDeath || enteringSuddenDeath)) {
       for (const [index, rider] of moved.entries()) {
