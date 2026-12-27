@@ -18,7 +18,7 @@ function time(value: number) {
 function clipRange(start: number, seconds = WIN_SECONDS) {
   return time(start) + ' ~ ' + time(start + seconds)
 }
-function title(url: string) {
+export function musicTitle(url: string) {
   for (const template of templates) {
     const [prefix, suffix] = template.url.split('{id}')
     if (url.startsWith(prefix) && url.endsWith(suffix)) {
@@ -156,7 +156,7 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
       const label = bg ? '背景歌单' : '获胜音乐'
       const rows = list.map((song, i) => {
         const clip = prefs.victory[i]
-        const name = escape(song.name || title(song.url))
+        const name = escape(song.name || musicTitle(song.url))
         const range = bg ? time(song.duration) : clipRange(clip.start, clip.seconds)
         return `<div class="music-row">
           <button type="button" class="music-saved" data-edit="${i}" title="载入 ${name}">
@@ -227,13 +227,13 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
       <button type="button" class="secondary">保存</button><button type="button" class="quiet">取消</button>`
     const field = row.querySelector('input')!
     field.value = song.name ?? ''
-    field.placeholder = title(song.url)
+    field.placeholder = musicTitle(song.url)
     const commit = () => {
       const name = field.value.trim()
       if (track?.url === song.url && nameInput.value === (song.name ?? '')) nameInput.value = name
       if (name) song.name = name
       else delete song.name
-      save(false)
+      save('start' in song)
       slots()
     }
     row.querySelector<HTMLButtonElement>('.secondary')!.onclick = commit
@@ -497,7 +497,7 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
       examples.open = false
       tools.hidden = false
       nameInput.value = selected?.name ?? ''
-      nameInput.placeholder = title(url)
+      nameInput.placeholder = musicTitle(url)
       find('.music-ticks span:last-child').textContent = time(duration)
       const short = duration < MIN_WIN_SECONDS
       for (const el of form.querySelectorAll<HTMLElement>('#music-clip,.music-lane,.music-clip-controls')) el.hidden = short
@@ -535,7 +535,7 @@ export function musicSettings(form: HTMLFormElement, prefs: Preferences, save: (
       return song.duration >= MIN_WIN_SECONDS ? [song, { ...song, start, seconds }] : [song]
     },
     describe: song => ({
-      name: song.name || title(song.url),
+      name: song.name || musicTitle(song.url),
       range: 'start' in song ? clipRange(song.start, song.seconds) : time(song.duration),
     }),
     play: (song, done) => void listen('start' in song, song, done),

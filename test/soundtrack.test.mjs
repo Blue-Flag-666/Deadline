@@ -28,7 +28,7 @@ test('legacy music settings migrate and lists are validated and bounded independ
   const named = { ...song, name: '  夜航  ' }
   assert.equal(readSong(named).name, '夜航')
   assert.equal(readSoundtrack({ victory: named }).victory[0].name, '夜航')
-  assert.deepEqual(victoryClips([named]), [clip])
+  assert.deepEqual(victoryClips([named]), [{ ...clip, name: '夜航' }])
 })
 
 test('either edge can snap to the playhead, without snapping past the track boundaries', () => {
@@ -114,7 +114,7 @@ test('both grids hold for one second before 3 and every peer receives the same f
   }
   checkGrid()
   match.setVictory('a', { ...clip, start: 8 })
-  match.setVictory('b', { ...clip, url })
+  match.setVictory('b', { ...clip, name: '夜航' })
   match.setVictory('c', { ...clip, start: 70 })
   for (const r of match.riders) if (r.id !== 'b') r.protectedUntil = 0
   match.step()
@@ -123,7 +123,8 @@ test('both grids hold for one second before 3 and every peer receives the same f
   match.setVictory('b', null)
   for (const peer of [false, true]) {
     const frame = unpackRosterFrame(packRosterFrame(match.snapshot(), peer), drivers)
-    assert.deepEqual(frame.victory, clip)
+    assert.equal(frame.mvp, 'b')
+    assert.deepEqual(frame.victory, { ...clip, name: '夜航' })
   }
   advance(PHYSICS.roundBreak * TICK_HZ)
   checkGrid()
@@ -131,6 +132,7 @@ test('both grids hold for one second before 3 and every peer receives the same f
   match.step()
   assert.equal(match.phase, 'break')
   assert.equal(match.winner, null)
+  assert.equal(match.snapshot().mvp, undefined)
   assert.equal(match.snapshot().victory, undefined)
 })
 

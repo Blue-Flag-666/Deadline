@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="mvp-helmet" viewBox="0 0 112 88" aria-hidden="true">
+  <defs>
+    <linearGradient id="mvp-sky" x2=".85" y2="1">
+      <stop stop-color="currentColor"/><stop offset=".73" stop-color="#0a1729"/>
+    </linearGradient>
+    <linearGradient id="mvp-shell" x1=".15" y1="0" x2=".75" y2="1">
+      <stop stop-color="#94acc4"/><stop offset=".26" stop-color="#38485e"/>
+      <stop offset=".52" stop-color="#141e31"/><stop offset=".78" stop-color="#080f21"/><stop offset="1" stop-color="#273349"/>
+    </linearGradient>
+    <linearGradient id="mvp-glass" x1=".44" y1="0" x2=".5" y2="1">
+      <stop stop-color="#e7fcff"/><stop offset=".18" stop-color="currentColor"/>
+      <stop offset=".63" stop-color="#17243c"/><stop offset="1" stop-color="#060a17"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#mvp-sky)" d="M0 0h112v88H0z"/>
+  <path fill="#071325" opacity=".56" d="M0 0h47L0 51zm0 62L57 0h6L0 68z"/>
+  <path fill="currentColor" opacity=".38" d="M112 10V0h-7L24 88h16zm0 8L48 88h4l60-65z"/>
+  <path fill="url(#mvp-shell)" stroke="#091526" stroke-width="2" d="M4 88q4-16 17-21l14-5 7-16 25 8 3 8 19 7q8 4 13 19Z"/>
+  <path fill="#070d1c" d="M15 88q5-17 22-23l3-13 25 5-2 8 16 7 10 16z"/>
+  <path fill="none" stroke="currentColor" stroke-width="3" d="M10 79q5-10 26-13l13 22m28-21 13 9 5 12"/>
+  <path fill="url(#mvp-shell)" stroke="#101b2d" stroke-width="1.4" d="M31 42C25 17 39 4 56 4c20-1 30 11 30 26l-2 16 3 5-6 11q-2 4-11 3L41 55Z"/>
+  <path fill="#050a16" d="M44 31q8-11 41-8l4 7-4 17-18 4-13-10-12-2z"/>
+  <path fill="url(#mvp-glass)" d="M51 31q16-7 34-5l1 5-4 13-14 3-10-7z"/>
+  <path fill="#fff" opacity=".6" d="M59 30l13-3-10 13-3-3zm16-3h3L65 42z"/>
+  <path fill="currentColor" d="M64 5l6 2q7 4 10 12l-4 1q-5-10-12-15M30 27q0-8 10-15l-6 16 1 15-3-3z"/>
+  <path fill="none" stroke="currentColor" stroke-width="1.8" d="M47 35l9 9 7 16 16 3m-27-33q17-8 34-5M31 45l9 9 18 6"/>
+  <path fill="#070d1a" d="M65 52l17-2-3 7-11 1z"/>
+  <path fill="none" stroke="currentColor" d="M69 54l10-2m-8 4 7-1"/>
+  <circle cx="45" cy="35" r="5.2" fill="#0c1120" stroke="currentColor" stroke-width="2"/>
+  <path fill="#fff" opacity=".65" d="M37 16Q47 2 65 7q-15-1-28 9"/>
+</svg>

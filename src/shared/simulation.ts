@@ -114,6 +114,8 @@ export class Match {
   private readonly choices = new Map<string, Victory[]>()
   private victory?: Victory
   private killsAtStart: number[] = []
+  private readonly roundKills = new Map<string, number>()
+  private mvp?: string
   scores: Record<number, number> = {}
   private readonly inputs = new Map<string, Input>()
   private readonly withdrawn = new Set<string>()
@@ -217,7 +219,10 @@ export class Match {
     this.anchors.delete(rider.id)
     this.recent.delete(rider.id)
     const killer = trail && trail.owner !== rider.id ? this.riders.find(r => r.id === trail.owner) : undefined
-    if (killer) killer.kills++
+    if (killer) {
+      killer.kills++
+      if (killer.team !== rider.team) this.roundKills.set(killer.id, (this.roundKills.get(killer.id) ?? 0) + 1)
+    }
     this.events.push({ id: ++this.eventId, tick: this.tick, victim: rider.id, killer: killer?.id, reason,
       airborne: killer && trail && previous && wallIsAirborneAtHit(previous, rider, trail, this.arena) ? true : undefined,
       team: rider.team, color: rider.color, position: { x: rider.x, y: rider.y, z: rider.z } })
@@ -393,6 +398,8 @@ export class Match {
     this.flashes = []
     this.winner = null
     this.victory = undefined
+    this.roundKills.clear()
+    this.mvp = undefined
     this.suddenDeath = false
     this.phase = 'countdown'
     this.phaseEnd = this.tick + P.countdown * TICK_HZ
@@ -518,9 +525,14 @@ export class Match {
       lastTeam = r.team
     }
     this.winner = lastTeam
-    // Freeze one clip per round. Prefer a surviving teammate, then seat order.
-    const team = this.riders.filter(r => r.team === lastTeam && !this.withdrawn.has(r.id) && this.choices.has(r.id))
-    const dj = team.find(r => r.alive) ?? team[0]
+    // Freeze the winning side's MVP before free driving or a disconnect can change the roster.
+    const winners = this.riders.filter(r => r.team === lastTeam && !this.withdrawn.has(r.id))
+    const kills = (r: Rider) => this.roundKills.get(r.id) ?? 0
+    const [best] = [...winners].sort((a, b) => kills(b) - kills(a) || Number(b.alive) - Number(a.alive) || b.lives - a.lives)
+    this.mvp = best?.id
+    // Prefer the MVP's music, falling back to the existing team playlist.
+    const team = winners.filter(r => this.choices.has(r.id))
+    const dj = team.find(r => r.id === this.mvp) ?? team.find(r => r.alive) ?? team[0]
     const clips = dj && this.choices.get(dj.id)
     this.victory = clips && clips[Math.floor(Math.random() * clips.length)]
     if (this.winner !== null) this.scores[this.winner]++
@@ -534,6 +546,7 @@ export class Match {
     return { tick: this.tick, time, round: this.round, phase: this.phase,
       phaseLeft: Math.max(0, (this.phaseEnd - this.tick) / TICK_HZ), ring, ringStage: stage,
       ...(this.phase === 'playing' && this.suddenDeath ? { suddenDeath: true } : {}),
+      ...(this.phase === 'break' && this.mvp ? { mvp: this.mvp } : {}),
       ...(this.phase === 'break' && this.victory ? { victory: this.victory } : {}),
       riders: this.riders.map(r => ({ ...r })), scores: { ...this.scores }, winner: this.winner,
       events: afterEvent >= this.eventId ? [] : this.events.filter(event => event.id > afterEvent),

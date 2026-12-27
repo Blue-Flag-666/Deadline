@@ -18,6 +18,7 @@ import { Audio } from './client/audio.ts'
 import { exposure, FlashScreen } from './client/flash.ts'
 import { shareableMusic, victoryClips } from './shared/soundtrack.ts'
 import { musicSettings } from './client/musicSettings.ts'
+import { roundBanner } from './client/roundBanner.ts'
 import { MUSIC_HASH } from './client/musicCode.ts'
 import { startCountdown, suddenDeathCountdown } from './client/cues.ts'
 import { musicScene } from './client/music.ts'
@@ -67,15 +68,20 @@ $('app').innerHTML = `
     <div class="race-top"><div class="race-data"><b id="race-map"></b><small id="round"></small>
       <small id="sudden-death-countdown" class="sudden-death" hidden></small></div><div id="teams" title="按住查看战况"></div>
     <button id="pause" class="icon-button" type="button" aria-label="比赛菜单"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3h4v14H4zm8 0h4v14h-4z"/></svg></button></div>
-    <div id="notices"><div id="race-status" hidden></div><div id="race-hint" hidden></div><div id="out" hidden></div></div>
+    <div id="notices">
+      <section id="round-result" role="status"></section>
+      <div id="race-status" hidden></div>
+      <div id="respawn-countdown" role="timer" hidden>重生倒计时<b id="respawn-seconds"></b></div>
+      <div id="race-hint" hidden></div><div id="out" hidden></div>
+    </div>
     <div id="feed" aria-live="polite"></div>
     <canvas id="radar" width="336" height="336" aria-label="俯视小地图"></canvas>
     <div class="vehicle" id="instruments">
       <div id="skill-status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l8-6 8 6M4 10l8-6 8 6"/><path d="M12 1v22M1 12h22M5 5l14 14M5 19 19 5"/></svg><b></b><span></span></div>
       <div id="spectator" hidden>
-        <button type="button" id="previous-rider" aria-label="观战上一名车手">‹</button>
+        <button type="button" id="previous-rider" aria-label="切换到上一名车手">‹</button>
         <small id="vehicle-label" aria-live="polite"></small>
-        <button type="button" id="next-rider" aria-label="观战下一名车手">›</button>
+        <button type="button" id="next-rider" aria-label="切换到下一名车手">›</button>
       </div>
       <div class="speed-readout">
         <div id="engine-readout"><b id="gear">1</b></div>
@@ -828,11 +834,26 @@ function begin(next: 'solo' | 'local', arenaId: string, settings: Rules) {
 }
 
 const feedIcons = {
-  trail: 'M3 16 8 5h8l5 11H3Zm5-3h8M10 9h4',
-  outside: 'M11 4H6v12h5m1-6h10m-4-4 4 4-4 4',
-  stall: 'M13 2 6 11h5l-1 7 8-10h-5l1-6Z',
-  disconnect: 'M5 5l14 10m0-10L5 15',
-  wings: 'M12 8C9 4 5 4 1 3l3 6 4 3 4 4 4-4 4-3 3-6c-4 1-8 1-11 5Zm-8 1 5 1m11-1-5 1',
+  trail: `<svg class="feed-bike" viewBox="0 0 66 26" aria-hidden="true">
+    <path d="M0 11 11.5 10l-2.3 4.5L4 14zm3 6h6l.9 4L0 20z"/>
+    <g fill="none" stroke="currentColor" stroke-width="3.8">
+      <circle cx="19" cy="17" r="6.5"/><circle cx="57" cy="17" r="6.5"/>
+    </g>
+    <path d="M12 4Q17 2 24 5c9 5 10-8 22 0l-2-4q8 0 13 6C49 7 45 14 47 21l-4 2H28C32 11 21 7 16 7Z"/>
+    <path fill="#061223" d="M26 8q8 3 18-1l-8 9h-4z"/>
+    <path fill="white" d="M30 21c8-4 11-13 20-14-6 4-6 10-10 14zM14 4q3-1 8 1l2 2-8-1z"/>
+    <path fill="none" stroke="white" stroke-width="1.1" d="M13 17a6 6 0 0 1 9-5.2M51 17a6 6 0 0 1 9-5.2"/>
+  </svg>`,
+  outside: '<svg viewBox="0 0 22 20" aria-hidden="true"><path d="M11 2H2v16h9v-3H5V5h6zm-3 6.5h7V5l7 5-7 5v-3.5H8z"/></svg>',
+  stall: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 0 2 12h7l-2 8L18 7h-7z"/></svg>',
+  disconnect: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 5l3-3 5 5 5-5 3 3-5 5 5 5-3 3-5-5-5 5-3-3 5-5z"/></svg>',
+}
+function feedSkull(airborne = false) {
+  const wing = 'M-.5 6Q-3 2-11 1T-24-6Q-24 2-14 5l8 2.5L-21 5q3 7 15 6.5L-16 13Q-12 17-4 15l-6 3Q-3 21 2 17Q-1.5 14-.5 6Z'
+  return `<svg class="feed-skull${airborne ? ' winged' : ''}" viewBox="${airborne ? '-24 -7 68 29' : '0 0 20 22'}" aria-hidden="true">
+    ${airborne ? `<path d="${wing}"/><path transform="translate(20 0) scale(-1 1)" d="${wing}"/>` : ''}
+    <path fill-rule="evenodd" d="M1 10a9 9 0 0 1 18 0v4l-3.5 2-1 5H12v-3h-1v3H9v-3H8v3H5.5l-1-5L1 14zm3-2v3a2 2 0 0 0 4-1zm12 0-4 2a2 2 0 0 0 4 1zm-6 4-1.6 3h3.2z"/>
+  </svg>`
 }
 const feedReasons = { trail: '撞上光墙', outside: '出圈淘汰', stall: '低速自毁', disconnect: '离开比赛' }
 function showElimination(event: Elimination, riders: Rider[]) {
@@ -841,30 +862,17 @@ function showElimination(event: Elimination, riders: Rider[]) {
   const victimName = victim?.name ?? '车手'
   const entry = document.createElement('div')
   entry.className = 'feed-entry'
-  const addName = (name: string, team: number) => {
-    const label = document.createElement('b')
-    label.textContent = name
-    label.style.color = COLORS[team % COLORS.length]
-    entry.append(label)
-  }
-  const addIcon = (name: keyof typeof feedIcons) => {
-    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    icon.setAttribute('viewBox', '0 0 24 20')
-    icon.setAttribute('aria-hidden', 'true')
-    icon.classList.add('feed-icon', 'feed-icon-' + name)
-    const path = document.createElementNS(icon.namespaceURI, 'path')
-    path.setAttribute('d', feedIcons[name])
-    icon.append(path)
-    entry.append(icon)
-  }
-  if (killer) addName(killer.name, killer.color ?? killer.team)
-  addIcon(event.reason)
-  if (event.airborne) addIcon('wings')
-  addName(victimName, event.color ?? victim?.color ?? event.team)
+  if (event.victim === player) entry.classList.add('feed-death')
+  else if (event.killer === player) entry.classList.add('feed-kill')
+  const name = (text: string, color: number) => `<bdi style="--rider:${COLORS[color % COLORS.length]}">${escape(text)}</bdi>`
+  if (killer) entry.style.setProperty('--bike', COLORS[killer.color ?? killer.team])
+  entry.innerHTML = (killer ? name(killer.name, killer.color ?? killer.team) : '')
+    + feedIcons[event.reason] + (killer ? feedSkull(event.airborne) : '')
+    + name(victimName, event.color ?? victim?.color ?? event.team)
   entry.setAttribute('aria-label', killer ? `${killer.name} ${event.airborne ? '用空中光墙' : ''}击败 ${victimName}` : `${victimName} ${feedReasons[event.reason]}`)
   const feed = $('feed')
-  feed.prepend(entry)
-  while (feed.childElementCount > 3) feed.lastChild?.remove()
+  feed.append(entry)
+  while (feed.childElementCount > 3) feed.firstElementChild?.remove()
   window.setTimeout(() => entry.remove(), 4000)
 }
 
@@ -949,6 +957,11 @@ function accept(next: Frame, joining = false) {
   }
   const self = next.riders.find(r => r.id === player)
   const lastSelf = previousRiders?.find(r => r.id === player)
+  if (phaseChanged || joining || !previousRiders) {
+    lastHud = -Infinity
+    $('round-result').innerHTML = next.phase === 'break'
+      ? roundBanner(next, self, next.winner === null ? '' : teamLabel(next.winner, next.riders)) : ''
+  }
   if (musicChanged || joining || self?.alive !== lastSelf?.alive) syncAudio()
   if (visible && next.phase === 'countdown') audio?.scheduleGrid(next.phaseLeft)
   if (visible && next.phase === 'playing' && rules.shrinking && !next.suddenDeath) {
@@ -1633,7 +1646,7 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   const spectator = $('spectator')
   spectator.hidden = !!own?.alive || !target
   if (!spectator.hidden && target) {
-    hudText($('vehicle-label'), '观战 · ' + target.name)
+    hudText($('vehicle-label'), target.name)
     spectator.classList.toggle('switchable', spectating && riders.some(r => r.alive && r.id !== target.id))
   }
   const accent = COLORS[target?.color ?? target?.team ?? 0]
@@ -1647,7 +1660,8 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   hudText($('gear'), motor ? String(motor.gear) : '—')
   hudText($('rpm'), motor ? Math.round(motor.rpm / 50) * 50 + ' RPM' : '— RPM')
   const protectedFor = target ? Math.max(0, (target.protectedUntil - frame.tick) / TICK_HZ) : 0
-  hudText($('vehicle-state'), !target ? '' : protectedFor > 0 && frame.phase === 'playing' ? '保护 ' + protectedFor.toFixed(1) + ' s'
+  hudText($('vehicle-state'), !target ? '' : frame.phase === 'break' && own?.alive ? '自由驾驶 · ' + Math.ceil(frame.phaseLeft * 2) / 2 + ' 秒'
+    : protectedFor > 0 && frame.phase === 'playing' ? '保护 ' + protectedFor.toFixed(1) + ' s'
     : !target.grounded ? '腾空' : preferences.auto && own?.alive ? '自动加速' : '')
   $('engine-readout').dataset.shift = String(Math.sign(motor?.shift ?? 0))
   const bar = $('rpm-bar')
@@ -1690,6 +1704,7 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
     }
   }
   let notice = '', hint = ''
+  let respawnSeconds = 0
   let lowSpeed = false
   const showSuddenCountdown = suddenCountdown > 0 && !(mode === 'local' && connection.reconnecting)
   if (mode === 'local' && connection.reconnecting) {
@@ -1704,20 +1719,14 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
       if (!preferences.auto && own?.alive && !lastDrivingInput?.throttle) hint = `按住 ${actionHint('throttle')} 加速`
     }
   }
-  else if (frame.phase === 'break') {
-    const winner = frame.winner === null ? '本局平局' : teamLabel(frame.winner, frame.riders) + ' 赢得本局'
-    const activity = own?.alive ? '自由驾驶' : target ? '观战' : '等待结算'
-    notice = winner
-    hint = activity + ' · ' + Math.ceil(frame.phaseLeft * 2) / 2 + ' 秒'
-  }
   else if (showSuddenDeathNotice) notice = '进入突然死亡'
-  else if (own && !own.alive && own.lives) {
-    const left = Math.ceil((own.respawnAt - frame.tick) / TICK_HZ)
-    notice = left > 0 ? `${left} 秒后复活` : '等待复活'
-    if (crash) hint = feedReasons[crash.reason]
-  } else if (spectating && crash && !target) {
-    notice = feedReasons[crash.reason]
-  } else if (own?.alive && (!arena.bowlDepth || own.grounded) && own.speed < minimumSpeed + 2
+  else if (frame.phase === 'playing' && own && !own.alive && own.lives) {
+    const remaining = own.respawnAt - frame.tick
+    if (remaining <= 0) notice = '等待重生'
+    else if (!showSuddenCountdown || remaining < secondsToSuddenDeath * TICK_HZ) {
+      respawnSeconds = Math.ceil(remaining / TICK_HZ)
+    }
+  } else if (frame.phase === 'playing' && own?.alive && (!arena.bowlDepth || own.grounded) && own.speed < minimumSpeed + 2
       && (!protectedFor || (!preferences.auto && !lastDrivingInput?.throttle))) {
     lowSpeed = true
     notice = '低速淘汰线 ' + rules.minimumSpeed + ' km/h'
@@ -1725,12 +1734,14 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   }
   if (showSuddenCountdown) {
     // Keep urgent driving warnings visible under the countdown.
-    if (lowSpeed || (own?.lives && !own.alive && own.respawnAt - frame.tick < secondsToSuddenDeath * TICK_HZ)) hint = notice
+    hint = notice
     lowSpeed = false
     notice = suddenCountdown + ' 秒后进入突然死亡'
   }
   $('race-status').hidden = !notice
   hudText($('race-status'), notice)
+  $('respawn-countdown').hidden = !respawnSeconds
+  if (respawnSeconds) hudText($('respawn-seconds'), String(respawnSeconds))
   $('race-hint').hidden = !hint
   hudText($('race-hint'), hint)
   $('race-status').dataset.phase = showSuddenDeathNotice || showSuddenCountdown ? 'sudden-death' : frame.phase

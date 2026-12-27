@@ -985,19 +985,112 @@ td button { width: 100%; text-align: left; padding: 7px }
   color: #e7fbff; font-family: var(--ui); font-weight: 800; text-align: center;
   text-shadow: 0 0 24px #3addef71, 0 3px 10px #000 }
 #notices > div { max-width: 74vw; overflow-wrap: anywhere }
-#race-status { font-size: clamp(19px, 2.7vw, 34px); line-height: 1.22 }
-#race-status[data-phase="countdown"] { font: 800 clamp(44px, 7vw, 86px)/1 var(--mono) }
+#notices:has(#round-result:not(:empty)) { top: max(11%, calc(max(var(--edge), env(safe-area-inset-top)) + 54px)) }
+#notices:has(#round-result:not(:empty)) + #feed { max-width: 20vw }
+#round-result:empty { display: none }
+#round-result {
+  font-size: clamp(10px, min(1.06vw, 1.94vh), 22px);
+  width: min(60em, 96vw); color: white; line-height: 1.1; text-shadow: none;
+}
+.round-ribbon, .round-mvp {
+  --ink: color-mix(in srgb, var(--tone) 25%, #030911);
+  --light: color-mix(in srgb, var(--tone) 65%, white);
+}
+.round-ribbon {
+  display: flex; align-items: center; justify-content: space-between; margin: auto;
+  width: min(38em, 72vw); height: 4.65em; padding-inline: 1.35em; gap: .8em;
+  color: var(--tone); border-inline: .36em solid; border-radius: .24em;
+  background:
+    linear-gradient(90deg, currentColor, transparent 44%, transparent 56%, currentColor) top / 100% 1px no-repeat,
+    linear-gradient(90deg, currentColor, transparent 44%, transparent 56%, currentColor) bottom / 100% 1px no-repeat,
+    radial-gradient(circle, #ffffff12 .7px, transparent 1px) 50% / 4px 4px,
+    linear-gradient(90deg, var(--ink), #060b12e8 47%, #060b12e8 53%, var(--ink));
+  box-shadow: inset 0 0 1.3em color-mix(in srgb, currentColor 14%, transparent), 0 .3em 1em #02081766;
+}
+.round-ribbon > svg { flex: none; width: 1.65em; fill: none; stroke: currentColor; stroke-width: 4 }
+.round-ribbon > svg:last-child { transform: scaleX(-1) }
+.round-ribbon strong {
+  font-size: 2.57em; font-weight: 900; letter-spacing: .34em; padding-left: .34em;
+  text-shadow: 0 0 .38em color-mix(in srgb, currentColor 55%, transparent), 0 2px 2px #050912;
+}
+.round-ribbon.lost { width: min(43em, 72vw) }
+.round-ribbon.lost strong {
+  display: flex; gap: .6em; min-width: 0; font-size: min(2.09em, 4.7vw); letter-spacing: .14em;
+  padding-left: .14em; white-space: nowrap;
+}
+#round-result bdi { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.28 }
+.round-mvp {
+  position: relative; margin-top: .85em; padding: .5em 16%;
+  background: linear-gradient(105deg, color-mix(in srgb, var(--tone) 80%, transparent), var(--ink) 40%, color-mix(in srgb, var(--tone) 74%, transparent));
+  mask-image: linear-gradient(90deg, transparent, black 16% 84%, transparent);
+  box-shadow: inset 0 1px #ffffff47, inset 0 -1px #ffffff24;
+}
+.round-mvp::before {
+  content: ''; position: absolute; inset: 0;
+  background: url('./client/mvp-grid.svg') center / auto 100% repeat-x;
+}
+.mvp-profile { position: relative; height: 5.25em; display: flex; gap: .88em; align-items: center; text-align: left }
+.mvp-helmet { height: 100%; flex: none; color: var(--tone); box-shadow: 0 0 0 1px #ffffff45, 0 2px 6px #0006 }
+.mvp-copy { display: grid; justify-items: start; gap: .12em; grid-template-columns: minmax(0, 1fr); min-width: 0; flex: 1 }
+.mvp-copy > span { padding: .17em .65em .21em; font-weight: 850; letter-spacing: .05em;
+  color: #070e18; background: var(--light); border-radius: .12em; white-space: nowrap }
+.mvp-copy > bdi { font-size: 1.8em; font-weight: 850; max-width: 100%; text-shadow: 0 .08em .3em #020a19cc }
+.mvp-copy small { display: flex; align-items: center; gap: .4em; font-size: 1em; max-width: 100%; color: #fff; text-shadow: 0 1px 4px #000 }
+.mvp-copy small svg { width: 1em; flex: none; fill: var(--light) }
+@media (prefers-reduced-motion: no-preference) {
+  .round-ribbon { animation: round-reveal .26s ease-out both }
+  .round-mvp { animation: mvp-reveal .32s .14s ease-out both }
+  @keyframes round-reveal { from { transform: translateY(-.6em) scaleX(.9); opacity: 0 } }
+  @keyframes mvp-reveal { from { transform: translateY(-.45em); opacity: 0 } }
+}
+@media (max-height: 530px), (max-width: 745px) {
+  #notices:has(#round-result:not(:empty)) { top: calc(max(var(--edge), env(safe-area-inset-top)) + 40px) }
+  .round-ribbon, .round-ribbon.lost { width: min(38em, 63vw); height: 3.9em; padding-inline: .65em; gap: .4em }
+  .round-ribbon strong { font-size: 2.1em }
+  .round-ribbon.lost strong { font-size: min(1.75em, 3.6vw) }
+  #notices:has(#round-result:not(:empty)) + #feed {
+    top: calc(max(var(--edge), env(safe-area-inset-top)) + 144px); max-width: 39vw;
+  }
+  .round-mvp { margin: .5em auto 0; width: min(100%, 78vw); padding: .35em 16% }
+  .mvp-profile { height: 4.65em }
+  .mvp-copy > bdi { font-size: 1.5em }
+}
+#race-status, #respawn-countdown { font-size: clamp(19px, 2.7vw, 34px); line-height: 1.22 }
+#race-status[data-phase="countdown"], #respawn-seconds { font: 800 clamp(44px, 7vw, 86px)/1 var(--mono) }
+#respawn-seconds { display: block; margin-top: .1em }
 #race-status[data-phase="sudden-death"] { font-size: clamp(27px, 5vw, 62px) }
 #race-hint { font-size: clamp(13px, 1.3vw, 18px); font-weight: 600 }
 #race-status.speed-warning, #out { font-size: clamp(15px, 1.7vw, 21px) }
 #out.return::before { content: ''; display: inline-block; width: .92em; height: 1em; margin-right: .5em;
   background: #b6e3ff; clip-path: polygon(50% 0, 100% 100%, 50% 75%, 0 100%); transform: rotate(var(--bearing)); vertical-align: -.08em }
-#feed { position: absolute; top: calc(max(var(--edge), env(safe-area-inset-top)) + 50px); right: max(var(--edge), env(safe-area-inset-right)); display: grid; justify-items: end; gap: 4px; max-width: 42vw }
-.feed-entry { display: flex; align-items: center; gap: 6px; padding: 4px 8px; max-width: 100%; min-width: 0;
-  background: #08131de8; border: 1px solid #355265; border-radius: 3px; font-size: clamp(11px, 1.25vw, 14px) }
-.feed-entry b { min-width: 0; max-width: 24vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.feed-icon { flex: none; width: 19px; height: 16px; fill: none; stroke: #d1e4ec; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round }
-.feed-icon-wings { color: #ffd57e; stroke: currentColor }
+#feed {
+  position: absolute; top: calc(max(var(--edge), env(safe-area-inset-top)) + 50px);
+  right: max(var(--edge), env(safe-area-inset-right)); max-width: 42vw;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 3px;
+  font-size: clamp(12px, 1.13vw, 19px); color: white;
+}
+.feed-entry {
+  display: flex; align-items: center; gap: .48em; height: 2.18em; max-width: 100%;
+  padding-inline: .84em; border: max(2px, .14em) solid transparent; border-radius: .22em;
+  background: #030507c9; box-shadow: 0 1px 4px #0003;
+}
+.feed-kill { background: #030305ed; border-color: #ff302e }
+.feed-death { background: linear-gradient(90deg, #ce1016e6, #9d080ef2 52%, #c9131ae6) }
+.feed-entry bdi {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 850;
+  color: color-mix(in srgb, var(--rider) 80%, white);
+  text-shadow: 0 1px 3px #000, 0 0 .32em color-mix(in srgb, var(--rider) 42%, transparent);
+}
+.feed-death bdi { color: color-mix(in srgb, var(--rider) 58%, white) }
+.feed-entry svg { flex: none; height: 1.26em; width: auto; fill: currentColor }
+.feed-entry .feed-bike { height: 1.48em; color: var(--bike, white) }
+.feed-entry .feed-skull { margin-left: -.12em }
+.feed-entry .feed-skull.winged { height: 1.68em; margin-top: -.28em }
+@media (prefers-reduced-motion: no-preference) {
+  .feed-entry { animation: feed-in .13s ease-out, feed-out .3s 3.7s ease-in forwards }
+  @keyframes feed-in { from { transform: translateX(.65em); opacity: 0 } }
+  @keyframes feed-out { to { opacity: 0 } }
+}
 #radar { position: absolute; left: max(var(--edge), env(safe-area-inset-left)); bottom: max(var(--edge), env(safe-area-inset-bottom));
   width: clamp(118px, 14vw, 210px); height: auto; transform: translate(-4.7%,4.7%); filter: drop-shadow(0 3px 14px #02070d99) }
 .vehicle { position: absolute; right: max(var(--edge), env(safe-area-inset-right)); bottom: max(var(--edge), env(safe-area-inset-bottom));
@@ -1105,7 +1198,8 @@ td button { width: 100%; text-align: left; padding: 7px }
   .team.self i { width: 7px; height: 8px }
   #teams:has(:nth-child(6)) .team span { display: none }
   #teams:has(:nth-child(6)) .team { min-width: 24px; justify-content: center }
-  #feed { max-width: 28vw }
+  #feed { max-width: 36vw; font-size: 11px; gap: 2px }
+  .feed-entry { gap: .32em; padding-inline: .5em }
   #notices { gap: 4px }
   #notices > div { max-width: 63vw }
 }

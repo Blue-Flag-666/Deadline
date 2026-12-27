@@ -9,7 +9,7 @@ export const MUSIC_NAME_LENGTH = 64
 
 // Missing seconds denotes the original full-length clip. Song.duration
 // always describes the source track, not the selected part.
-export type Victory = { url: string; start: number; seconds?: number }
+export type Victory = { url: string; start: number; seconds?: number; name?: string }
 export type Song = { url: string; duration: number; name?: string }
 export type Soundtrack = { background: Song[]; victory: (Song & Victory)[] }
 
@@ -39,6 +39,10 @@ export function shareableMusic(value: unknown, origin: string) {
     || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168))
 }
 
+function songName(name: unknown) {
+  return typeof name === 'string' ? name.trim().slice(0, MUSIC_NAME_LENGTH) : ''
+}
+
 export function victoryClip(value: unknown): Victory | undefined {
   const clip = value as Partial<Victory> | null
   const url = musicUrl(clip?.url)
@@ -47,14 +51,15 @@ export function victoryClip(value: unknown): Victory | undefined {
     || !Number.isFinite(seconds) || seconds < MIN_WIN_SECONDS || seconds > WIN_SECONDS
     || clip.start < 0 || clip.start > 86400 - seconds) return
   const start = Math.round(clip.start * 1000) / 1000
-  return seconds === WIN_SECONDS ? { url, start } : { url, start, seconds }
+  const name = songName(clip.name)
+  return { url, start, ...(seconds === WIN_SECONDS ? {} : { seconds }), ...(name && { name }) }
 }
 
 export function readSong(value: unknown): Song | undefined {
   const s = value as Song | undefined
   const url = musicUrl(s?.url)
   if (!s || !url || !Number.isFinite(s.duration) || s.duration <= 0 || s.duration > 86400) return
-  const name = typeof s.name === 'string' ? s.name.trim().slice(0, MUSIC_NAME_LENGTH) : ''
+  const name = songName(s.name)
   return name ? { url, duration: s.duration, name } : { url, duration: s.duration }
 }
 

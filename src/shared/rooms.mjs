@@ -143,7 +143,8 @@ export function createRoomRuntime(options = {}) {
           const next = victoryClips(data.victory)
           if (!next.length && data.victory !== null && !(Array.isArray(data.victory) && !data.victory.length)) return
           if (next.length === seat.victory.length && next.every((clip, i) =>
-            clip.url === seat.victory[i].url && clip.start === seat.victory[i].start && clip.seconds === seat.victory[i].seconds)) return
+            clip.url === seat.victory[i].url && clip.start === seat.victory[i].start && clip.seconds === seat.victory[i].seconds
+            && clip.name === seat.victory[i].name)) return
           seat.victory = next
           room.match?.setVictory(seat.driver.id, next)
           return
