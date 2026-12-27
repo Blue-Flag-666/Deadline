@@ -28,6 +28,7 @@ import { MatchWakeLock } from './client/wakeLock.ts'
 import { bindDisplay, bindLandscape, prepareOffline, refreshDisplay } from './client/display.ts'
 import { colorPicker, escape, guestBrief, liveTable, raceSetup, roomRoster, scoreTable, settings, sliderText } from './client/templates.ts'
 import { siteRoot } from './client/site.ts'
+import { watchUpdates } from './client/updates.ts'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 const wordmarkLetters = [...'DEADLINE'].map(letter =>
@@ -57,6 +58,7 @@ $('app').innerHTML = `
       </div>
     </section>
     <small class="build-id">BUILD <b>${import.meta.env.VITE_BUILD_HASH}</b></small>
+    <button type="button" class="primary" data-update hidden></button>
     <a class="repo-link" href="https://github.com/Blue-Flag-666/Deadline" target="_blank" rel="noopener noreferrer"
       aria-label="在新标签页打开 Deadline 的 GitHub 仓库">
       <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -96,6 +98,7 @@ $('app').innerHTML = `
   <div id="touch" hidden></div>
   <div id="layout-bar" hidden><b>拖动按钮调整位置</b><button type="button" id="layout-reset" class="secondary">恢复布局</button><button type="button" id="layout-done" class="primary">完成</button></div>
   <dialog id="panel" aria-labelledby="panel-title"><div class="panel-top"><h2 id="panel-title"></h2>
+    <button type="button" class="primary" data-update hidden></button>
     <button id="close-panel" class="icon-button" type="button" aria-label="关闭">×</button></div>
   <div id="panel-content"></div><p id="status" role="status" hidden></p></dialog>
   <div id="toast" role="status" hidden></div>
@@ -259,6 +262,7 @@ function hidePanel() {
   currentPanel = ''
   updateTouch()
   syncRacingActivity()
+  if (mode === 'menu') void updates.check()
 }
 function canPresent() { return !document.hidden && !graphicsLost && !landscape.open }
 function soloPaused() { return !canPresent() || dialog.open || controls.editing }
@@ -466,9 +470,9 @@ function offerBenchmarkPreset(form: HTMLFormElement) {
   form.querySelector('.actions')?.prepend(button)
 }
 const SOLO_SETUP = 'deadline/solo/v1'
-function soloSetup() {
+function soloSetup(draft?: ReturnType<typeof readForm>) {
   try {
-    const saved = JSON.parse(localStorage.getItem(SOLO_SETUP) ?? 'null')
+    const saved = draft ? { ...draft, version: 2 } : JSON.parse(localStorage.getItem(SOLO_SETUP) ?? 'null')
     if (saved && ARENAS.some(map => map.id === saved.arena) && Number.isInteger(saved.bots)
         && saved.bots >= 1 && saved.bots <= 7 && [1, 2, 3].includes(saved.difficulty)) {
       const rules = readRules(saved.rules)
@@ -479,8 +483,8 @@ function soloSetup() {
   } catch { /* unavailable storage or obsolete rules */ }
   return { ...DEFAULT_SOLO, rules: DEFAULT_RULES }
 }
-function setupSolo() {
-  const setup = soloSetup()
+function setupSolo(draft?: ReturnType<typeof readForm>) {
+  const setup = soloSetup(draft)
   panel('单人游戏', raceSetup(setup, { color: preferences.color }), 'solo')
   updateArenaPreview()
   connectColorPicker(color => { preferences.color = color; save() })
@@ -493,12 +497,13 @@ function setupSolo() {
     setupSolo()
   }
   form.querySelector<HTMLButtonElement>('[type=submit]')?.focus({ preventScroll: true })
-  form.onsubmit = event => {
+  form.onsubmit = async event => {
     event.preventDefault()
     const settings = readForm(event.currentTarget as HTMLFormElement)
     if (!new URLSearchParams(location.search).has('benchmark')) {
       try { localStorage.setItem(SOLO_SETUP, JSON.stringify({ ...settings, version: 2 })) } catch { /* private browsing */ }
     }
+    if (!await readyToPlay(form)) return
     const color = Number(form.querySelector<HTMLInputElement>('input[name=color]:checked')!.value)
     const botColors = COLORS.map((_, i) => i).filter(i => i !== color)
     const drivers: Driver[] = [{ id: 'me', name: preferences.name, team: 0, color },
@@ -535,8 +540,8 @@ async function solo(start: StartData) {
   } catch (error) { status((error as Error).message) }
   finally { if (submit) submit.disabled = false }
 }
-function openLanes() {
-  const invite = roomInvite(new URLSearchParams(location.search))
+function openLanes(draft?: { code: string; server?: string; name: string }) {
+  const invite = draft ?? roomInvite(new URLSearchParams(location.search))
   panel('多人联机', `
     <div class="join-layout">
       <section class="room-modes" aria-label="联机方式">
@@ -580,6 +585,7 @@ function openLanes() {
     choose(link.server !== undefined)
   }
   try { address.value = localStorage.getItem(SERVER_ADDRESS_KEY) ?? '' } catch { /* private browsing */ }
+  if (draft) $<HTMLInputElement>('driver-name').value = draft.name
   fill(invite)
   $('peer-mode').onclick = () => choose(false)
   $('server-mode').onclick = () => { choose(true); address.focus() }
@@ -596,8 +602,10 @@ function openLanes() {
   dialog.scrollTop = 0
   const action = invite.code ? $('join-form').querySelector<HTMLButtonElement>('button[type=submit]') : $('create-room')
   action?.focus({ preventScroll: true })
-  const open = (kind: 'create' | 'join') => {
+  const joinForm = $<HTMLFormElement>('join-form')
+  const open = async (kind: 'create' | 'join') => {
     void audio?.unlock().catch(console.warn)
+    if (!await readyToPlay(joinForm)) return
     preferences.name = $<HTMLInputElement>('driver-name').value.trim() || '车手'
     save()
     const code = kind === 'join' || dedicated ? room.value.trim() : undefined
@@ -606,7 +614,7 @@ function openLanes() {
     try { connection.open(first, dedicated ? address.value : undefined) } catch (error) { status((error as Error).message) }
   }
   $('create-room').onclick = () => open('create')
-  $<HTMLFormElement>('join-form').onsubmit = event => {
+  joinForm.onsubmit = event => {
     event.preventDefault()
     open('join')
   }
@@ -2029,7 +2037,7 @@ for (const button of $('home').querySelectorAll<HTMLButtonElement>('.menu')) {
   })
 }
 $('solo').onclick = () => { void audio?.unlock().catch(console.warn); setupSolo() }
-$('lan').onclick = openLanes
+$('lan').onclick = () => openLanes()
 $('settings').onclick = () => { settingsBack = false; showSettings() }
 $('pause').onclick = pause
 $('teams').addEventListener('pointerdown', event => {
@@ -2173,8 +2181,13 @@ function openMusicLink() {
 }
 const initialInvite = roomInvite(new URLSearchParams(location.search))
 const hasInvite = initialInvite.code || initialInvite.server !== undefined
-const musicOpened = !hasInvite && openMusicLink()
-if (hasInvite) openLanes()
+// A manual update restores the form once, without publishing its contents in the URL
+// or connecting to the server until the player confirms again.
+const draft = history.state?.deadlineSetup
+if (draft) history.replaceState({ ...history.state, deadlineSetup: undefined }, '')
+const musicOpened = !draft && !hasInvite && openMusicLink()
+if (draft?.solo) setupSolo(draft.solo)
+else if (draft?.lan || hasInvite) openLanes(draft?.lan)
 window.addEventListener('hashchange', openMusicLink)
 bindLandscape(landscape, () => {
   controls.clear()
@@ -2189,7 +2202,30 @@ bindLandscape(landscape, () => {
   syncRacingActivity()
 })
 if (preferences.touchMode === 'gyro') gyro.restore()
-if (!musicOpened) connection.restore(initialInvite)
+if (!musicOpened && !draft) connection.restore(initialInvite)
+const updates = watchUpdates(() => {
+  if (mode !== 'menu' || lobby || connection.joining || connection.reconnecting || controls.editing) return 'busy'
+  if (!dialog.open) return 'home'
+  return currentPanel === 'solo' || currentPanel === 'lan' ? 'setup' : 'busy'
+}, () => {
+  if (currentPanel === 'solo') {
+    const form = $<HTMLFormElement>('match-form')
+    return { solo: form.checkValidity() ? readForm(form) : soloSetup() }
+  }
+  return { lan: { code: $<HTMLInputElement>('room-code').value, name: $<HTMLInputElement>('driver-name').value,
+    server: $('server-field').hidden ? undefined : $<HTMLInputElement>('server-address').value } }
+})
+async function readyToPlay(form: HTMLFormElement) {
+  if (form.hasAttribute('aria-busy')) return false
+  form.setAttribute('aria-busy', 'true')
+  const stale = await updates.beforeStart(currentPanel === 'solo')
+  form.removeAttribute('aria-busy')
+  if (!dialog.open || !form.isConnected) return false
+  if (!stale) return true
+  status('发现新版本，请先更新游戏')
+  dialog.querySelector<HTMLButtonElement>('[data-update]')!.focus()
+  return false
+}
 const artReady = loadArt().then(art => {
   audio = new Audio(art, preferences)
   syncAudio()

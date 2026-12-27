@@ -16,10 +16,11 @@ function buildHash() {
 }
 
 const chunks = new Map<string, string>()
+const build = buildHash()
 
 export default defineConfig({
     base: './',
-    define: { 'import.meta.env.VITE_BUILD_HASH': JSON.stringify(buildHash()) },
+    define: { 'import.meta.env.VITE_BUILD_HASH': JSON.stringify(build) },
     build: {
       target: 'es2022',
       chunkSizeWarningLimit: 1200,
@@ -65,6 +66,8 @@ export default defineConfig({
           .filter(item => item.isFile()).map(item => resolve(item.parentPath, item.name).slice(publicDir.length + 1).replaceAll('\\', '/')) : []
         const assets = [...Object.keys(bundle), ...publicFiles]
         if (!assets.includes('index.html')) assets.push('index.html')
+        // Only the live deployment can answer this probe. Never precache it.
+        this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build }) })
         const version = createHash('sha256')
         const integrity: Record<string, string> = {}
         for (const file of publicFiles) {
@@ -119,7 +122,7 @@ async function install() {
   const cache = await caches.open(CACHE)
   const requests = Array.from(FILES, path => {
     const integrity = MODELS[path.slice(BASE.length)]
-    return integrity ? new Request(path, { integrity }) : path
+    return path.startsWith(BASE + 'assets/') ? path : new Request(path, { integrity, cache: 'no-cache' })
   })
   try {
     await cache.addAll(requests)
@@ -138,7 +141,7 @@ self.addEventListener('fetch', event => {
   const url = new URL(event.request.url)
   if (event.request.method !== 'GET' || url.origin !== location.origin || !url.pathname.startsWith(BASE) || url.pathname.startsWith(BASE + 'api/')) return
   if (event.request.mode === 'navigate') {
-    event.respondWith(fetch(event.request).catch(() => caches.match(BASE + 'index.html', { cacheName: CACHE })))
+    event.respondWith(fetch(event.request, { cache: 'no-cache' }).catch(() => caches.match(BASE + 'index.html', { cacheName: CACHE })))
   } else if (FILES.has(url.pathname) || url.pathname.startsWith(BASE + 'assets/')) {
     event.respondWith(findResource(event.request, url.pathname))
   }

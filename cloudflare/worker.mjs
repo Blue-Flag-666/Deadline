@@ -84,9 +84,11 @@ export default {
       }
     }
     const asset = await env.ASSETS.fetch(new Request(url, request))
-    if (asset.ok && (url.pathname.startsWith('/assets/') || url.pathname.endsWith('.glb'))) {
+    const live = ['/index.html', '/sw.js', '/version.json'].includes(url.pathname)
+    if (live || (asset.ok && (url.pathname.startsWith('/assets/') || url.pathname.endsWith('.glb')))) {
       const headers = new Headers(asset.headers)
-      if (url.pathname.endsWith('.glb')) headers.set('Vary', 'Accept-Encoding')
+      if (live) headers.set('Cache-Control', 'no-store')
+      else if (url.pathname.endsWith('.glb')) headers.set('Vary', 'Accept-Encoding')
       else headers.set('Cache-Control', 'public, max-age=31536000, immutable')
       return new Response(asset.body, { status: asset.status, headers })
     }
