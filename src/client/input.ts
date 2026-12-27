@@ -168,6 +168,8 @@ export class Controls {
   first = false
   enabled = false
   editing = false
+  onSpectatorStep?: (step: number) => void
+  get spectating() { return !!this.onSpectatorStep }
   capture?: (event: KeyboardEvent) => void
   constructor(
     public preferences: Preferences,
@@ -189,6 +191,17 @@ export class Controls {
     window.addEventListener('keydown', event => {
       if (this.capture) { event.preventDefault(); this.capture(event); return }
       if (!this.acceptsInput() || (event.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(event.target.tagName))) return
+      if (this.onSpectatorStep && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        // Arrows stay available even when rebound to a different driving action.
+        const key = event.code || event.key
+        const step = key === 'ArrowLeft' ? -1 : key === 'ArrowRight' ? 1
+          : preferences.keys.left.includes(key) ? -1 : preferences.keys.right.includes(key) ? 1 : 0
+        if (step) {
+          event.preventDefault()
+          if (!event.repeat) this.onSpectatorStep(step)
+          return
+        }
+      }
       if (Object.values(preferences.keys).flat().includes(event.code)) event.preventDefault()
       if (!event.repeat && !this.keys.has(event.code)) {
         if (preferences.keys.skill.includes(event.code)) this.skillPress = true

@@ -81,9 +81,9 @@ $('app').innerHTML = `
     <div class="vehicle" id="instruments">
       <div id="skill-status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l8-6 8 6M4 10l8-6 8 6"/><path d="M12 1v22M1 12h22M5 5l14 14M5 19 19 5"/></svg><b></b><span></span></div>
       <div id="spectator" hidden>
-        <button type="button" id="previous-rider" aria-label="切换到上一名车手">‹</button>
+        <button type="button" id="previous-rider" aria-label="切换到上一名车手" aria-keyshortcuts="ArrowLeft" title="上一名车手（←）">‹</button>
         <small id="vehicle-label" aria-live="polite"></small>
-        <button type="button" id="next-rider" aria-label="切换到下一名车手">›</button>
+        <button type="button" id="next-rider" aria-label="切换到下一名车手" aria-keyshortcuts="ArrowRight" title="下一名车手（→）">›</button>
       </div>
       <div class="speed-readout">
         <div id="engine-readout"><b id="gear">1</b></div>
@@ -178,7 +178,6 @@ let remoteRenderTick: number | undefined
 let received = 0
 let cameraRider: string | undefined
 let crash: Elimination | undefined
-let spectating = false
 let inputQueue: Input[] = []
 let predicted: Rider | undefined
 let predictionAhead: Rider | undefined
@@ -799,7 +798,7 @@ function resetRoundView() {
   cameraRider = undefined
   rearView = false
   crash = undefined
-  spectating = false
+  controls.onSpectatorStep = undefined
   $('hud').classList.remove('spectating')
   predicted = undefined
   predictionAhead = lastDrivingInput = undefined
@@ -975,10 +974,10 @@ function accept(next: Frame, joining = false) {
   if (visible && next.phase === 'playing' && rules.shrinking && !next.suddenDeath) {
     audio?.scheduleSuddenCountdown(suddenDeathStart(rules) - next.time, phaseChanged && !joining)
   }
-  const watching = !!self && !self.alive && (!self.lives || next.phase === 'break')
-  const spectatorChanged = watching !== spectating
+  const watching = !!self && !self.alive
+  const spectatorChanged = watching !== controls.spectating
   if (spectatorChanged) {
-    spectating = watching
+    controls.onSpectatorStep = watching ? stepSpectator : undefined
     $('hud').classList.toggle('spectating', watching)
     if (watching) controls.clear()
     lastHud = -Infinity
@@ -1621,7 +1620,7 @@ function updateTeams(riders: Rider[], target?: Rider) {
       tag = item
     }
     tag.classList.toggle('eliminated', !r.alive && !r.lives)
-    tag.classList.toggle('watched', spectating && r.alive && r.id === cameraRider)
+    tag.classList.toggle('watched', controls.spectating && r.alive && r.id === cameraRider)
     tag.classList.toggle('ally', target?.team === r.team && r.id !== target.id && r.id !== player)
     tag.classList.toggle('reviving', !r.alive && r.lives > 0)
     tag.classList.toggle('offline', !!lobby?.players.find(p => p.id === r.id)?.offline)
@@ -1655,7 +1654,7 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   spectator.hidden = !!own?.alive || !target
   if (!spectator.hidden && target) {
     hudText($('vehicle-label'), target.name)
-    spectator.classList.toggle('switchable', spectating && riders.some(r => r.alive && r.id !== target.id))
+    spectator.classList.toggle('switchable', controls.spectating && riders.some(r => r.alive && r.id !== target.id))
   }
   const accent = COLORS[target?.color ?? target?.team ?? 0]
   if ($('hud').style.getPropertyValue('--accent') !== accent) $('hud').style.setProperty('--accent', accent)
@@ -1806,7 +1805,7 @@ const inputPeriod = 1000 / TICK_HZ
 let inputDueAt = 0
 let inputTimer: number | undefined
 function acceptsDrivingInput() {
-  return mode !== 'menu' && !!frame && frame.phase !== 'finished' && !spectating && !document.hidden && controls.enabled
+  return mode !== 'menu' && !!frame && frame.phase !== 'finished' && !controls.spectating && !document.hidden && controls.enabled
     && (mode !== 'local' || !connection.reconnecting)
 }
 function syncInputTimer() {
@@ -1872,11 +1871,14 @@ function followRider(id: string | undefined) {
   lastHud = -Infinity
 }
 function stepSpectator(step: number) {
-  if (!step || !spectating || !frame || !controls.enabled || document.hidden) return
+  if (!step || !controls.spectating || !frame || !controls.enabled || document.hidden) return
   const alive = frame.riders.filter(r => r.alive)
+  if (alive.length < 2) return
   const current = alive.findIndex(r => r.id === cameraRider)
-  if (current < 0 || alive.length < 2) return
-  followRider(alive[(current + step + alive.length) % alive.length].id)
+  // A deliberate switch can skip the crash camera or a just-eliminated target.
+  crash = undefined
+  const next = current < 0 ? (step < 0 ? alive.length - 1 : 0) : (current + step + alive.length) % alive.length
+  followRider(alive[next].id)
 }
 
 function animation(now: number) {
@@ -1980,10 +1982,10 @@ function animation(now: number) {
   })
   const own = riders.find(r => r.id === player)
   const local = own?.alive ? own : undefined
+  controls.onSpectatorStep?.(controls.spectatorStep())
   // Keep the impact in view. Short respawns shouldn't cut to another rider for a few frames.
   const impact = crash && !local && frame.tick - crash.tick < TICK_HZ *
     (own?.lives && own.respawnAt - crash.tick <= TICK_HZ * 1.25 ? 1.25 : .7)
-  if (spectating) stepSpectator(controls.spectatorStep())
   const target = impact ? undefined : local ?? riders.find(r => r.alive && r.id === cameraRider)
     ?? riders.find(r => r.alive && r.team === own?.team) ?? riders.find(r => r.alive && r.id === crash?.killer)
     ?? riders.find(r => r.alive)
@@ -2083,10 +2085,7 @@ window.addEventListener('keydown', event => {
     if (!event.repeat) togglePause()
     return
   }
-  if (spectating && !event.repeat && controls.enabled) {
-    if (preferences.keys.left.includes(event.code)) stepSpectator(-1)
-    if (preferences.keys.right.includes(event.code)) stepSpectator(1)
-  } else if (!event.repeat && ['left', 'right', 'throttle', 'brake'].some(action => preferences.keys[action as Action].includes(event.code))) {
+  if (!controls.spectating && !event.repeat && ['left', 'right', 'throttle', 'brake'].some(action => preferences.keys[action as Action].includes(event.code))) {
     noteDrivingInput('keyboard')
   }
 })
@@ -2101,8 +2100,13 @@ function moveLook(dx: number, dy: number, touch = false) {
     : clamp(pitch, CAMERA.chasePitch - CAMERA.chaseMaxElevation, CAMERA.chasePitch + CAMERA.chaseMaxLookUp)
   canvas.dataset.lookYaw = String(lookYaw)
 }
+window.addEventListener('contextmenu', event => {
+  if (event.target === canvas && controls.spectating && controls.enabled) event.preventDefault()
+})
 window.addEventListener('pointerdown', async event => {
-  if (spectating && document.pointerLockElement === canvas && event.button === 0) stepSpectator(1)
+  if (event.target === canvas && event.pointerType === 'mouse' && (event.button === 0 || event.button === 2)) {
+    controls.onSpectatorStep?.(event.button === 0 ? 1 : -1)
+  }
   if (event.target !== canvas || event.button !== 0 || !controls.enabled || lookDrag || document.pointerLockElement) return
   const surface = canvas
   lookDrag = { id: event.pointerId, x: event.clientX, y: event.clientY }
