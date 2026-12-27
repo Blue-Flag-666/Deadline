@@ -230,7 +230,9 @@ export function settings(p: Preferences, tab: 'graphics' | 'music' | 'input' | '
       .map(key => slider(key, VOLUMES[key], p[key], 0, 1, .01)).join('')}</div>`)
   } else if (tab === 'input') {
     fields = card('驾驶输入', `<div class="fields">${toggle('auto', '自动加速（刹车优先）', p.auto)}
-    ${slider('mouseSensitivity', '鼠标视角灵敏度', p.mouseSensitivity, .1, 3, .05)}${slider('deadzone', '手柄死区', p.deadzone, 0, .6, .01)}
+    ${slider('mouseSensitivity', '鼠标视角灵敏度', p.mouseSensitivity, .1, 3, .05)}
+    ${slider('padLookSensitivity', '右摇杆视角灵敏度', p.padLookSensitivity, 0, 3, .05)}
+    ${slider('deadzone', '手柄死区', p.deadzone, 0, .6, .01)}
     <label class="field"><span>当前手柄</span><select name="padDevice" id="pad-device"></select></label><small id="pad-details" aria-live="polite"></small></div>`) + card('按键绑定', `
     <table><thead><tr><th>动作</th><th>键盘</th><th>手柄</th></tr></thead><tbody>${Object.entries(ACTIONS).map(([id, name]) => {
       const action = id as Action

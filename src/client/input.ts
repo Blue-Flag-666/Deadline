@@ -1,4 +1,4 @@
-import { COLORS, DEFAULT_KEYS, DEFAULT_PAD, DEFAULT_PAD_MENU, QUALITY, TICK_HZ, TOUCH_RESOLUTION } from '../config/defaults.ts'
+import { CAMERA, COLORS, DEFAULT_KEYS, DEFAULT_PAD, DEFAULT_PAD_MENU, QUALITY, TICK_HZ, TOUCH_RESOLUTION } from '../config/defaults.ts'
 import { clamp } from '../shared/physics.ts'
 import { NEUTRAL } from '../shared/protocol.ts'
 import type { Input } from '../shared/protocol.ts'
@@ -23,7 +23,8 @@ const TOUCH_DEFAULTS: Record<TouchAction, TouchPosition> = {
 export type MusicPreferences = Soundtrack & { backgroundEnabled: boolean; victoryEnabled: boolean }
 export type Preferences = Volumes & MusicPreferences & {
   keys: Record<Action, string[]>; pad: Record<Action, string>; padMenu: Record<MenuAction, string>; padDevice: string; auto: boolean;
-  deadzone: number; mouseSensitivity: number; name: string; color: number; preset: 'auto' | 'low' | 'medium' | 'high' | 'custom';
+  deadzone: number; mouseSensitivity: number; padLookSensitivity: number;
+  name: string; color: number; preset: 'auto' | 'low' | 'medium' | 'high' | 'custom';
   graphics: Graphics; touchMode: 'joystick' | 'drag' | 'gyro'; opacity: number;
   gyroSensitivity: number; gyroDeadzone: number; dragSensitivity: number; touchLookSensitivity: number;
   positions: Record<TouchAction, TouchPosition>
@@ -32,7 +33,7 @@ export function defaults(): Preferences {
   return { keys: structuredClone(DEFAULT_KEYS), pad: { ...DEFAULT_PAD }, padMenu: { ...DEFAULT_PAD_MENU }, padDevice: '', auto: false, volume: .55,
     musicVolume: .45, motorVolume: 1, wallVolume: 1, hitVolume: 1, cueVolume: 1,
     background: [], victory: [], backgroundEnabled: true, victoryEnabled: true,
-    deadzone: .18, mouseSensitivity: 1, name: '车手', color: 0, preset: 'auto', graphics: { ...QUALITY.medium, dynamic: true, fps: 0,
+    deadzone: .18, mouseSensitivity: 1, padLookSensitivity: 1, name: '车手', color: 0, preset: 'auto', graphics: { ...QUALITY.medium, dynamic: true, fps: 0,
       shake: true, reduceFlash: false, backend: 'webgpu', hdr: 'auto' }, touchMode: 'joystick', opacity: .76,
     gyroSensitivity: 1, gyroDeadzone: 3, dragSensitivity: 1, touchLookSensitivity: 1, positions: structuredClone(TOUCH_DEFAULTS) }
 }
@@ -54,7 +55,7 @@ export function readPreferences(): Preferences {
     if (saved.preset && ['auto', 'low', 'medium', 'high', 'custom'].includes(saved.preset)) prefs.preset = saved.preset
     if (saved.touchMode === 'drag' || saved.touchMode === 'gyro') prefs.touchMode = saved.touchMode
     for (const key of Object.keys(VOLUMES) as (keyof Volumes)[]) prefs[key] = number(saved[key], prefs[key], 0, 1)
-    const ranges = { opacity: [.15, 1], deadzone: [0, .6], mouseSensitivity: [.1, 3],
+    const ranges = { opacity: [.15, 1], deadzone: [0, .6], mouseSensitivity: [.1, 3], padLookSensitivity: [0, 3],
       touchLookSensitivity: [.1, 3], gyroSensitivity: [.3, 3], gyroDeadzone: [0, 15], dragSensitivity: [.3, 2.5] } as const
     for (const key of Object.keys(ranges) as (keyof typeof ranges)[]) {
       const [min, max] = ranges[key]
@@ -147,6 +148,7 @@ export function keyLabel(code: string) {
 }
 export function padLabel(code: string) {
   const names: Record<string, string> = { 'a0+': '左摇杆 →', 'a0-': '左摇杆 ←', b0: 'A／×', b1: 'B／○', b2: 'X／□', b9: 'Menu／Options', b7: 'RT／R2', b6: 'LT／L2', b3: 'Y／△', b11: '右摇杆按下',
+    'a2-': '右摇杆 ←', 'a2+': '右摇杆 →', 'a3-': '右摇杆 ↑', 'a3+': '右摇杆 ↓',
     b4: 'LB／L1', b5: 'RB／R1', b12: '十字键 ↑', b13: '十字键 ↓', b14: '十字键 ←', b15: '十字键 →' }
   return names[code] ?? (code.startsWith('b') ? '按钮 ' + code.slice(1) : '轴 ' + code.slice(1))
 }
@@ -163,6 +165,7 @@ export class Controls {
   private turn = 0
   private keySteer = 0
   private heldPadView = false
+  private padLookReady = false
   private heldPadSkill = false
   private spectatorHeld?: Set<string>
   private skillPress = false
@@ -247,6 +250,7 @@ export class Controls {
     this.clearTouch()
     this.keySteer = 0
     this.heldPadView = true
+    this.padLookReady = false
     this.skillPress = false
     this.heldPadSkill = true
     this.spectatorHeld = undefined
@@ -266,6 +270,7 @@ export class Controls {
   }
   releaseGamepad() {
     this.waitForPadRelease = true
+    this.padLookReady = false
     this.spectatorHeld = undefined
   }
   refreshTouchMode() {
@@ -399,11 +404,36 @@ export class Controls {
     if (view && !this.heldPadView) this.first = !this.first
     this.heldPadView = view
   }
-  sampleRearView() {
+  sampleCamera(dt: number, rotate: (yaw: number, pitch: number) => void) {
     if (!this.acceptsInput()) return false
     const pad = this.samplePad()
     this.updatePadView(pad)
-    return this.state('rear', pad) > .5
+    const rear = this.state('rear', pad) > .5
+    const { deadzone, padLookSensitivity } = this.preferences
+    if (!pad || pad.axes.length < 4 || rear || !padLookSensitivity) {
+      this.padLookReady = false
+      return rear
+    }
+    const x = this.lookAxis(pad, 2), y = this.lookAxis(pad, 3)
+    const radius = Math.hypot(x, y)
+    // Wait for neutral after a menu, reconnect or rear view, without blocking driving.
+    if (!this.padLookReady) this.padLookReady = radius <= Math.max(deadzone, .05)
+    else if (radius > deadzone) {
+      const strength = (Math.min(1, radius) - deadzone) / (1 - deadzone)
+      const step = dt * padLookSensitivity * strength / radius
+      rotate(x * step * CAMERA.stickYawRate, -y * step * CAMERA.stickPitchRate)
+    }
+    return rear
+  }
+  private lookAxis(pad: Gamepad, index: 2 | 3) {
+    const value = pad.axes[index]
+    if (!value) return 0
+    // A custom driving or pause binding owns the whole axis.
+    const axis = index === 2 ? 'a2' : 'a3'
+    const { pad: bindings, padMenu } = this.preferences
+    if (padMenu.pause.startsWith(axis)) return 0
+    for (const action in bindings) if (bindings[action as Action].startsWith(axis)) return 0
+    return value
   }
   spectatorStep(selected: Gamepad | undefined) {
     if (!this.acceptsInput()) return 0

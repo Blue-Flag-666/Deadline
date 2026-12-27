@@ -27,6 +27,7 @@ export const PHYSICS = {
 }
 export const CAMERA = {
   fovDegrees: 90, speedReference: 150 / 3.6, mouseRadiansPerCount: .003,
+  stickYawRate: Math.PI, stickPitchRate: Math.PI * .65, // radians per second at full deflection
   chaseDistance: 6, chaseYawOffset: .24, chasePitch: 0.7397, chaseFocusHeight: .54,
   chaseLead: .15, chaseLeadMin: .085,
   chaseFloor: .8, chaseMinDistance: 1.9,

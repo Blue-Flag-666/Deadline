@@ -1314,7 +1314,8 @@ function showSettings(incoming?: string) {
       preferences.graphics[name] = bool()
       if (['bloom', 'shadows', 'particles', 'dynamic'].includes(name)) markCustom()
     } else if (name === 'auto') preferences.auto = bool()
-    else if (name === 'deadzone' || name === 'mouseSensitivity' || name === 'touchLookSensitivity' || name === 'opacity' || name === 'gyroSensitivity' || name === 'gyroDeadzone' || name === 'dragSensitivity') preferences[name] = number()
+    else if (name === 'deadzone' || name === 'mouseSensitivity' || name === 'padLookSensitivity' || name === 'touchLookSensitivity'
+      || name === 'opacity' || name === 'gyroSensitivity' || name === 'gyroDeadzone' || name === 'dragSensitivity') preferences[name] = number()
     else if (name === 'touchMode') {
       if (field.value === 'gyro') { enableGyro(); return }
       gyro.stop()
@@ -1955,7 +1956,7 @@ function animation(now: number) {
   if (!frame) return
   if (measuringRace && measuredInterval !== undefined && interval > 0 && interval < 1000) metrics.frame(now, interval, view.renderScale)
   // Keep the last rendered direction while solo input is suspended, even when looking back.
-  if (!idle) rearView = controls.sampleRearView()
+  if (!idle) rearView = controls.sampleCamera(dt, rotateLook)
   const targetTick = clamp(frame.tick - presentationDelay() + Math.max(0, now - received) / inputPeriod, renderFrames[0]?.tick ?? frame.tick, frame.tick)
   const adjustment = remoteRenderTick === undefined ? 1 : clamp(1 + (targetTick - remoteRenderTick - dt * TICK_HZ) * .1, .8, 1.2)
   remoteRenderTick = clamp(remoteRenderTick === undefined ? targetTick : remoteRenderTick + dt * TICK_HZ * adjustment,
@@ -2094,9 +2095,12 @@ function moveLook(dx: number, dy: number, touch = false) {
   const radiansPerCount = touch
     ? Math.PI * preferences.touchLookSensitivity / Math.max(1, Math.min(canvas.clientWidth, canvas.clientHeight))
     : CAMERA.mouseRadiansPerCount * preferences.mouseSensitivity
-  const yaw = lookYaw + dx * radiansPerCount
+  rotateLook(dx * radiansPerCount, -dy * radiansPerCount)
+}
+function rotateLook(deltaYaw: number, deltaPitch: number) {
+  const yaw = lookYaw + deltaYaw
   lookYaw = controls.first ? clamp(yaw, -1.65, 1.65) : Math.atan2(Math.sin(yaw), Math.cos(yaw))
-  const pitch = lookPitch - dy * radiansPerCount
+  const pitch = lookPitch + deltaPitch
   lookPitch = controls.first ? clamp(pitch, -.57, .53)
     : clamp(pitch, CAMERA.chasePitch - CAMERA.chaseMaxElevation, CAMERA.chasePitch + CAMERA.chaseMaxLookUp)
   canvas.dataset.lookYaw = String(lookYaw)
