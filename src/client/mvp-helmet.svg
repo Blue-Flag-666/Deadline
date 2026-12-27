@@ -1,84 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" class="mvp-helmet" viewBox="0 0 224 176" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" class="mvp-helmet" viewBox="-4 14 196 154" aria-hidden="true">
   <defs>
-    <radialGradient id="mvp-track" cx=".69" cy=".59" r=".79">
-      <stop stop-color="#fff"/><stop offset=".36" stop-color="currentColor"/>
-      <stop offset=".86" stop-color="#18223e"/><stop offset="1" stop-color="#070d1e"/>
+    <radialGradient id="mvp-backdrop" cx=".61" cy=".51" r=".74">
+      <stop stop-color="currentColor" stop-opacity=".24"/>
+      <stop offset="1" stop-color="currentColor" stop-opacity=".055"/>
     </radialGradient>
-    <linearGradient id="mvp-suit" x1=".06" y1=".12" x2=".68" y2=".6">
-      <stop stop-color="#628199"/><stop offset=".32" stop-color="#25314a"/>
-      <stop offset=".62" stop-color="#0d162c"/><stop offset="1" stop-color="#040812"/>
-    </linearGradient>
-    <radialGradient id="mvp-dome" cx=".29" cy=".12" r=".85">
-      <stop stop-color="#bed5eb"/><stop offset=".18" stop-color="#536781"/>
-      <stop offset=".43" stop-color="#22314c"/><stop offset=".7" stop-color="#0a1023"/>
-      <stop offset="1" stop-color="#040716"/>
+    <radialGradient id="mvp-leathers" cx=".32" cy=".86" r=".68">
+      <stop stop-color="#1a1d24"/><stop offset=".62" stop-color="#0b0d13"/>
+      <stop offset="1" stop-color="#040508"/>
     </radialGradient>
-    <linearGradient id="mvp-metal" x1=".25" y1=".1" x2=".48" y2="1">
-      <stop stop-color="#728ba4"/><stop offset=".3" stop-color="#293752"/>
-      <stop offset=".8" stop-color="#0e172b"/><stop offset="1" stop-color="#263553"/>
-    </linearGradient>
-    <linearGradient id="mvp-visor" x1=".45" y1="0" x2=".54" y2="1">
-      <stop stop-color="#030b1b"/><stop offset=".22" stop-color="#202944"/>
-      <stop offset=".48" stop-color="currentColor"/><stop offset=".59" stop-color="#fff"/>
-      <stop offset=".65" stop-color="currentColor"/><stop offset=".85" stop-color="#172039"/>
-      <stop offset="1" stop-color="#04091a"/>
-    </linearGradient>
-    <linearGradient id="mvp-flare">
-      <stop stop-color="currentColor"/><stop offset=".42" stop-color="#fff"/>
-      <stop offset=".69" stop-color="#fff"/><stop offset="1" stop-color="currentColor"/>
+    <radialGradient id="mvp-shell" cx=".74" cy=".29" r=".73">
+      <stop stop-color="#191c23"/><stop offset=".65" stop-color="#0b0d12"/>
+      <stop offset="1" stop-color="#040507"/>
+    </radialGradient>
+    <linearGradient id="mvp-mask" x1=".56" y1="0" x2=".43" y2="1">
+      <stop stop-color="#090a0f"/><stop offset="1" stop-color="#020305"/>
     </linearGradient>
   </defs>
+  <path fill="#0c0d12" d="M-4 14h196v154H-4z"/>
+  <path fill="url(#mvp-backdrop)" d="M-4 14h196v154H-4z"/>
 
-  <!-- Backlit track -->
-  <path fill="url(#mvp-track)" d="M0 0h224v176H0z"/>
-  <path fill="#09132b" opacity=".58" d="M0 0h112L0 47zm0 60L147 0h44L0 78zm0 72L224 53v24L0 143zm0 28 224-58v74H0z"/>
-  <path fill="currentColor" d="M0 48 59 25 0 52zm0 37 70-27L0 94zm0 13 69-25L0 101zM158 68l66-27v6zm10 70 56-17v6z"/>
-  <path fill="#fff" opacity=".86" d="M0 86 52 66 0 90zm0 20 39-12-39 14zm158 1 66-24v7zm24 4 42-14v2z"/>
+  <!-- Racing suit -->
+  <path fill="url(#mvp-leathers)" d="M-4 168v-22q1-15 15-22l34-20q10-14 28-14l64 17q27 2 34 21c6 15 5 24 21 37v3Z"/>
+  <path fill="#05060a" d="M-4 168v-22q1-15 15-22l15-9q-9 22 10 53zm159-53q14 5 17 18 4 20 20 32v3h-34q9-31-3-53"/>
+  <path fill="currentColor" d="M29 116q16-11 33-11h10v1.7Q48 105 29 116m19-14q9-10 23-10v1.6Q59 93 48 102"/>
+  <path fill="currentColor" d="M81 126q-21 5-38 15 5 15 15 27H46q-10-15-13-29 23-11 45-16zm54-3 18 2q2 19-14 43h-10q16-22 18-38l-12-3z"/>
+  <path fill="#06070b" d="M70 86q-5 23 5 38 12 16 37 28l3 16h1.5l-1.5-16 15-12z"/>
+  <path fill="currentColor" opacity=".26" d="M70 102q7 21 33 38l-4 3q-25-19-29-41"/>
 
-  <!-- Leathers, raised collar and shoulder -->
-  <path fill="url(#mvp-suit)" stroke="#030716" stroke-width="4" d="M-3 181q9-36 34-53l19-12 6-24 32 4 46 32q59 3 82 53z"/>
-  <path fill="#050a17" d="M20 176q11-31 48-36l42 36zm41-65 9-16 59 20 38 61h-41z"/>
-  <path fill="url(#mvp-metal)" d="M28 129q25-13 40-6l58 53h-17l-42-39q-24-5-60 28z"/>
-  <path fill="currentColor" d="M0 166q19-39 59-39l9 2 46 47H99l-36-39Q28 134 0 175zm140-27q36 2 59 37h-12q-18-27-47-37"/>
-  <path fill="#fff" opacity=".74" d="M10 151q26-28 54-22-29 1-54 22m61-13 36 38h-3z"/>
-  <path fill="#273552" d="M17 176q19-28 47-26l22 26H75l-16-18q-17-1-42 18zm9 0 19-11-11 11z"/>
-  <path fill="url(#mvp-metal)" d="m109 145 40 13 10 18h-11l-5-12-18-3z"/>
-  <path fill="#344160" d="m155 148 10 7 16 21h-15z"/>
-  <path fill="url(#mvp-suit)" d="M43 119l9-27 17-4 34 29 25 47-63-46z"/>
-  <path fill="currentColor" d="M44 119l7-25 10-4-12 28zm23-3 37 24-2 5z"/>
-
-  <!-- Helmet shell and crown -->
-  <path fill="url(#mvp-dome)" stroke="#040816" stroke-width="4" stroke-linejoin="round"
-    d="M52 90Q42 73 52 50C66 10 108-1 139 13q31 12 39 44l5 37-5 10 2 8-10 25q-4 7-18 6l-37-10-49-24z"/>
-  <path fill="currentColor" d="M50 74Q51 29 92 14 65 30 63 63l-9 6 1 17zm66-64q38 8 48 37l-12-1q-5-21-36-36"/>
-  <path fill="#070d1c" d="M70 51q18-31 52-30-28 4-42 28zm56-26q14 4 23 19l-10-2z"/>
-  <path fill="url(#mvp-flare)" d="M54 53C65 21 96 3 127 12Q80 10 54 53"/>
-  <path fill="#e8fdff" d="M65 41Q87 12 111 16 86 19 65 41m72-22 12 10-7-4z"/>
-  <path fill="url(#mvp-metal)" d="M49 61l39-14-21 13-13 26z"/>
-  <path fill="#040917" d="m47 61 28-10-20 16 2 14z"/>
-  <path fill="currentColor" d="m46 60 36-12-23 12-12 3z"/>
-
-  <!-- Mirrored shield -->
-  <path fill="#030716" d="M82 60Q131 31 178 48q16 17 2 54l-37 11-28-19z"/>
-  <path fill="url(#mvp-visor)" d="M94 61Q133 39 176 52q12 16 2 44-12 6-36 8L113 86z"/>
-  <path fill="#060c22" opacity=".85" d="M95 61q31-14 53-11l-30 7-4 6 22-3-24 13 13 11 19 19-30-18zm70-11 11 3q7 9 6 23l-6-16z"/>
-  <path fill="#0c1329" d="M117 83l8-1 1-4 4-1v4l2-1 1-5 4-1v4l3 1 1-2 3-1 1-9 3-1 1 12 3-1 1-5 5-1-1 7 6-1 1-3 4-1v3l6-1 2-5 3-1 2 12-17 2-26 9z"/>
-  <path fill="url(#mvp-flare)" d="M98 59q38-21 78-8l3 5q-31-10-81 3M118 84q28-7 64-6l-2 3q-29-3-62 3"/>
-  <path fill="#fff" d="m146 70 1-1v4h-1zm8 4h3v1h-3zm-21 2 3-1v1l-3 1zm16 7 30-1-24 2z"/>
-  <path fill="#fff" opacity=".83" d="m125 58 18-5-22 19-8 1zm24-5 6-1-21 11zM157 83l12-1-33 14z"/>
-  <path fill="currentColor" d="M105 59q33-11 55-6-26-2-55 6M133 93q23-9 48-8l-3 4q-19-2-45 4"/>
-
-  <!-- Cheek, chin vent and visor pivot -->
-  <path fill="url(#mvp-metal)" d="m54 79 37-13 46 40 39-6-8 32-19 5-36-13-49-22z"/>
-  <path fill="#080e1f" d="m57 84 35-12 28 27-24-9-13 4 29 24-42-20zm72 26 47-7-10 28-24 1z"/>
-  <path fill="currentColor" d="M56 85l12 11 26 12-6-8 24 16 11 12-53-25zm36-15 45 36 41-7-2 5-41 9z"/>
-  <path fill="#e9fcff" d="M64 94l39 21-32-14zM118 93l19 14 32-5-33 8z"/>
-  <path fill="#3c506a" d="m139 118 31-9-6 17-17 1z"/>
-  <path fill="#040a16" d="m143 119 25-8-5 13-15 2z"/>
-  <path fill="currentColor" d="m149 120 15-5-1 3-13 4zM120 119l26 15 22-3-4 6-15 1-20-10z"/>
-  <circle cx="85" cy="69" r="18" fill="#060c1c"/>
-  <circle cx="85" cy="69" r="13.5" fill="url(#mvp-metal)" stroke="currentColor" stroke-width="3.5"/>
-  <circle cx="85" cy="69" r="8" fill="#050b18" stroke="#53637b" stroke-width="1.5"/>
-  <path fill="currentColor" d="m78 72 8-9h5l-8 9z"/>
-  <path fill="#fff" d="M70 69q2-18 21-14-15 0-21 14"/>
+  <!-- One-piece matte shell -->
+  <path fill="url(#mvp-shell)" d="M68 88C67 55 82 33 106 33c25 0 44 22 46 51 0 4-4 8-5 12l-5 34q-2 15-15 17-9 1-25-10C79 121 69 106 68 88Z"/>
+  <path fill="url(#mvp-mask)" d="M81 76q17 3 34 9l14-5h15l8 6-8 10-6 35-9 3-8-3 1-18-2-18Q96 87 81 76"/>
+  <g fill="currentColor">
+    <path d="M106 33.4c14 6 23 24 23.4 46Q122 80 114 86q9-4 16-4 2 0 1.7-3C130 56 121 38 106 33.4Z"/>
+    <path d="M111 33.4c15 6 23 24 25.2 46.4q.2 2.4 2.7 2.2l4.6-.2 8 5-7.1-6.8h-5.6C136 55 126 38 111 33.4Z"/>
+    <path d="M81 75Q97 86 121.5 94q3.5 18 .7 36l7 2.6 7.7-2.6 6.3-35.5q5-2 8.4-8-2 6-6.4 9.5l-6 35.7-10 3.5-9.5-3.6q2.6-19-.6-36Q95 87 81 77Z"/>
+    <path d="M72.4 74c1.8-6.6 9.4-4.7 9.7 5.4.3 9.1-6.2 13-9.2 5.7 3.9 5.1 7.5-.2 7.1-5.7-.3-6.3-4.6-10-7.6-5.4"/>
+    <path d="M68.8 95q7 23 44 45 14 8 25 1-9.8 10.4-26 1-37-22-43.2-47"/>
+  </g>
 </svg>
