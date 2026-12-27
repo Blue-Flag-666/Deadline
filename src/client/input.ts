@@ -147,9 +147,14 @@ export function keyLabel(code: string) {
 }
 export function padLabel(code: string) {
   const names: Record<string, string> = { 'a0+': '左摇杆 →', 'a0-': '左摇杆 ←', b0: 'A／×', b1: 'B／○', b2: 'X／□', b9: 'Menu／Options', b7: 'RT／R2', b6: 'LT／L2', b3: 'Y／△', b11: '右摇杆按下',
-    b12: '十字键 ↑', b13: '十字键 ↓', b14: '十字键 ←', b15: '十字键 →' }
+    b4: 'LB／L1', b5: 'RB／R1', b12: '十字键 ↑', b13: '十字键 ↓', b14: '十字键 ←', b15: '十字键 →' }
   return names[code] ?? (code.startsWith('b') ? '按钮 ' + code.slice(1) : '轴 ' + code.slice(1))
 }
+const SPECTATOR_BUTTONS = new Map([
+  ['b4', -1], ['b5', 1], // LB / RB
+  ['b6', -1], ['b7', 1], // LT / RT
+  ['b14', -1], ['b15', 1], // D-pad left / right
+])
 export class Controls {
   private keys = new Set<string>()
   private touch = new Map<number, { action: TouchAction; node: HTMLElement; x: number; range: number }>()
@@ -159,7 +164,7 @@ export class Controls {
   private keySteer = 0
   private heldPadView = false
   private heldPadSkill = false
-  private spectatorStickReady = false
+  private spectatorHeld?: Set<string>
   private skillPress = false
   private suspended = false
   private drivingPad = ''
@@ -244,7 +249,7 @@ export class Controls {
     this.heldPadView = true
     this.skillPress = false
     this.heldPadSkill = true
-    this.spectatorStickReady = false
+    this.spectatorHeld = undefined
   }
   private clearTouch() {
     for (const { node } of this.touch.values()) node.classList.remove('pressed')
@@ -259,7 +264,10 @@ export class Controls {
     this.layoutDirty = false
     this.onSave()
   }
-  releaseGamepad() { this.waitForPadRelease = true }
+  releaseGamepad() {
+    this.waitForPadRelease = true
+    this.spectatorHeld = undefined
+  }
   refreshTouchMode() {
     const mode = this.preferences.touchMode
     this.overlay.dataset.mode = mode === 'gyro' && !this.gyro.ready ? 'joystick' : mode
@@ -354,27 +362,40 @@ export class Controls {
     if (this.overlay.dataset.mode === 'joystick') this.overlay.style.setProperty('--turn', turn * 55 + '%')
   }
   private acceptsInput() { return this.enabled && !this.suspended && !document.hidden }
-  private samplePad() {
-    const pad = getPad(this.preferences.padDevice)
+  private samplePad(pad = getPad(this.preferences.padDevice)) {
     const device = pad ? padDeviceKey(pad) : ''
     if (device !== this.drivingPad) {
       this.drivingPad = device
-      this.waitForPadRelease = true
+      this.releaseGamepad()
     }
     if (this.waitForPadRelease) {
-      this.waitForPadRelease = Object.values(this.preferences.pad)
-        .some(code => analog(pad, code, this.preferences.deadzone) > .05)
+      const { pad: bindings, deadzone } = this.preferences
+      this.waitForPadRelease = Object.values(bindings).some(code => {
+        if (this.spectating && (SPECTATOR_BUTTONS.has(code) || code === bindings.left || code === bindings.right)) return false
+        return analog(pad, code, deadzone) > .05
+      })
       if (this.waitForPadRelease) return undefined
     }
     return pad
   }
+  private padValue(action: Action, pad: Gamepad | undefined) {
+    const code = this.preferences.pad[action]
+    if (this.spectating && SPECTATOR_BUTTONS.has(code)) return 0
+    const value = analog(pad, code, this.preferences.deadzone)
+    // A spectator press spanning a respawn shouldn't brake or steer the bike.
+    if (!this.spectating && this.spectatorHeld?.has(code)) {
+      if (value < .25) this.spectatorHeld.delete(code)
+      return 0
+    }
+    return value
+  }
   private state(action: Action, pad: Gamepad | undefined) {
     for (const key of this.preferences.keys[action]) if (this.keys.has(key)) return 1
     for (const touch of this.touch.values()) if (touch.action === action) return 1
-    return analog(pad, this.preferences.pad[action], this.preferences.deadzone)
+    return this.padValue(action, pad)
   }
   private updatePadView(pad: Gamepad | undefined) {
-    const view = analog(pad, this.preferences.pad.view, this.preferences.deadzone) > .5
+    const view = this.padValue('view', pad) > .5
     if (view && !this.heldPadView) this.first = !this.first
     this.heldPadView = view
   }
@@ -384,15 +405,30 @@ export class Controls {
     this.updatePadView(pad)
     return this.state('rear', pad) > .5
   }
-  spectatorStep() {
+  spectatorStep(selected: Gamepad | undefined) {
     if (!this.acceptsInput()) return 0
-    const pad = this.samplePad()
+    const pad = this.samplePad(selected)
+    if (!pad) return 0
     const { pad: bindings, deadzone } = this.preferences
-    const turn = analog(pad, bindings.right, deadzone) - analog(pad, bindings.left, deadzone)
-    if (Math.abs(turn) < .3) this.spectatorStickReady = true
-    if (!this.spectatorStickReady || Math.abs(turn) < .68) return 0
-    this.spectatorStickReady = false
-    return Math.sign(turn)
+    // Ignore controls held at elimination, but let each other button work
+    // independently. A partial trigger release must not count as a new press.
+    const initial = !this.spectatorHeld
+    const held = this.spectatorHeld ??= new Set<string>()
+    const pressed = (code: string) => {
+      const value = analog(pad, code, deadzone)
+      if (value < .25) held.delete(code)
+      else if (initial) held.add(code)
+      else if (!held.has(code) && value >= (code.startsWith('a') ? .68 : .55)) {
+        held.add(code)
+        return true
+      }
+      return false
+    }
+    let step = 0
+    for (const [code, direction] of SPECTATOR_BUTTONS) if (pressed(code)) step += direction
+    if (pressed(bindings.left)) step--
+    if (pressed(bindings.right)) step++
+    return Math.sign(step)
   }
   sampleDriving(): Input {
     if (!this.acceptsInput()) return { ...NEUTRAL, seq: this.seq }
@@ -404,13 +440,13 @@ export class Controls {
     const steeringStep = .38 * 60 / TICK_HZ
     this.keySteer += clamp(desired - this.keySteer, -steeringStep, steeringStep)
     let turn = keyRight || keyLeft ? this.keySteer
-      : analog(pad, this.preferences.pad.right, this.preferences.deadzone) - analog(pad, this.preferences.pad.left, this.preferences.deadzone)
+      : this.padValue('right', pad) - this.padValue('left', pad)
     if (!turn && !keyRight && !keyLeft) {
       turn = this.preferences.touchMode === 'gyro' && this.gyro.ready
         ? this.gyro.steer(this.preferences.gyroDeadzone, this.preferences.gyroSensitivity) : this.turn
       if (!turn) turn = this.keySteer
     }
-    const heldPadSkill = analog(pad, this.preferences.pad.skill, this.preferences.deadzone) > .5
+    const heldPadSkill = this.padValue('skill', pad) > .5
     const activate = this.skillPress || (heldPadSkill && !this.heldPadSkill)
     this.skillPress = false
     this.heldPadSkill = heldPadSkill

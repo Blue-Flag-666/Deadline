@@ -1897,6 +1897,8 @@ function animation(now: number) {
     const pad = getPad(preferences.padDevice)
     menuPad.poll(pad, preferences, now, scope, binding || !document.hasFocus(),
       () => { if (dialog.open) closePanel(); else if (controls.editing) $('layout-done').click() }, togglePause)
+    // Sample short button taps even when the render cap skips this frame.
+    controls.onSpectatorStep?.(controls.spectatorStep(pad))
   }
   if (!view || !canPresent()) { previousRender = 0; return }
   if (canvas.dataset.arenaModel !== view.arenaModelSource) {
@@ -1982,7 +1984,6 @@ function animation(now: number) {
   })
   const own = riders.find(r => r.id === player)
   const local = own?.alive ? own : undefined
-  controls.onSpectatorStep?.(controls.spectatorStep())
   // Keep the impact in view. Short respawns shouldn't cut to another rider for a few frames.
   const impact = crash && !local && frame.tick - crash.tick < TICK_HZ *
     (own?.lives && own.respawnAt - crash.tick <= TICK_HZ * 1.25 ? 1.25 : .7)
