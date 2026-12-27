@@ -19,21 +19,21 @@ export function musicShare(form: HTMLElement, saved: Soundtrack, hooks: Hooks, i
   const modal = document.createElement('dialog')
   modal.id = 'music-share'
   modal.setAttribute('aria-label', '音乐分享与导入')
-  modal.innerHTML = `<div class="share-head">
+  modal.innerHTML = `<div class="music-picker-head">
     <div role="group" aria-label="选择操作">
       <button type="button" data-export>分享音乐</button>
       <button type="button" data-import>导入音乐</button>
     </div>
     <button type="button" class="icon-button" data-dismiss aria-label="关闭音乐分享">×</button>
   </div>
-  <div class="share-code">
+  <div class="music-picker-code">
     <input id="music-code" type="text" maxlength="${MUSIC_CODE_LIMIT}" autocomplete="off" spellcheck="false" aria-label="音乐分享码或分享链接">
     <button type="button" class="secondary" data-clear>清空</button>
     <button type="button" class="secondary" data-copy-code>复制分享码</button>
     <button type="button" class="primary" data-copy-link>复制链接</button>
   </div>
-  <div class="share-list"></div>
-  <div class="share-footer">
+  <div class="music-picker-list"></div>
+  <div class="music-picker-footer">
     <small role="status" aria-live="polite"></small>
     <button type="button" class="primary" data-add>导入所选</button>
   </div>`
@@ -42,7 +42,7 @@ export function musicShare(form: HTMLElement, saved: Soundtrack, hooks: Hooks, i
   const share = button('[data-export]'), receive = button('[data-import]'), add = button('[data-add]')
   const copyCode = button('[data-copy-code]'), copyLink = button('[data-copy-link]'), clear = button('[data-clear]')
   const field = modal.querySelector('input')!
-  const rows = modal.querySelector<HTMLElement>('.share-list')!
+  const rows = modal.querySelector<HTMLElement>('.music-picker-list')!
   const notice = modal.querySelector('small')!
   const open = form.querySelector<HTMLButtonElement>('[data-share-music]')!
   let importing = false, source = empty(), pasted = ''
@@ -116,7 +116,7 @@ export function musicShare(form: HTMLElement, saved: Soundtrack, hooks: Hooks, i
       if (!songs.length) continue
       const section = document.createElement('section')
       section.dataset.songs = kind
-      section.innerHTML = `<div class="share-group">
+      section.innerHTML = `<div class="music-picker-group">
         <strong>${kind === 'background' ? '背景音乐' : '获胜片段'}</strong><small></small>
         <button type="button" class="quiet">全选</button></div>`
       section.querySelector('button')!.onclick = () => {
@@ -134,7 +134,7 @@ export function musicShare(form: HTMLElement, saved: Soundtrack, hooks: Hooks, i
         const { name, range } = hooks.describe(song)
         const status = reason(song) || (!importing && !hasMusic(saved, song) ? '编辑中' : '')
         const row = document.createElement('div')
-        row.className = 'share-item'
+        row.className = 'music-picker-item'
         const description = escape(name + ' ' + range)
         row.innerHTML = `<label><input type="checkbox" aria-label="选择 ${description}">
           <span><b>${escape(name)}</b><small>${escape(range)} · ${escape(new URL(song.url).host)}</small></span>
@@ -185,7 +185,7 @@ export function musicShare(form: HTMLElement, saved: Soundtrack, hooks: Hooks, i
     pasted = code ?? ''
     changeMode(code !== undefined)
     modal.showModal()
-    if (importing && !pasted) field.focus()
+    if (importing) (pasted ? receive : field).focus()
   }
   const parse = () => {
     pasted = field.value

@@ -307,7 +307,7 @@ summary { cursor: pointer; color: var(--cyan); font-size: 13px }
 }
 @media (max-width: 530px) { #preferences { grid-template-columns: minmax(0, 1fr) } }
 #preferences[data-section="music"] { grid-template-columns: minmax(0, 1fr); font-size: 14px }
-.music-editor-heading, .share-head, .share-code, .share-footer, .share-group, .share-item, .share-item label {
+.music-editor-heading, .music-picker-head, .music-picker-code, .music-picker-footer, .music-picker-group, .music-picker-item, .music-picker-item label {
   display: flex; align-items: center; gap: 10px; min-width: 0 }
 .music-editor-heading { justify-content: space-between; margin-bottom: 12px }
 .music-editor-heading label { font-size: 17px; font-weight: 700 }
@@ -322,42 +322,45 @@ summary { cursor: pointer; color: var(--cyan); font-size: 13px }
 #music-share::backdrop { background: #030914bf; backdrop-filter: blur(4px) }
 #music-share button { flex: none; white-space: nowrap }
 #music-share small { color: #afc4d1; font-size: 13px }
-.share-head, .share-footer { justify-content: space-between }
-.share-head [role=group] { display: flex; padding: 3px; border-radius: 10px; background: #07121c; border: 1px solid #b0d5f325 }
-.share-head [role=group] button { padding: 8px 20px; background: transparent; color: #b1c6d2 }
+.music-picker-head, .music-picker-footer { justify-content: space-between }
+.music-picker-head [role=group] { display: flex; padding: 3px; border-radius: 10px; background: #07121c; border: 1px solid #b0d5f325 }
+.music-picker-head [role=group] button { padding: 8px 20px; background: transparent; color: #b1c6d2 }
+.music-picker-head [role=group] button:focus-visible { outline-offset: 0 }
 #music-share [aria-pressed=true] { background: #6ceaf521; border-color: #6ceaf566; color: var(--cyan) }
 #music-code { flex: 1; border-radius: 8px; font-family: var(--mono); height: 42px }
-.share-code button { height: 42px; padding: 0 15px }
-.share-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #395766 transparent }
-.share-list > p { color: #b3c9d6; text-align: center; margin: 0; padding: 34px 12px; background: #06122088; border-radius: 10px; line-height: 1.7 }
-.share-list section + section { margin-top: 16px }
-.share-group { padding: 2px 0 8px }
-.share-group strong { font-size: 16px }
-.share-group button { margin-left: auto; font-size: 13px; color: var(--cyan); padding: 6px 12px }
-.share-item { border: 1px solid #bfdef01f; border-radius: 10px; background: #06111b99; padding-right: 10px }
-.share-item + .share-item { margin-top: 7px }
-.share-item:has(:checked) { border-color: #6ceaf582; background: #6ceaf50f }
-.share-item label { flex: 1; color: #e8f6ff; font-size: 15px; cursor: pointer; padding: 9px 0 9px 13px; gap: 14px }
-.share-item label:has(:disabled) { opacity: .63; cursor: default }
-.share-item input { flex: none; margin: 0; width: 18px; height: 18px; cursor: inherit }
-.share-item span { min-width: 0; display: grid; gap: 3px; font-variant-numeric: tabular-nums }
-.share-item span > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-.share-item button { padding: 8px 15px }
-.share-list button:focus-visible { outline-offset: -2px }
-.share-footer { border-top: 1px solid #bfdef024; padding-top: 14px; line-height: 1.5 }
-.share-footer button { min-width: 130px }
+.music-picker-code button { height: 42px; padding: 0 15px }
+.music-picker-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #395766 transparent }
+.music-picker-list > p { color: #b3c9d6; text-align: center; margin: 0; padding: 34px 12px; background: #06122088; border-radius: 10px; line-height: 1.7 }
+.music-picker-list section + section { margin-top: 16px }
+.music-picker-group { padding: 2px 0 8px }
+.music-picker-group strong { font-size: 16px }
+.music-picker-group button { margin-left: auto; font-size: 13px; color: var(--cyan); padding: 6px 12px }
+.music-picker-item { border: 1px solid #bfdef01f; border-radius: 10px; background: #06111b99; padding-right: 10px }
+.music-picker-item + .music-picker-item { margin-top: 7px }
+.music-picker-item:has(:checked) { border-color: #6ceaf582; background: #6ceaf50f }
+.music-picker-item label { flex: 1; color: #e8f6ff; font-size: 15px; cursor: pointer; padding: 9px 0 9px 13px; gap: 14px }
+.music-picker-item label:has(:disabled) { opacity: .63; cursor: default }
+.music-picker-item input { flex: none; margin: 0; width: 18px; height: 18px; cursor: inherit }
+.music-picker-item span { min-width: 0; display: grid; gap: 3px; font-variant-numeric: tabular-nums }
+.music-picker-item span > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.music-picker-item button { padding: 8px 15px }
+.music-picker-list button:focus-visible { outline-offset: -2px }
+.music-picker-footer { border-top: 1px solid #bfdef024; padding-top: 14px; line-height: 1.5 }
+.music-picker-footer button { min-width: 130px }
 @media (max-height: 520px), (max-width: 520px) {
   #music-share[open] { padding: 12px; gap: 9px; font-size: 13px; border-radius: 12px }
   #music-share small { font-size: 12px }
-  .share-head [role=group] button, .share-item button { padding: 7px 12px }
-  .share-code, .share-footer, .share-group, .share-item, .share-item label { gap: 7px }
-  .share-code button, #music-code { height: 36px; padding-inline: 9px }
-  .share-item { padding-right: 7px }
-  .share-item label { padding: 6px 0 6px 9px; gap: 10px; font-size: 14px }
-  .share-footer { padding-top: 8px }
-  .share-footer button { padding: 8px 10px; min-width: 106px }
-  .share-group { padding-block: 0 5px }
-  .share-list > p { padding: 16px 10px }
+  .music-picker-head [role=group] button, .music-picker-item button { padding: 7px 12px }
+  .music-picker-code, .music-picker-footer, .music-picker-group, .music-picker-item, .music-picker-item label { gap: 7px }
+  .music-picker-code button, #music-code { height: 36px; padding-inline: 9px }
+  .music-picker-item { padding-right: 7px }
+  .music-picker-item label { padding: 6px 0 6px 9px; gap: 10px; font-size: 14px }
+  .music-picker-footer { padding-top: 8px }
+  .music-picker-footer button { padding: 8px 10px; min-width: 106px }
+  .music-picker-group { padding-block: 0 5px }
+  .music-picker-list section + section { margin-top: 8px }
+  .music-picker-group button { padding-block: 4px }
+  .music-picker-list > p { padding: 16px 10px }
 }
 .music-slots { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px }
 .music-slots section { display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 8px }
