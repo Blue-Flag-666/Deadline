@@ -23,5 +23,5 @@ export type Frame = { tick: number; time: number; round: number; phase: 'countdo
   removedOwners?: Record<string, number>; trailCursor?: number; activeTrails?: number; skillBalls?: SkillBall[]; flashes?: FlashEvent[] }
 export type StartData = { arena: string; rules: Rules; drivers: Driver[] }
 export type Lobby = { code: string; host: string; arena: string; rules: Rules; grouped: boolean; players: (Driver & { offline?: boolean })[];
-  active: boolean; bots: number; difficulty: number }
+  active: boolean; canRename?: boolean; bots: number; difficulty: number }
 

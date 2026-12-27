@@ -261,6 +261,7 @@ function hidePanel() {
   closeSettings = undefined
   cancelBind()
   controls.releaseGamepad()
+  dialog.querySelector<HTMLDialogElement>('dialog[open]')?.close()
   dialog.close()
   currentPanel = ''
   updateTouch()
@@ -629,6 +630,26 @@ function drawInviteQr(link: string) {
     qr.style.removeProperty('height')
   }).catch(console.warn)
 }
+function connectNameEditor() {
+  const editor = $<HTMLDialogElement>('name-editor')
+  const input = $<HTMLInputElement>('room-name')
+  $('cancel-rename').onclick = () => editor.close()
+  // A lobby update may have replaced the original button while the dialog was open.
+  editor.onclose = () => {
+    if (currentPanel === 'room' && !editor.open) $('edit-name')?.focus({ preventScroll: true })
+  }
+  $('rename-form').onsubmit = event => {
+    event.preventDefault()
+    const name = input.value.trim()
+    if (!name || !connection.send({ kind: 'rename', name })) {
+      input.setCustomValidity(name ? '连接暂不可用，请稍后重试' : '请输入车手昵称')
+      input.reportValidity()
+      input.setCustomValidity('')
+      return
+    }
+    editor.close(name)
+  }
+}
 function showLobby() {
   const code = connection.roomCode
   if (!lobby || !code) return
@@ -646,6 +667,7 @@ function showLobby() {
     const invite = new URL('?' + params, siteRoot).href
     panel(server ? '独立服务器' : '联机房间', raceSetup({ ...data, rules: readRules(data.rules) },
       { code, invite, server, host, grouped: data.grouped }), 'room')
+    connectNameEditor()
     drawInviteQr(invite)
     const copy = (id: string, text: string) => {
       const button = $(id), label = button.textContent
@@ -680,6 +702,19 @@ function showLobby() {
   const scrollTop = roster.querySelector('.players')?.scrollTop ?? 0
   roster.innerHTML = roomRoster(data, player)
   if (scrollTop) roster.querySelector('.players')!.scrollTop = scrollTop
+  const editName = $('edit-name')
+  if (editName && own) {
+    const editor = $<HTMLDialogElement>('name-editor')
+    // Only persist a locally requested name once the room confirms it.
+    if (editor.returnValue === own.name && preferences.name !== own.name) { preferences.name = own.name; save() }
+    editName.onclick = () => {
+      const input = $<HTMLInputElement>('room-name')
+      input.value = own.name
+      editor.showModal()
+      input.select()
+    }
+    if (active?.id === 'edit-name') editName.focus({ preventScroll: true })
+  }
   $('room-color').innerHTML = own ? colorPicker(own.color ?? own.team,
     data.players.filter(p => p.id !== player).map(p => p.color ?? p.team)) : ''
   connectColorPicker(color => { preferences.color = color; save(); connection.send({ kind: 'color', color }) })

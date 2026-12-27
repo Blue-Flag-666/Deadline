@@ -191,7 +191,9 @@ export class Connection {
     this.onMessage({ kind: 'expired', message })
   }
   send(message: object) {
-    if (this.socket?.readyState === WebSocket.OPEN && this.socket.bufferedAmount < 96_000) this.socket.send(JSON.stringify(message))
+    if (this.socket?.readyState !== WebSocket.OPEN || this.socket.bufferedAmount >= 96_000) return false
+    this.socket.send(JSON.stringify(message))
+    return true
   }
   drive(input: Input) {
     this.send(this.compactInput ? { kind: 'compact-input', input: packInput(input) } : { kind: 'input', input })

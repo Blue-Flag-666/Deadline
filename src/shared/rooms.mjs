@@ -7,6 +7,7 @@ import { COLORS, DEFAULT_ROOM, PHYSICS, TICK_HZ, SNAPSHOT_HZ, PEER_SNAPSHOT_HZ, 
 
 const colorSlots = COLORS.map((_, index) => index)
 const validColor = color => Number.isInteger(color) && colorSlots.includes(color)
+const driverName = value => typeof value === 'string' ? value.trim().slice(0, 20).trimEnd() : ''
 const randomHex = length => Array.from(crypto.getRandomValues(new Uint8Array(length)), byte => byte.toString(16).padStart(2, '0')).join('')
 
 function settings(room, data) {
@@ -39,7 +40,7 @@ export function createRoomRuntime(options = {}) {
   function roomState(room) {
     return { code: room.code, host: room.host, arena: room.arena, rules: room.rules, grouped: room.grouped,
       players: [...room.players.values()].map(p => p.client ? p.driver : { ...p.driver, offline: true }),
-      active: !!room.match, bots: room.bots, difficulty: room.difficulty }
+      active: !!room.match, canRename: !room.match, bots: room.bots, difficulty: room.difficulty }
   }
   function announce(room) {
     for (const seat of room.players.values()) send(seat.client, { kind: 'lobby', lobby: roomState(room) })
@@ -107,7 +108,6 @@ export function createRoomRuntime(options = {}) {
           const raw = data.code ?? ''
           if (typeof raw !== 'string' || (raw && !roomCodePattern.test(raw))) throw new Error('房间号需要 6 位英文字母或数字')
           const requested = raw.toUpperCase()
-          const name = typeof data.name === 'string' ? data.name.trim().slice(0, 20) : ''
           if (dedicated && roomCode && requested !== roomCode) throw new Error('此服务器使用固定房间号，请向服主确认')
           let target = rooms.get(requested)
           // A fixed server room opens on first join and is reclaimed when empty.
@@ -129,7 +129,7 @@ export function createRoomRuntime(options = {}) {
           const position = [...Array(8).keys()].find(team => ![...target.players.values()].some(p => p.driver.team === team)) ?? 0
           const usedColors = new Set([...target.players.values()].map(p => p.driver.color))
           const color = validColor(data.color) && !usedColors.has(data.color) ? data.color : colorSlots.find(index => !usedColors.has(index))
-          const nextSeat = { driver: { id, name: name || '车手', team: position, color },
+          const nextSeat = { driver: { id, name: driverName(data.name) || '车手', team: position, color },
             victory: victoryClips(data.victory), token: randomHex(24), lastTrail: 0, lastEvent: 0 }
           target.host ??= id
           target.players.set(id, nextSeat)
@@ -152,6 +152,14 @@ export function createRoomRuntime(options = {}) {
         if (data.kind === 'compact-input') {
           const input = unpackInput(data.input)
           if (input) room.match?.input(seat.driver.id, input)
+          return
+        }
+        if (data.kind === 'rename' && !room.match) {
+          const name = driverName(data.name)
+          if (!name) throw new Error('请输入车手昵称')
+          if (name === seat.driver.name) return
+          seat.driver.name = name
+          announce(room)
           return
         }
         if (data.kind === 'color' && !room.match && validColor(data.color)) {

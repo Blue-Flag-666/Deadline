@@ -36,9 +36,17 @@ test('only the host can restart a room, every connected seat gets a fresh grid a
     return { send, messages, socket, joined: messages[0] }
   }
   const host = client('create'), guest = client('join')
+  host.send({ kind: 'rename', name: '  领航  ', id: guest.joined.id })
+  guest.send({ kind: 'rename', name: '追风' })
+  assert.deepEqual(host.messages.at(-1).lobby.players.map(p => p.name), ['领航', '追风'])
+  assert.deepEqual(guest.messages.at(-1), host.messages.at(-1))
+  guest.send({ kind: 'rename', name: '   ' })
+  assert.equal(guest.messages.at(-1).kind, 'error')
   host.send({ kind: 'start', settings: { bots: 1 } })
   const start = host.messages.at(-1)
   assert.equal(start.kind, 'started')
+  assert.deepEqual(start.frame.riders.slice(0, 2).map(p => p.name), ['领航', '追风'])
+  guest.send({ kind: 'rename', name: '新名字' })
   const restart = { kind: 'restart', round: 1 }
   guest.send(restart)
   assert.equal(host.messages.at(-1), start)
@@ -55,6 +63,7 @@ test('only the host can restart a room, every connected seat gets a fresh grid a
   host.send(restart)
   const resumed = client('resume', guest.joined.token)
   assert.equal(resumed.joined.id, guest.joined.id)
+  assert.equal(resumed.joined.lobby.players.find(p => p.id === guest.joined.id).name, '追风')
   assert.deepEqual(resumed.messages.find(m => m.kind === 'started').frame, host.messages.findLast(m => m.restarted).frame)
 })
 

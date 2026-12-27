@@ -53,18 +53,34 @@ const titles: Record<keyof Rules, string> = {
   outsideTime: '出圈倒计时（秒）', respawnTime: '复活等待（秒）', spawnProtection: '起步及复活保护（秒）',
 }
 const difficulties = ['入门', '标准', '专家']
+const nameEditor = `<dialog id="name-editor" aria-labelledby="name-editor-title">
+  <form id="rename-form">
+    <label class="field"><span id="name-editor-title">修改车手昵称</span>
+      <input id="room-name" type="text" maxlength="20" required autocomplete="off" spellcheck="false" enterkeyhint="done" autofocus>
+    </label>
+    <div class="actions"><button type="button" class="quiet" id="cancel-rename">取消</button>
+      <button type="submit" class="primary">保存</button></div>
+  </form>
+</dialog>`
+
 export function roomRoster(room: Lobby, player: string) {
   const online = room.players.filter(p => !p.offline).length
   const seats = room.players.map(p => {
     const you = p.id === player
     const name = escape(p.name)
+    const label = you && room.canRename
+      ? `<button type="button" id="edit-name" title="修改昵称" aria-label="修改昵称，当前昵称 ${name}">
+          <b>${name}</b><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 15.5 16.5 3a2 2 0 0 1 2.8 0L21 4.7a2 2 0 0 1 0 2.8L8.5 20 3 21zM14 5.5l4.5 4.5"/>
+          </svg></button>`
+      : `<b title="${name}">${name}</b>`
     const role = p.offline ? '重连中' : p.id === room.host ? '房主' : you ? '我' : ''
     const team = !room.grouped ? '' : room.host === player || you
       ? `<select data-player="${escape(p.id)}" aria-label="${name}的队伍">${COLORS.map((_, i) =>
         `<option value="${i}" ${selected(i, p.team)}>队伍 ${i + 1}</option>`).join('')}</select>`
       : `<small class="seat-team">队伍 ${Number(p.team) + 1}</small>`
     return `<div style="--team:${COLORS[p.color ?? p.team]}" class="${you ? 'own-seat' : ''} ${p.offline ? 'offline' : ''}">
-      <i></i><b title="${name}">${name}</b>${role ? `<small>${role}</small>` : ''}${team}</div>`
+      <i></i>${label}${role ? `<small>${role}</small>` : ''}${team}</div>`
   }).join('')
   return `<div class="room-count"><strong>在线车手 ${online} / 8</strong><span>${room.grouped ? '多人组队' : '自由混战'}</span></div>
     <div class="players">${seats}</div>`
@@ -161,7 +177,7 @@ export function raceSetup({ arena, rules, bots, difficulty }: Pick<Lobby, 'arena
     return `<div class="match-layout room-layout">
       ${map}
       <div class="match-scroll">${drivers}<div id="guest-settings"></div></div>
-    </div>`
+    </div>${nameEditor}`
   }
   return `<form id="match-form" class="match-layout${solo ? '' : ' room-layout'}">
     ${map}
@@ -185,7 +201,7 @@ export function raceSetup({ arena, rules, bots, difficulty }: Pick<Lobby, 'arena
       </div>
       <div class="actions">${solo ? '<button type="button" id="reset-solo" class="quiet">恢复默认</button>' : '<button type="button" id="apply-room" class="secondary">同步设置</button>'}<button class="primary" type="submit">开始比赛 <span aria-hidden="true">→</span></button></div>
     </div>
-  </form>`
+  </form>${solo ? '' : nameEditor}`
 }
 export function sliderText(name: string, value: number) {
   if (Object.hasOwn(VOLUMES, name) || ['scale', 'opacity', 'deadzone'].includes(name)) return Math.round(value * 100) + '%'

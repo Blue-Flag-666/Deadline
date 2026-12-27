@@ -673,10 +673,20 @@ td button { width: 100%; text-align: left; padding: 7px }
 .room-count { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 7px; font-size: 15px }
 .room-count span { color: var(--cyan); font-size: 13px }
 .players { display: grid; grid-template-columns: repeat(auto-fit, minmax(clamp(45%,160px,100%),1fr)); gap: 6px 8px }
+.players:has(select) { grid-template-columns: repeat(auto-fit, minmax(clamp(45%,188px,100%),1fr)) }
 .players > div { display: flex; gap: 7px; align-items: center; border: 1px solid #d6edff14; font-size: 14px;
   min-width: 0; min-height: 40px; padding: 3px 6px 3px 10px; background: #07132080; border-radius: 8px }
-.players .own-seat { border-color: color-mix(in srgb, var(--team) 65%, transparent); background: color-mix(in srgb, var(--team) 10%, #0b1a28) }
+.players .own-seat { order: -1; border-color: color-mix(in srgb, var(--team) 65%, transparent); background: color-mix(in srgb, var(--team) 10%, #0b1a28) }
 .players b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650 }
+#edit-name { display: flex; min-width: 0; min-height: 32px; align-items: center; gap: 6px; padding: 0 4px;
+  border: 0; outline-offset: 0; background: transparent; color: inherit }
+#edit-name svg { flex: none; width: 16px; height: 16px; color: var(--cyan) }
+#edit-name:is(:hover, :focus-visible) { background: #b5eaff17 }
+#name-editor { width: min(360px, 92vw); border: 1px solid #a5ddf44d; border-radius: 16px; padding: 22px; background: #0e1b29 }
+#name-editor-title { font-size: 18px; font-weight: 700; margin-bottom: 5px }
+#room-name { font-size: 16px; border-radius: 8px }
+#room-name::selection { background: #156782; color: white }
+#name-editor button { min-width: 84px }
 .players :is(small,select) { flex: none }
 .players select { font: inherit; font-size: 13px; padding: 4px; background: #ccefff09; border-color: #ccefff28; width: auto; margin-left: auto }
 .players option { background: #11202f }
@@ -785,7 +795,6 @@ td button { width: 100%; text-align: left; padding: 7px }
   .room-count span { font-size: 12px }
   .opponents .toggle { gap: 4px }
   .players > div { gap: 4px; padding-left: 6px }
-  .players .own-seat { order: -1 }
   .room-modes, #join-form { gap: var(--space) }
   #panel .room-modes button { padding: 12px; gap: 10px; min-height: clamp(78px, 22vh, 105px); font-size: 16px }
   .room-modes small { font-size: 12px; line-height: 1.4; margin-top: 4px }
