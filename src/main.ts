@@ -77,7 +77,10 @@ $('app').innerHTML = `
       <div id="race-hint" hidden></div><div id="out" hidden></div>
     </div>
     <div id="feed" aria-live="polite"></div>
-    <canvas id="radar" width="336" height="336" aria-label="俯视小地图"></canvas>
+    <div id="radar" role="img" aria-label="俯视小地图">
+      <canvas id="radar-map" width="336" height="336"></canvas>
+      <canvas id="radar-focus" width="336" height="336"></canvas>
+    </div>
     <div class="vehicle" id="instruments">
       <div id="skill-status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l8-6 8 6M4 10l8-6 8 6"/><path d="M12 1v22M1 12h22M5 5l14 14M5 19 19 5"/></svg><b></b><span></span></div>
       <div id="spectator" hidden>
@@ -190,6 +193,7 @@ let peakTails = 0
 let observedRingStage = 0
 let seenEventId = 0
 let lastHud = 0
+let radarFrozen = false
 let openTab: 'graphics' | 'music' | 'input' | 'touch' = 'graphics'
 let closeSettings: (() => void) | undefined
 let settingsBack = false
@@ -1453,26 +1457,32 @@ function drawArenaFeatures(ctx: CanvasRenderingContext2D, map: Arena, center: nu
     ctx.stroke()
   }
 }
-function radar(riders: Rider[], target: Rider | undefined) {
-  const ctx = $<HTMLCanvasElement>('radar').getContext('2d')
-  if (!ctx || !frame) return
-  const size = 168, center = size / 2, scale = (size - 16) / (arena.half * 2)
+const radarSize = 168, radarRadius = radarSize / 2 - 8
+function radarLayer(id: 'radar-map' | 'radar-focus') {
+  const ctx = $<HTMLCanvasElement>(id).getContext('2d')
+  if (!ctx) return
   ctx.setTransform(2, 0, 0, 2, 0, 0)
-  ctx.clearRect(0, 0, size, size)
+  ctx.clearRect(0, 0, radarSize, radarSize)
+  ctx.beginPath()
+  if (arena.bowlDepth) ctx.arc(radarSize / 2, radarSize / 2, radarRadius, 0, Math.PI * 2)
+  else ctx.rect(8, 8, radarRadius * 2, radarRadius * 2)
+  return ctx
+}
+function drawRadarMap(frame: Frame, riders: Rider[], target: Rider | undefined, scale: number) {
+  const ctx = radarLayer('radar-map')
+  if (!ctx) return
+  const center = radarSize / 2
   ctx.fillStyle = 'rgba(4, 13, 25, .84)'
   ctx.strokeStyle = '#87bfd685'
   ctx.save()
-  ctx.beginPath()
-  if (arena.bowlDepth) ctx.arc(center, center, 76, 0, Math.PI * 2)
-  else ctx.rect(8, 8, 152, 152)
   ctx.fill()
   ctx.stroke()
   ctx.clip()
   ctx.beginPath()
   for (let i = 1; i < 6; i++) {
-    const p = 8 + i * 152 / 6
-    ctx.moveTo(8, p); ctx.lineTo(160, p)
-    ctx.moveTo(p, 8); ctx.lineTo(p, 160)
+    const p = 8 + i * radarRadius * 2 / 6
+    ctx.moveTo(8, p); ctx.lineTo(radarSize - 8, p)
+    ctx.moveTo(p, 8); ctx.lineTo(p, radarSize - 8)
   }
   ctx.strokeStyle = '#699ab121'
   ctx.stroke()
@@ -1489,7 +1499,7 @@ function radar(riders: Rider[], target: Rider | undefined) {
     const radius = frame.ring * scale
     ctx.fillStyle = '#244d9280'
     ctx.beginPath()
-    ctx.rect(8, 8, 152, 152)
+    ctx.rect(8, 8, radarRadius * 2, radarRadius * 2)
     if (radius > 0) {
       ctx.moveTo(x + radius, y)
       ctx.arc(x, y, radius, 0, Math.PI * 2)
@@ -1513,21 +1523,6 @@ function radar(riders: Rider[], target: Rider | undefined) {
     ctx.closePath()
     ctx.fill()
     ctx.stroke()
-  }
-  if (target?.alive) {
-    ctx.save()
-    ctx.translate(center + target.x * scale, center - target.z * scale)
-    ctx.rotate(view?.camera.rotation.y ?? target.yaw)
-    const sight = ctx.createRadialGradient(0, 0, 3, 0, 0, 38)
-    sight.addColorStop(0, '#e4faff54')
-    sight.addColorStop(1, '#e4faff00')
-    ctx.fillStyle = sight
-    ctx.beginPath()
-    ctx.moveTo(0, 0)
-    ctx.lineTo(-29, -29)
-    ctx.lineTo(29, -29)
-    ctx.fill()
-    ctx.restore()
   }
   for (const r of riders) {
     if (!r.alive || r.id === target?.id) continue
@@ -1555,7 +1550,30 @@ function radar(riders: Rider[], target: Rider | undefined) {
     ctx.restore()
   }
   ctx.restore()
+}
+function radar(frame: Frame, riders: Rider[], target: Rider | undefined) {
+  const center = radarSize / 2, scale = radarRadius / arena.half
+  // Keep the last visible map, including trails, through the entire flash and any extensions.
+  if (!radarFrozen) drawRadarMap(frame, riders, target, scale)
+  const ctx = radarLayer('radar-focus')
+  if (!ctx) return
+  // A crash can switch the camera to another rider before the flash expires.
+  if (radarFrozen && target?.id !== player) return
   if (target?.alive) {
+    ctx.save()
+    ctx.clip()
+    ctx.translate(center + target.x * scale, center - target.z * scale)
+    ctx.rotate(view?.camera.rotation.y ?? target.yaw)
+    const sight = ctx.createRadialGradient(0, 0, 3, 0, 0, 38)
+    sight.addColorStop(0, '#e4faff54')
+    sight.addColorStop(1, '#e4faff00')
+    ctx.fillStyle = sight
+    ctx.beginPath()
+    ctx.moveTo(0, 0)
+    ctx.lineTo(-29, -29)
+    ctx.lineTo(29, -29)
+    ctx.fill()
+    ctx.restore()
     ctx.save()
     ctx.translate(center + target.x * scale, center - target.z * scale)
     ctx.rotate(target.yaw)
@@ -1634,7 +1652,10 @@ function actionHint(action: 'throttle' | 'skill') {
   return keyLabel(preferences.keys[action][0])
 }
 function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
-  if (!frame || now - lastHud < 90) return
+  if (!frame) return
+  const blinded = flash.blindedAt(frame.tick)
+  if (now - lastHud < 90 && blinded === radarFrozen) return
+  radarFrozen = blinded
   lastHud = now
   const own = frame.riders.find(r => r.id === player)
   const suddenDeath = frame.phase === 'playing' && (frame.suddenDeath === true || (frame.ringStage === 2 && frame.ring <= 0))
@@ -1757,7 +1778,7 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   const family = mode === 'local' && connection.socket?.family
   hudText($('stats'), metrics.fps ? metrics.fps + ' FPS' + (family ? ' · ' + family : '') +
     (mode === 'local' && connection.latency !== undefined ? ' · ' + Math.round(connection.latency) + ' ms' : '') : '')
-  radar(riders, target)
+  radar(frame, riders, target)
 }
 function downloadReport() {
   const result = { recordedAt: new Date().toISOString(), build: import.meta.env.VITE_BUILD_HASH, browser: navigator.userAgent,

@@ -9,7 +9,7 @@ export function exposure(event: FlashEvent, viewer: string, visible: (id: string
   if (distance <= FLASH.peripheral) return 'edges'
 }
 
-// Only the race canvas sits below this layer. HUD, map and controls remain live.
+// The HUD sits above the effect. Radar visibility follows simulation ticks, even in reduced mode.
 export class FlashScreen {
   private layer: HTMLElement
   private endTick?: number
@@ -18,11 +18,15 @@ export class FlashScreen {
   private gpu?: GPUCanvasContext
   constructor(layer: HTMLElement) { this.layer = layer }
 
+  blindedAt(tick: number) {
+    return this.full && this.endTick !== undefined && tick < this.endTick
+  }
+
   hit(tick: number, kind: 'full' | 'edges', audio?: Audio) {
     const full = kind === 'full'
     const end = tick + (FLASH.hold + FLASH.fade) * TICK_HZ
     if (this.endTick !== undefined) {
-      if (this.full && !full && tick < this.endTick) return
+      if (!full && this.blindedAt(tick)) return
       if (this.full === full && end <= this.endTick) return
     }
     // Extend an uninterrupted white field in place. Once recovery starts,

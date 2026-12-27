@@ -1096,6 +1096,8 @@ td button { width: 100%; text-align: left; padding: 7px }
 }
 #radar { position: absolute; left: max(var(--edge), env(safe-area-inset-left)); bottom: max(var(--edge), env(safe-area-inset-bottom));
   width: clamp(118px, 14vw, 210px); height: auto; transform: translate(-4.7%,4.7%); filter: drop-shadow(0 3px 14px #02070d99) }
+#radar canvas { display: block; width: 100% }
+#radar-focus { position: absolute; inset: 0 }
 .vehicle { position: absolute; right: max(var(--edge), env(safe-area-inset-right)); bottom: max(var(--edge), env(safe-area-inset-bottom));
   font-size: clamp(42px, 5vw, 80px); width: 3.34em; isolation: isolate }
 .vehicle::before { content: ''; position: absolute; inset: -25% -12% -25% -16%; z-index: -1;
