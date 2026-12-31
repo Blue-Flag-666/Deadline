@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { DEVICE_BENCHMARK_RULES } from '../src/config/defaults.ts'
 import { musicCode, musicShareLink, readMusicCode } from '../src/client/musicCode.ts'
 
 const chrome = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe'
@@ -30,94 +29,14 @@ async function reservePort() {
 const debugPort = await reservePort()
 const debug = 'http://127.0.0.1:' + debugPort
 const hardware = process.env.DEADLINE_GPU === '1'
-const duration = Number(process.env.DEADLINE_BENCHMARK_SECONDS ?? '0')
-const benchmarkMobile = process.env.DEADLINE_BENCHMARK_IPAD_VIEWPORT === '1'
 const browser = spawn(chrome, ['--headless=new', '--remote-debugging-port=' + debugPort, '--user-data-dir=' + profile,
   '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-crash-reporter', '--disable-breakpad',
-  ...(duration ? ['--window-size=1920,1177', '--force-device-scale-factor=1'] : ['--window-size=1280,800']),
+  '--window-size=1280,800',
   ...(hardware ? ['--enable-gpu', '--force-high-performance-gpu'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
   'about:blank'], { stdio: 'ignore', windowsHide: true })
 let socket
 let secondSocket
-async function benchmark(send, evaluate) {
-  const cap = Number(process.env.DEADLINE_BENCHMARK_FPS ?? '0')
-  assert.ok(Number.isInteger(cap) && cap >= 0 && cap <= 1000, 'invalid benchmark FPS cap')
-  const bloom = process.env.DEADLINE_BENCHMARK_BLOOM
-  assert.ok(bloom === undefined || bloom === '0' || bloom === '1', 'invalid benchmark bloom setting')
-  const path = await mkdtemp(join(process.env.DEADLINE_SCREENSHOTS ?? profile, 'run-'))
-  await send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: path })
-  await evaluate(`document.querySelector('#settings').click(); const p=document.querySelector('[name=preset]');
-    p.value=${JSON.stringify(benchmarkMobile ? 'auto' : 'high')}; p.dispatchEvent(new Event('input',{bubbles:true}));
-    const bloom=${bloom === undefined ? 'null' : bloom === '1'};
-    if (bloom!==null) {
-      const field=document.querySelector('[name=bloom]');
-      field.checked=bloom; field.dispatchEvent(new Event('input',{bubbles:true}));
-    }
-    const fps=document.querySelector('[name=fps-preset]'), cap=${cap};
-    fps.value=[0,30,60,90,120,144].includes(cap) ? String(cap) : 'custom';
-    fps.dispatchEvent(new Event('input',{bubbles:true}));
-    if (fps.value==='custom') {
-      const input=document.querySelector('[name=fps]');
-      input.value=String(cap); input.dispatchEvent(new Event('input',{bubbles:true}));
-    }
-    document.querySelector('#close-panel').click();
-    document.querySelector('#solo').click();
-    document.querySelector('[name=bots]').value=7;
-    const rules=${JSON.stringify({ ...DEVICE_BENCHMARK_RULES, shrinkStart: duration < 120 ? Math.max(30, Math.floor(duration * .68))
-      : duration - (900 - DEVICE_BENCHMARK_RULES.shrinkStart) })};
-    for (const [name,value] of Object.entries(rules)) {
-      const field=document.querySelector('[name=rule-'+name+']');
-      if (typeof value==='boolean') field.checked=value; else field.value=value;
-    }
-    document.querySelector('#match-form').requestSubmit(); true`)
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'w', code: 'KeyW', windowsVirtualKeyCode: 87 })
-  await eventually(() => evaluate("!document.querySelector('#hud')?.hidden && Number(document.querySelector('#speed').textContent)>0"), 'benchmark start')
-  const start = performance.now()
-  let nextLog = 0
-  const thermal = ['elapsed_s,gpu,temp_c,graphics_mhz,util_pct,power_w,sw_thermal_limit,hw_thermal_limit']
-  const thermalFields = 'name,temperature.gpu,clocks.gr,utilization.gpu,power.draw'
-  const thermalReasons = ',clocks_event_reasons.sw_thermal_slowdown,clocks_event_reasons.hw_thermal_slowdown'
-  let queryThermalReasons = true
-  while (performance.now() - start < duration * 1000) {
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 })
-    await new Promise(resolve => setTimeout(resolve, 550))
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 })
-    await new Promise(resolve => setTimeout(resolve, 1360))
-    const seconds = Math.floor((performance.now() - start) / 1000)
-    if (seconds >= nextLog) {
-      console.log('Benchmark', seconds + 's', await evaluate("document.querySelector('#stats')?.textContent"), await evaluate("document.querySelector('#round')?.textContent"))
-      const sampleGpu = fields => spawnSync('nvidia-smi', ['--query-gpu=' + fields,
-        '--format=csv,noheader,nounits'], { encoding: 'utf8', windowsHide: true, timeout: 3000 })
-      let sample = sampleGpu(thermalFields + (queryThermalReasons ? thermalReasons : ''))
-      if (queryThermalReasons && sample.status !== 0 && !sample.error) {
-        queryThermalReasons = false
-        sample = sampleGpu(thermalFields)
-      }
-      if (sample.status === 0) {
-        for (const gpu of sample.stdout.trim().split(/\r?\n/)) thermal.push(seconds + ',' + gpu + (queryThermalReasons ? '' : ',,'))
-      }
-      nextLog += 60
-    }
-  }
-  await evaluate("document.querySelector('#report').click(); true")
-  if (thermal.length > 1) await writeFile(join(path, 'deadline-thermal.csv'), thermal.join('\n') + '\n')
-  await eventually(async () => {
-    const report = await readFile(join(path, 'deadline-performance.json'), 'utf8')
-    const data = JSON.parse(report)
-    if (data.durationSec < duration) return false
-    assert.equal(data.graphics.fps, cap)
-    assert.equal(data.entrants, 8)
-    assert.equal(data.rules.trailTime, 600)
-    assert.ok(data.frames > 0 && data.peakActiveTrailSegments > 0)
-    if (duration >= 120) {
-      assert.equal(data.observedRingStage, 2, 'benchmark must include both shrink stages')
-      assert.ok(data.lastRoundPlayTimeSec >= duration * .95, 'the match must stay active during the benchmark')
-    }
-    console.log('Performance file:', join(path, 'deadline-performance.json'))
-    console.log(report)
-    return true
-  }, 'benchmark report')
-}
+
 async function eventually(fn, label, timeout = 18000) {
   const expires = performance.now() + timeout
   let cause
@@ -245,12 +164,6 @@ try {
   await send('Runtime.enable')
   await send('Page.enable')
   await send('ServiceWorker.enable')
-  if (duration) {
-    await send('Emulation.setDeviceMetricsOverride', benchmarkMobile
-      ? { width: 880, height: 514, deviceScaleFactor: 2, mobile: true }
-      : { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false })
-    if (benchmarkMobile) await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
-  }
   if (process.env.DEADLINE_BACKEND) {
     const backend = JSON.stringify(process.env.DEADLINE_BACKEND)
     await send('Page.addScriptToEvaluateOnNewDocument', { source: `try { localStorage.setItem('deadline/preferences/v1',JSON.stringify({graphics:{backend:${backend}}})); } catch {}` })
@@ -279,9 +192,7 @@ try {
       }
     }` })
   }
-  const firstPage = new URL(entryUrl)
-  if (duration && process.env.DEADLINE_GPU_TIMING === '1') firstPage.searchParams.set('gpuTiming', '1')
-  await send('Page.navigate', { url: firstPage.href })
+  await send('Page.navigate', { url: entryUrl })
   try {
     await eventually(() => evaluate("document.querySelector('#world')?.dataset.runtime?.includes('准备就绪')"), '3D engine')
   } catch (error) {
@@ -405,11 +316,6 @@ try {
     assert.deepEqual(errors, [])
     assert.deepEqual(guest.errors, [])
     console.log(server ? 'Dedicated server smoke passed with seat recovery and host transfer.' : 'P2P room smoke passed.')
-  } else if (duration) {
-    console.log('Renderer', await evaluate("[document.querySelector('#world').dataset.runtime,JSON.parse(document.querySelector('#world').dataset.gpu)]"))
-    await benchmark(send, evaluate)
-    await assertVisibleScene(send, evaluate)
-    assert.deepEqual(errors, [])
   } else {
     if (checkGpuFallback) {
       assert.equal(await evaluate('window.failedGpuConfigure'), true)
@@ -572,7 +478,7 @@ try {
   socket?.close()
   secondSocket?.close()
   browser.kill()
-  if ((!duration || process.env.DEADLINE_SCREENSHOTS) && dirname(resolve(profile)) === resolve(tmpdir())
+  if (dirname(resolve(profile)) === resolve(tmpdir())
       && basename(profile).startsWith('deadline-chrome-')) {
     await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 2000))])
     await rm(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 }).catch(console.warn)

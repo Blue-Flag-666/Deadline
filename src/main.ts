@@ -1,5 +1,5 @@
 import './style.css'
-import { CAMERA, DEFAULT_RULES, DEFAULT_SOLO, DEVICE_BENCHMARK_RULES, RULE_LIMITS, COLORS, POWERTRAIN, QUALITY, SKILL_BALL, SNAPSHOT_HZ, TICK_HZ, readRules, suddenDeathStart } from './config/defaults.ts'
+import { CAMERA, DEFAULT_RULES, DEFAULT_SOLO, RULE_LIMITS, COLORS, POWERTRAIN, QUALITY, SKILL_BALL, SNAPSHOT_HZ, TICK_HZ, readRules, suddenDeathStart } from './config/defaults.ts'
 import { startPowertrain } from './shared/powertrain.ts'
 import type { Rules } from './config/defaults.ts'
 import { ARENAS, arenaById } from './shared/maps.ts'
@@ -446,33 +446,6 @@ function connectMatchForm(form: HTMLFormElement) {
   }
   update()
 }
-function offerBenchmarkPreset(form: HTMLFormElement) {
-  if (new URLSearchParams(location.search).get('benchmark') !== '15m') return
-  const button = document.createElement('button')
-  button.type = 'button'
-  button.className = 'secondary'
-  button.textContent = '填入 15 分钟验收配置'
-  button.onclick = () => {
-    const humanCount = currentPanel === 'room' ? lobby?.players.length ?? 1 : 1
-    const fields = form.elements
-    const values = { arena: DEFAULT_SOLO.arena, bots: 8 - humanCount, difficulty: DEFAULT_SOLO.difficulty }
-    for (const [name, value] of Object.entries(values)) {
-      const field = fields.namedItem(name) as HTMLInputElement | HTMLSelectElement
-      field.value = String(value)
-    }
-    const grouped = fields.namedItem('grouped') as HTMLInputElement | null
-    if (grouped) grouped.checked = false
-    for (const [name, value] of Object.entries({ ...DEFAULT_RULES, ...DEVICE_BENCHMARK_RULES })) {
-      const field = fields.namedItem('rule-' + name) as HTMLInputElement
-      if (typeof value === 'boolean') field.checked = value
-      else field.value = String(value)
-    }
-    const details = form.querySelector('details')
-    if (details) details.open = true
-    form.querySelector('select[name=arena]')?.dispatchEvent(new Event('input', { bubbles: true }))
-  }
-  form.querySelector('.actions')?.prepend(button)
-}
 const SOLO_SETUP = 'deadline/solo/v1'
 function soloSetup(draft?: ReturnType<typeof readForm>) {
   try {
@@ -495,7 +468,6 @@ function setupSolo(draft?: ReturnType<typeof readForm>) {
   const form = $<HTMLFormElement>('match-form')
   connectMatchForm(form)
   dialog.scrollTop = 0
-  offerBenchmarkPreset(form)
   $('reset-solo').onclick = () => {
     try { localStorage.removeItem(SOLO_SETUP) } catch { /* private browsing */ }
     setupSolo()
@@ -504,9 +476,7 @@ function setupSolo(draft?: ReturnType<typeof readForm>) {
   form.onsubmit = async event => {
     event.preventDefault()
     const settings = readForm(event.currentTarget as HTMLFormElement)
-    if (!new URLSearchParams(location.search).has('benchmark')) {
-      try { localStorage.setItem(SOLO_SETUP, JSON.stringify({ ...settings, version: 2 })) } catch { /* private browsing */ }
-    }
+    try { localStorage.setItem(SOLO_SETUP, JSON.stringify({ ...settings, version: 2 })) } catch { /* private browsing */ }
     if (!await readyToPlay(form)) return
     const color = Number(form.querySelector<HTMLInputElement>('input[name=color]:checked')!.value)
     const botColors = COLORS.map((_, i) => i).filter(i => i !== color)
@@ -685,7 +655,6 @@ function showLobby() {
     copy('copy-code', code)
     if (host) {
       const form = $<HTMLFormElement>('match-form')
-      offerBenchmarkPreset(form)
       connectMatchForm(form)
       const grouped = form.elements.namedItem('grouped') as HTMLInputElement
       grouped.onchange = () => connection.send({ kind: 'configure', grouped: grouped.checked })

@@ -2,7 +2,7 @@
 
 Deadline 是一款在浏览器中运行的 3D 光墙竞技游戏。驾驶摩托车用尾流封路，同时避开对手和自己留下的光墙。支持单人 AI 对战和 2–8 人联机，可自由混战或组队。
 
-[在线游玩](https://sites.b-f.fun/deadline/) · [使用与部署指南](docs/guide.md) · [性能测试记录](docs/validation.md)
+[在线游玩](https://sites.b-f.fun/deadline/) · [使用与部署指南](docs/guide.md)
 
 ## 项目架构
 
