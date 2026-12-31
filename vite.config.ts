@@ -15,8 +15,8 @@ function buildHash() {
   }
 }
 
-const chunks = new Map<string, string>()
 const build = buildHash()
+const renderer = new Set<string>()
 
 export default defineConfig({
     base: './',
@@ -24,42 +24,34 @@ export default defineConfig({
     build: {
       target: 'es2022',
       chunkSizeWarningLimit: 1200,
-      rollupOptions: {
+      rolldownOptions: {
         output: {
-          onlyExplicitManualChunks: true,
-          manualChunks(id, { getModuleIds, getModuleInfo }) {
-            // Otherwise Vite imports the preload helper from the build-specific app entry,
-            // changing the engine's content hash on every unrelated UI update.
-            if (id.includes('vite/preload-helper')) return 'preload'
-            if (id.endsWith('/src/client/models.ts')) return 'glb'
-            if (!id.includes('/@babylonjs/')) return
-            // Keep static dependencies (including shader registration) with the first pack that needs them.
-            // Dynamic imports below each root can then load together without introducing cycles.
-            if (!chunks.size) {
-              const ids = [...getModuleIds()]
-              const pack = (name: string, roots: RegExp) => {
-                const queue = new Set(ids.filter(key => roots.test(key)))
-                for (const key of queue) {
-                  if (chunks.has(key)) continue
-                  chunks.set(key, name)
-                  for (const dep of getModuleInfo(key)?.importedIds ?? []) queue.add(dep)
-                }
-              }
-              pack('babylon', /\/src\/client\/render\.ts$/)
-              pack('glb', /\/(src\/client\/models\.ts|pbrMaterial\.js|pbrMaterialLoadingAdapter\.js|ExtrasAsMetadata\.js)$/)
-              pack('webgpu', /\/Engines\/(webgpuEngine|WebGPU\/Extensions\/index)\.js$/)
-            }
-            if (chunks.has(id)) return chunks.get(id)
-            if (id.includes('/@babylonjs/core/Shaders/')) return 'glsl'
-            if (id.includes('/@babylonjs/core/ShadersWGSL/')) return 'wgsl'
-            return 'babylon-optional'
+          codeSplitting: {
+            // Earlier groups claim shared static dependencies before the lazy packs.
+            groups: [
+              { name: 'preload', test: /vite\/preload-helper/ },
+              { name: 'engine', test: /\/@babylonjs\/core\/Engines\/engine(\.pure)?\.js$/ },
+              { name: 'babylon', test: id => renderer.has(id) && id.includes('/@babylonjs/') },
+              { name: 'glb', test: /\/(src\/client\/models\.ts|pbrMaterial\.js|pbrMaterialLoadingAdapter\.js|ExtrasAsMetadata\.js)$/ },
+              { name: 'webgpu', test: /\/Engines\/(webgpuEngine|WebGPU\/Extensions\/index)\.js$/ },
+              { name: 'glsl', test: /\/@babylonjs\/core\/Shaders\// },
+              { name: 'wgsl', test: /\/@babylonjs\/core\/ShadersWGSL\// },
+              { name: 'babylon-optional', test: /\/@babylonjs\// },
+            ],
           },
         },
       },
     },
     plugins: [{
       name: 'deadline-offline',
-      buildStart() { chunks.clear() },
+      buildEnd() {
+        // Follow static imports through re-exports, including Babylon's tree-shaken facades.
+        renderer.clear()
+        for (const id of this.getModuleIds()) if (id.endsWith('/src/client/render.ts')) renderer.add(id)
+        for (const id of renderer) {
+          for (const dep of this.getModuleInfo(id)?.importedIds ?? []) renderer.add(dep)
+        }
+      },
       generateBundle(_, bundle) {
         const publicDir = resolve('public')
         const publicFiles = existsSync(publicDir) ? readdirSync(publicDir, { recursive: true, withFileTypes: true })
@@ -152,4 +144,3 @@ self.addEventListener('fetch', event => {
       },
     }],
 })
-

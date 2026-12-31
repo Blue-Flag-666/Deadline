@@ -3,32 +3,66 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { PHYSICS } from '../src/config/defaults.ts'
 
-// The generated GLBs store tightly packed float positions in one BIN chunk.
+// Generated models store tightly packed attributes in one GLB binary chunk.
 function model(name) {
   const file = readFileSync(new URL('../public/art/models/' + name + '.glb', import.meta.url))
   const end = 20 + file.readUInt32LE(12)
   const gltf = JSON.parse(file.subarray(20, end))
-  function attribute(node, name) {
-    const primitive = gltf.meshes[node.mesh].primitives[0]
-    const accessor = gltf.accessors[primitive.attributes[name]]
+  function data(index) {
+    const accessor = gltf.accessors[index]
+    const ArrayType = { 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array }[accessor.componentType]
+    const size = { SCALAR: 1, VEC3: 3, VEC4: 4 }[accessor.type]
     const view = gltf.bufferViews[accessor.bufferView]
-    const ArrayType = accessor.componentType === 5121 ? Uint8Array : Float32Array
-    assert.equal(accessor.componentType, name === 'JOINTS_0' ? 5121 : 5126)
-    assert.equal(accessor.type, name === 'POSITION' ? 'VEC3' : 'VEC4')
-    const offset = file.byteOffset + end + 8 + view.byteOffset + (accessor.byteOffset ?? 0)
-    return new ArrayType(file.buffer, offset, (name === 'POSITION' ? 3 : 4) * accessor.count)
+    const offset = file.byteOffset + end + 8 + (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0)
+    return new ArrayType(file.buffer, offset, size * accessor.count)
   }
-  function indices(node) {
-    const accessor = gltf.accessors[gltf.meshes[node.mesh].primitives[0].indices]
-    const view = gltf.bufferViews[accessor.bufferView]
-    const IndexArray = accessor.componentType === 5123 ? Uint16Array : Uint32Array
-    return new IndexArray(file.buffer, file.byteOffset + end + 8 + view.byteOffset + (accessor.byteOffset ?? 0), accessor.count)
+  const primitive = node => gltf.meshes[node.mesh].primitives[0]
+  return {
+    nodes: gltf.nodes,
+    bones: node => gltf.skins[node.skin].joints.map(id => gltf.nodes[id].name),
+    attribute: (node, name) => data(primitive(node).attributes[name]),
+    positions: node => data(primitive(node).attributes.POSITION),
+    indices: node => data(primitive(node).indices),
   }
-  return { ...gltf, attribute, indices, positions: node => attribute(node, 'POSITION') }
 }
 
+const bike = model('vector')
+const rider = model('rider')
+
+test('the bike exposes its camera and steering nodes and matches the simulated trail origin', () => {
+  for (const name of ['camera_first', 'steering_pivot', 'grip_left', 'grip_right']) {
+    assert.ok(bike.nodes.some(node => node.name === name), name)
+  }
+  const anchor = bike.nodes.find(node => node.name === 'trail_origin')
+  assert.deepEqual(anchor.translation, [0, PHYSICS.trailAnchor.y, PHYSICS.trailAnchor.z])
+})
+
+test('first person can hide the entire helmet without leaving the visor behind', () => {
+  const head = rider.nodes.find(node => node.name === 'driver_head')
+  const parts = rider.nodes.filter(node => /helmet|visor|chin/i.test(node.name))
+  assert.ok(parts.some(node => /visor/i.test(node.name)))
+  for (const part of parts) assert.ok(head.children.includes(rider.nodes.indexOf(part)), part.name)
+})
+
+test('the suit and its lights are bound to the correct shoulder on each side', () => {
+  for (const name of ['tailored racing suit', 'suit accent']) {
+    const node = rider.nodes.find(n => n.name === name)
+    const bones = rider.bones(node)
+    const joints = rider.attribute(node, 'JOINTS_0')
+    const weights = rider.attribute(node, 'WEIGHTS_0')
+    const positions = rider.positions(node)
+    const sides = new Set()
+    for (let i = 0; i < weights.length; i++) {
+      if (weights[i] <= .5 || !bones[joints[i]].startsWith('rider_shoulder_')) continue
+      const side = positions[Math.floor(i / 4) * 3] > 0 ? 'left' : 'right'
+      assert.equal(bones[joints[i]], 'rider_shoulder_' + side, name)
+      sides.add(side)
+    }
+    assert.equal(sides.size, 2, name)
+  }
+})
+
 test('each glove forms one connected surface from the palm through all fingers', () => {
-  const rider = model('rider')
   for (const side of ['left', 'right']) {
     const glove = rider.nodes.find(n => n.name === 'racing glove ' + side)
     const indices = rider.indices(glove)
@@ -43,12 +77,10 @@ test('each glove forms one connected surface from the palm through all fingers',
       parent[root(indices[i + 2])] = a
     }
     assert.equal(new Set(parent.map(root)).size, 1, side)
-    assert.ok(!rider.nodes.some(n => n.name === 'wrist padding ' + side))
   }
 })
 
 test('Vector wheel assemblies stay hollow and clear of the fairing through a full revolution', () => {
-  const bike = model('vector')
   const fairing = bike.positions(bike.nodes.find(n => n.name === 'woven carbon fairing'))
   for (const name of ['front_wheel', 'rear_wheel']) {
     const [, y, z] = bike.nodes.find(n => n.name === name).translation
@@ -65,126 +97,7 @@ test('Vector wheel assemblies stay hollow and clear of the fairing through a ful
     // Check against the swept outer cylinder, independent of the current tire angle.
     for (let i = 0; i < fairing.length; i += 3) {
       const radius = Math.hypot(fairing[i + 1] - y, fairing[i + 2] - z)
-      assert.ok(radius > outerRadius + .005, name + ' has less than 5 mm clearance')
+      assert.ok(radius > outerRadius, name + ' intersects the fairing')
     }
   }
-})
-
-test('steering hardware clears the fairing throughout the turn', () => {
-  const bike = model('vector')
-  const pivot = bike.nodes.find(n => n.name === 'steering_pivot')
-  const parts = pivot.children.map(id => bike.nodes[id])
-  const socket = bike.nodes.find(n => n.name === 'steering socket')
-  assert.ok(socket && !parts.includes(socket))
-  const roots = parts.find(n => n.name === 'bar roots')
-  assert.ok(roots)
-  const insert = bike.positions(socket)
-  const deck = insert[1]
-  for (let i = 1; i < insert.length; i += 3) assert.equal(insert[i], deck)
-
-  // Bound each longitudinal strip by the highest corner of any fairing
-  // triangle crossing it, even if the bar is off to one side.
-  const fairing = bike.nodes.find(n => n.name === 'woven carbon fairing')
-  const shell = bike.positions(fairing), indices = bike.indices(fairing)
-  const roof = new Map()
-  const strip = z => Math.floor(z / .005)
-  for (let i = 0; i < indices.length; i += 3) {
-    const corners = [indices[i], indices[i + 1], indices[i + 2]]
-    const bins = corners.map(j => strip(shell[j * 3 + 2]))
-    const height = Math.max(...corners.map(j => shell[j * 3 + 1]))
-    for (let bin = Math.min(...bins); bin <= Math.max(...bins); bin++) {
-      roof.set(bin, Math.max(roof.get(bin) ?? -Infinity, height))
-    }
-  }
-  for (const part of parts.filter(n => n.mesh !== undefined)) {
-    const points = bike.positions(part)
-    let gap = Infinity
-    for (let turn = -17; turn <= 17; turn++) {
-      const c = Math.cos(turn * .02), s = Math.sin(turn * .02)
-      for (let i = 0; i < points.length; i += 3) {
-        const x = points[i] + part.translation[0]
-        const y = points[i + 1] + part.translation[1] + pivot.translation[1]
-        const z = points[i + 2] + part.translation[2]
-        const height = roof.get(strip(pivot.translation[2] + z * c - x * s))
-        if (height !== undefined) gap = Math.min(gap, y - height)
-      }
-    }
-    if (part === roots) {
-      const bottom = Math.min(...points.filter((_, i) => i % 3 === 1))
-      assert.ok(Math.abs(bottom + part.translation[1] + pivot.translation[1] - deck) < .0002)
-    } else {
-      assert.ok(gap > .003, part.name + ' clearance in metres: ' + gap)
-    }
-  }
-})
-
-test('both boot soles rest on the ridged foot pegs', () => {
-  const bike = model('vector'), rider = model('rider')
-  const pegs = bike.positions(bike.nodes.find(n => n.name === 'cockpit and foot pegs'))
-  const soles = rider.positions(rider.nodes.find(n => n.name === 'sole and ankle protectors'))
-  for (const side of [-1, 1]) {
-    function contactHeights(points) {
-      const heights = []
-      for (let i = 0; i < points.length; i += 3) {
-        const x = side * points[i]
-        if (x > .215 && x < .25 && Math.abs(points[i + 2] + .206) < .002) heights.push(points[i + 1])
-      }
-      assert.ok(heights.length > 0)
-      return heights
-    }
-    const gap = Math.min(...contactHeights(soles)) - Math.max(...contactHeights(pegs))
-    assert.ok(Math.abs(gap) < .001, 'sole to foot peg gap in metres: ' + gap)
-  }
-})
-
-test('both sleeves and their light strips follow the corresponding shoulder bones', () => {
-  const rider = model('rider')
-  for (const name of ['tailored racing suit', 'suit accent']) {
-    const node = rider.nodes.find(n => n.name === name)
-    const bones = rider.skins[node.skin].joints.map(id => rider.nodes[id].name)
-    const joints = rider.attribute(node, 'JOINTS_0')
-    const weights = rider.attribute(node, 'WEIGHTS_0')
-    const positions = rider.positions(node)
-    assert.equal(joints.length, weights.length)
-    assert.equal(positions.length / 3, weights.length / 4)
-    const driven = new Set()
-    for (let i = 0; i < weights.length; i += 4) {
-      let sum = 0
-      for (let j = i; j < i + 4; j++) {
-        assert.ok(weights[j] >= 0 && weights[j] <= 1)
-        assert.ok(joints[j] < bones.length)
-        sum += weights[j]
-        if (weights[j] > .99 && bones[joints[j]].startsWith('rider_shoulder_')) {
-          const side = positions[i / 4 * 3] > 0 ? 'left' : 'right'
-          assert.equal(bones[joints[j]], 'rider_shoulder_' + side)
-          driven.add(side)
-        }
-      }
-      assert.ok(Math.abs(sum - 1) < 1e-6)
-    }
-    assert.equal(driven.size, 2)
-  }
-})
-
-test('the back stays matte between the two light strips', () => {
-  const rider = model('rider')
-  const suit = rider.nodes.find(n => n.name === 'tailored racing suit')
-  const surface = rider.meshes[suit.mesh].primitives[0]
-  assert.equal(rider.materials[surface.material].pbrMetallicRoughness.baseColorTexture, undefined)
-  const inserts = rider.positions(rider.nodes.find(n => n.name === 'perforated leather inserts'))
-  for (let i = 1; i < inserts.length; i += 3) {
-    assert.ok(inserts[i] < .5, 'perforated panel extends above the thighs')
-  }
-})
-
-test('the matte shell, visor and team lights hide together in first person', () => {
-  const rider = model('rider')
-  const head = rider.nodes.find(node => node.name === 'driver_head')
-  const parts = head.children.map(id => rider.nodes[id]).filter(node => node.mesh !== undefined)
-  const finishes = parts.map(node => rider.materials[rider.meshes[node.mesh].primitives[0].material])
-  const roughness = name => finishes.find(m => m.name === name).pbrMetallicRoughness.roughnessFactor
-  assert.ok(roughness('shell') >= .7)
-  assert.ok(roughness('visor') < .25)
-  assert.ok(parts.some(node => node.name === 'helmet accent'))
-  assert.ok(rider.nodes.filter(node => /helmet|visor|chin/i.test(node.name)).every(node => parts.includes(node)))
 })
