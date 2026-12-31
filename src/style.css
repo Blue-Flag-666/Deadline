@@ -14,9 +14,7 @@
   color: #e9f5fa;
   background: #070d17;
   --cyan: #6ceaf5;
-  --dark: #070d17;
   --muted: #91a8b8;
-  --line: #284252;
   --pad: clamp(20px, 5vw, 84px);
   --ui: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
   --mono: 'IBM Plex Mono', 'Consolas', monospace;

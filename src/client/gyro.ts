@@ -1,6 +1,6 @@
 // Project gravity onto the right edge of the displayed screen. Raw Euler
 // angles can jump by 180° when the phone passes through an upright position.
-export function screenTilt(beta: number | null, gamma: number | null, angle: number) {
+function screenTilt(beta: number | null, gamma: number | null, angle: number) {
   if (beta === null || !Number.isFinite(beta)) return
   const rad = Math.PI / 180
   const rotation = (angle % 360 + 360) % 360

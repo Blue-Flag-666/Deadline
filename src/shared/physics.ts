@@ -6,7 +6,7 @@ import { driveTorque, startPowertrain, stepPowertrain } from './powertrain.ts'
 const DT = 1 / TICK_HZ
 export function clamp(n: number, min: number, max: number) { return Math.max(min, Math.min(max, n)) }
 export function mix(a: number, b: number, t: number) { return a + (b - a) * t }
-export function flightPitch(rider: Pick<Rider, 'vy'|'speed'>) {
+function flightPitch(rider: Pick<Rider, 'vy'|'speed'>) {
   return clamp(-Math.atan2(rider.vy, rider.speed || 1), -.45, .42)
 }
 export function bodyAngles(arena: Arena | undefined, r: Rider, delta: number, dt: number, pitch: number, roll: number) {

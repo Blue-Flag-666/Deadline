@@ -84,7 +84,7 @@ export class ChaseCollision {
 
 // Clip the focus-to-camera segment against padded solid geometry. The padding
 // covers the near plane and the decorative caps above the collision surfaces.
-export function cameraFraction(arena: Arena, focus: Point, eye: Point, margin: number, hit?: { face: Face }) {
+function cameraFraction(arena: Arena, focus: Point, eye: Point, margin: number, hit?: { face: Face }) {
   const dx = eye.x - focus.x, dy = eye.y - focus.y, dz = eye.z - focus.z
   if (arena.bowlDepth) {
     const arc = bowlArcRadius(arena)

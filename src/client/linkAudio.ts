@@ -1,7 +1,7 @@
 import { WIN_FADE, WIN_SECONDS, type Victory } from '../shared/soundtrack.ts'
 import { inspectAudio } from './audioRange.ts'
 
-export type Media = { url: string; offset: number; blob?: Blob }
+type Media = { url: string; offset: number; blob?: Blob }
 
 export async function clipMedia(clip: Victory, signal: AbortSignal, layout?: Awaited<ReturnType<typeof inspectAudio>>): Promise<Media> {
   const { url, start, seconds = WIN_SECONDS } = clip

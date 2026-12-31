@@ -1662,7 +1662,7 @@ function renderHud(now: number, target: Rider | undefined, riders: Rider[]) {
   radarFrozen = blinded
   lastHud = now
   const own = frame.riders.find(r => r.id === player)
-  const suddenDeath = frame.phase === 'playing' && (frame.suddenDeath === true || (frame.ringStage === 2 && frame.ring <= 0))
+  const suddenDeath = frame.phase === 'playing' && frame.suddenDeath === true
   hudText($('round'), '第 ' + frame.round + ' / ' + rules.rounds + ' 局'
     + (suddenDeath ? ' · 突然死亡' : frame.ringStage ? ' · 缩圈 ' + frame.ringStage : ''))
   $('round').classList.toggle('sudden-death', suddenDeath)

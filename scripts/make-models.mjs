@@ -2,16 +2,14 @@ import { gloveField, suitField, suitMesh } from './racing-suit.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { deflateSync } from 'node:zlib'
 import { PHYSICS } from '../src/config/defaults.ts'
-import { ARENAS } from '../src/shared/maps.ts'
 
-const directory = new URL('../public/art/', import.meta.url)
+const directory = new URL('../public/art/models/', import.meta.url)
 const trailOrigin = [0, PHYSICS.trailAnchor.y, PHYSICS.trailAnchor.z]
-await mkdir(new URL('examples/', directory), { recursive: true })
-await mkdir(new URL('models/', directory), { recursive: true })
+const sides = [-1, 1]
+await mkdir(directory, { recursive: true })
 
 const palettes = {
-  graphite: [0.035, 0.057, 0.085], pearl: [0.35, 0.49, 0.6], dark: [0.013, 0.019, 0.024],
-  accent: [0.08, .65, .84], violet: [.24, .1, .66], gold: [.78, .37, .045],
+  dark: [0.013, 0.019, 0.024], accent: [0.08, .65, .84],
   carbon: [.27, .272, .276], black: [.016, .016, .017], gunmetal: [.083, .089, .099],
   rubber: [.009, .010, .011], lens: [.56, .81, .94],
   shell: [.009, .011, .014], seal: [.003, .004, .005],
@@ -58,7 +56,7 @@ function surfaceTexture(finish) {
 }
 
 function asset() {
-  const json = { asset: { version: '2.0', generator: 'Deadline art examples' }, scene: 0, scenes: [{ nodes: [] }],
+  const json = { asset: { version: '2.0', generator: 'Deadline' }, scene: 0, scenes: [{ nodes: [] }],
     nodes: [], meshes: [], materials: [], accessors: [], bufferViews: [], buffers: [] }
   const segments = []
   let length = 0
@@ -94,7 +92,7 @@ function asset() {
       ...(['carbon', 'weave'].includes(name) ? { baseColorTexture: embedTexture(surfaceTexture(name)) } : {}),
       metallicFactor: { shell: 0, seal: 0, dark: 0, rubber: 0, suit: 0, weave: 0, visor: .55, black: .13, gunmetal: .54 }[name] ?? .25,
       roughnessFactor: { shell: .78, seal: .95, rubber: .86, suit: .68, weave: .83, visor: .115, carbon: .39, black: .61, gunmetal: .33, lens: .25 }[name] ?? .47 },
-      doubleSided: true, emissiveFactor: ['accent', 'violet', 'gold', 'lens'].includes(name) ? color : [0, 0, 0] }) - 1
+      doubleSided: true, emissiveFactor: ['accent', 'lens'].includes(name) ? color : [0, 0, 0] }) - 1
     return index
   }
   const rh = ([x, y, z]) => [-x, y, z]
@@ -152,22 +150,6 @@ function asset() {
     const id = node(name, position, mesh, parent)
     if (rigging) json.nodes[id].skin = rigging.index
   }
-  function shape(name, position, triangles, finish) {
-    const positions = [], normals = []
-    for (const [first, second, third] of triangles) {
-      const a = rh(first), b = rh(third), c = rh(second)
-      const u = b.map((v, i) => v - a[i]), v = c.map((value, i) => value - a[i])
-      const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
-      const magnitude = Math.hypot(...normal)
-      if (magnitude < .00001) continue
-      const n = normal.map(value => value / magnitude)
-      positions.push(...a, ...b, ...c)
-      normals.push(...n, ...n, ...n)
-    }
-    const attributes = { POSITION: accessor(positions, 3), NORMAL: accessor(normals, 3) }
-    const mesh = json.meshes.push({ name, primitives: [{ attributes, material: material(finish) }] }) - 1
-    node(name, position, mesh)
-  }
   async function save(name) {
     json.buffers = [{ byteLength: length }]
     const plain = Buffer.from(JSON.stringify(json))
@@ -183,57 +165,8 @@ function asset() {
     headers.writeUInt32LE(0x004e4942, 24)
     await writeFile(new URL(name, directory), Buffer.concat([headers.subarray(0, 20), padded, headers.subarray(20), ...segments]))
   }
-  return { node, shape, indexedShape, rig, save }
+  return { node, indexedShape, rig, save }
 }
-function loft(slices, sections = 12, axis = 'z') {
-  const rows = slices.map(([offset, r, height, center]) => Array.from({ length: sections }, (_, i) => {
-    const th = i * Math.PI * 2 / sections
-    const x = Math.cos(th) * r
-    const y = Math.sin(th) * height + center
-    return axis === 'z' ? [x, y, offset] : [offset, y, -x]
-  }))
-  const faces = []
-  for (let i = 1; i < rows.length; i++) {
-    for (let k = 0; k < sections; k++) {
-      const j = (k + 1) % sections
-      faces.push([rows[i - 1][k], rows[i][k], rows[i - 1][j]], [rows[i - 1][j], rows[i][k], rows[i][j]])
-    }
-  }
-  return faces
-}
-function box(w, h, d) {
-  const vertices = [[-w, -h, -d], [w, -h, -d], [w, h, -d], [-w, h, -d],
-    [-w, -h, d], [w, -h, d], [w, h, d], [-w, h, d]].map(point => point.map(x => x / 2))
-  const surfaces = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 4, 7, 3], [1, 2, 6, 5], [0, 1, 5, 4], [3, 7, 6, 2]]
-  return surfaces.flatMap(([a, b, c, d]) => [[vertices[a], vertices[b], vertices[c]], [vertices[a], vertices[c], vertices[d]]])
-}
-function translated(faces, [x, y, z]) {
-  return faces.map(face => face.map(([vx, vy, vz]) => [vx + x, vy + y, vz + z]))
-}
-const sides = [-1, 1]
-const bike = asset()
-bike.shape('outer shell', [0, 0, 0],
-  loft([[-1.03, 0, 0, .08], [-.9, .24, .12, .13], [-.50, .34, .19, .1], [.1, .37, .28, .16], [.51, .30, .2, .2],
-    [.9, .2, .13, .28], [1.04, 0, 0, .23]]), 'pearl')
-bike.shape('saddle', [0, .36, -.31], loft([[-.47, 0, 0, .01], [-.39, .22, .07, 0], [.21, .23, .06, 0], [.36, 0, 0, -.04]]), 'dark')
-bike.shape('handlebar', [0, .53, .62], box(.77, .055, .095), 'graphite')
-bike.shape('body glow', [0, 0, 0], [
-  ...translated(box(.25, .065, .075), [0, .285, .966]),
-  ...sides.flatMap(side => translated(loft([[-.63, 0, 0, 0], [-.52, .021, .033, .04],
-    [.41, .025, .036, 0], [.64, 0, 0, .06]], 8), [side * .333, .1, -.17])),
-], 'accent')
-bike.node('camera_first', [0, .8, .34])
-bike.node('trail_origin', trailOrigin)
-for (const [name, z] of [['front_wheel', .86], ['rear_wheel', -.87]]) {
-  bike.shape(name, [0, -.083, z], loft([[-.17, 0, 0, 0], [-.164, .36, .36, 0], [-.11, .43, .43, 0],
-    [.11, .43, .43, 0], [.164, .36, .36, 0], [.17, 0, 0, 0]], 32, 'x'), 'dark')
-  const perimeter = loft([[-.006, .322, .322, 0], [0, .36, .36, 0], [.007, .322, .322, 0]], 32, 'x')
-  const axle = loft([[-.01, 0, 0, 0], [0, .13, .13, 0], [.025, .13, .13, 0], [.035, 0, 0, 0]], 20, 'x')
-  bike.shape(name + ' perimeter glow', [0, -.083, z], sides.flatMap(side => translated(perimeter, [side * .169, 0, 0])), 'accent')
-  bike.shape(name + ' axle', [0, -.083, z], sides.flatMap(side => translated(axle, [side * .174, 0, 0])), 'pearl')
-}
-bike.shape('wing accent', [0, 0, 0], sides.flatMap(side => translated(box(.075, .11, .72), [side * .39, .11, -.47])), 'accent')
-await bike.save('examples/ion-bike.glb')
 
 // Interpolate the measured profiles along the bike before building the skin.
 function sampleProfiles(controls, subdivisions) {
@@ -600,7 +533,7 @@ vector.indexedShape('distant headlamp lenses', [0, 0, 0], sides.map(side =>
   contour(hull, .74, .826, side * 1.52, .26, .009, 2)), 'lens', distantBike)
 vector.indexedShape('distant brake lens', [0, 0, 0], sides.map(side =>
   contour(hull, -.94, -.819, side * 1.09, .68, .011, 2)), 'lens', distantBike)
-await vector.save('models/vector.glb')
+await vector.save('vector.glb')
 
 const rider = asset()
 const detailedRider = rider.node('driver_full', [0, 0, 0])
@@ -909,51 +842,6 @@ rider.indexedShape('distant riding silhouette', [0, 0, 0], [
   ]),
 ], 'suit', distantRider)
 rider.indexedShape('distant rider accent', [0, 0, 0], suitPiping(false), 'accent', distantRider)
-await rider.save('models/rider.glb')
-
-const arena = ARENAS[0]
-const stage = asset()
-stage.shape('arena_deck', [0, -.065, 0], box(arena.half * 2, .12, arena.half * 2), 'graphite')
-for (let index = -8; index <= 8; index += 2) {
-  const x = index * 10.5
-  for (const side of [-1, 1]) {
-    stage.shape('violet deck inlay', [x, .028, side * 54], box(4, .035, .26), 'violet')
-    stage.shape('amber deck inlay', [side * 83, .028, x], box(.32, .03, 5), 'gold')
-    stage.shape('gantry lamp', [x, 7, side * 108], box(5.5, .32, 1.1), 'violet')
-    stage.shape('gantry', [x, 2.5, side * 108], box(.75, 8.6, 1.3), 'pearl')
-  }
-}
-await stage.save('examples/ion-deck.glb')
-
-const sampleRate = 22050
-const sampleCount = Math.round(sampleRate * .52)
-const sound = Buffer.alloc(44 + sampleCount * 2)
-sound.write('RIFF', 0)
-sound.writeUInt32LE(sound.length - 8, 4)
-sound.write('WAVEfmt ', 8)
-sound.writeUInt32LE(16, 16)
-sound.writeUInt16LE(1, 20) // PCM
-sound.writeUInt16LE(1, 22) // Mono
-sound.writeUInt32LE(sampleRate, 24)
-sound.writeUInt32LE(sampleRate * 2, 28)
-sound.writeUInt16LE(2, 32)
-sound.writeUInt16LE(16, 34)
-sound.write('data', 36)
-sound.writeUInt32LE(sampleCount * 2, 40)
-let seed = 1789
-let filtered = 0
-let phase = 0
-for (let sample = 0; sample < sampleCount; sample++) {
-  const time = sample / sampleRate
-  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-  const noise = seed / 2 ** 31 - 1
-  filtered += (.18 * Math.exp(-9 * time) + .018) * (noise - filtered)
-  phase += 2 * Math.PI * (34 + 91 * Math.exp(-19 * time)) / sampleRate
-  const shock = .48 * Math.sin(phase) * Math.exp(-8 * time)
-  const debris = (.63 * filtered + .13 * noise * Math.exp(-42 * time)) * Math.exp(-7 * time)
-  const envelope = Math.min(1, time / .003, (.52 - time) / .025)
-  sound.writeInt16LE(Math.round(32767 * Math.tanh(shock + debris) * envelope), 44 + sample * 2)
-}
-await writeFile(new URL('examples/ion-impact.wav', directory), sound)
-console.log('Generated Vector, mounted rider, Ion, alternate arena GLB files and Ion impact audio')
+await rider.save('rider.glb')
+console.log('Generated vector.glb and rider.glb')
 

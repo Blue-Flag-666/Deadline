@@ -154,14 +154,24 @@ HDR 输出会使用高亮白场。若对强光敏感，可在赛前开启「设�
 
 资源入口为 `public/art/manifest.json`，相对 URL 从网站根目录解析。模型以 GLB 保存，原点和碰撞尺寸以米为单位。清单的 `theme` 更换场地色彩，`engineAudio` 与 `explosion.sound` 可引用放在 `public/art/` 下的本地音频。未指定音频时使用内置合成音。
 
-- **车模**含 `front_wheel`、`rear_wheel`、`camera_first`、`trail_origin` 四个节点。按游戏坐标，车头朝 +Z，Y 向上，车体原点距平地 0.53 米。GLB 导入器会执行左右手坐标转换，可参考 `scripts/make-art-examples.mjs` 的导出。尾流挂点与共享物理的 `PHYSICS.trailAnchor` 一致。名称包含 `glow` 或 `accent` 的网格使用队伍发光色。可选的 `bike_low` 节点容纳整车的远景简化模型，省略时全程使用原模型。
+- **车模**含 `front_wheel`、`rear_wheel`、`camera_first`、`trail_origin` 四个节点。按游戏坐标，车头朝 +Z，Y 向上，车体原点距平地 0.53 米。GLB 导入器会执行左右手坐标转换，可参考 [模型生成脚本](../scripts/make-models.mjs)。尾流挂点与共享物理的 `PHYSICS.trailAnchor` 一致。名称包含 `glow` 或 `accent` 的网格使用队伍发光色。可选的 `bike_low` 节点容纳整车的远景简化模型，省略时全程使用原模型。
 - **驾驶员**由清单的 `driver` 指定。第一、第三人称共用驾驶员模型。可将头盔和面罩放在 `driver_head` 节点下，游戏会在第一人称隐藏它。可用 `driver_eye` 指定眼位。前臂放在 `rider_forearm_left`、`rider_forearm_right`，节点原点为肘部，前臂沿 +Z 延伸至长度 1。将手套放在 `rider_hand_left`、`rider_hand_right`，原点为手掌握点，转向时游戏会把手套和前臂一起对齐到握把。将 `driver` 设为 `null` 可隐藏驾驶员，省略时沿用内置模型。
 - 同一个驾驶员 GLB 可选用 `driver_full` 和 `driver_low` 两个分组提供近、远模型。远处模型保持同一姿势和队伍光带，可用较少的材质网格；两组都存在时才会切换。
 - 名称含 `brake lens` 的车模网格用作红色尾灯，亮度随刹车输入变化。
   可选的 `grip_left`、`grip_right` 节点定义两种视角中左右手掌的握点。可将它们和握把网格放在 `steering_pivot` 节点下，让握把和手掌同步转向。
 - **地图**数据位于 `src/shared/arenas/`，通过 `src/shared/maps.ts` 校验并供房主、单机 Worker 和渲染端共用。清单的 `arenas` 按地图 `visual` 键关联 GLB。自定义模型可只增加装饰。包含名为 `arena_deck` 的节点会替换内置地板，包含名为 `arena_collision_visuals` 的节点会替换内置坡道与障碍外观。修改地图数据后重新构建，客户端和房主使用同一份数据。
 - **爆炸**由 `explosion` 配置火花数、烟雾数、速度、冲击环尺寸、闪光、震动、烟色与音频。未设置 `color` 时火花使用队伍色。
-- **替换样例**在 `examples/art-manifest.json`。备份现有清单，将样例复制到 `public/art/manifest.json` 后重新构建，即可载入 Ion 车模、子午环地板、爆炸预设和淘汰音效。运行 `node scripts/make-art-examples.mjs` 可重新生成随包提供的原创 GLB 和 WAV。
+
+运行 `node scripts/make-models.mjs` 会重新生成并覆盖 `public/art/models/` 下的 `vector.glb` 和 `rider.glb`。自定义资源请另取文件名，放入 `public/art/`。例如，准备好下列文件后，可将对应字段合并到清单并重新构建。
+
+```json
+{
+  "version": 1,
+  "bike": "/art/models/custom-bike.glb",
+  "arenas": { "meridian": "/art/models/custom-deck.glb" },
+  "explosion": { "sparks": 44, "sound": "/art/audio/impact.wav" }
+}
+```
 
 地图 JSON 使用 `version: 1`，距离单位为米，`yaw` 使用弧度。
 
